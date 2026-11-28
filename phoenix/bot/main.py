@@ -391,7 +391,16 @@ class PhoenixBot(AresBot):
             lambda s: s.type_id in (UnitID.GATEWAY, UnitID.WARPGATE)
         ).amount
         p_gas = self.enemy_structures(UnitID.ASSIMILATOR).amount
-        if gates >= ONE_BASE_MIN_GATES and p_gas >= ONE_BASE_MIN_GAS:
+        # Standard PvP macro opens 2-Gate + 2-Gas before taking a ~02:15-02:25
+        # natural (Slenderina expanded at 02:19 and we trapped ourselves on 1
+        # base until 05:10). Trigger immediately on >=3 Gates, or on 2-Gate +
+        # 2-Gas only once >=02:30 with still no natural (before our 27-supply
+        # SafeExpand Nexus).
+        if gates >= 3 or (
+            gates >= ONE_BASE_MIN_GATES
+            and p_gas >= ONE_BASE_MIN_GAS
+            and self.time >= 150.0
+        ):
             return True
         rax = self.enemy_structures.filter(
             lambda s: s.type_id in (UnitID.BARRACKS, UnitID.BARRACKSFLYING)
@@ -619,8 +628,11 @@ class PhoenixBot(AresBot):
         return armored, light
 
     def _enemy_air_supply(self) -> float:
-        """Scouted enemy FLYING combat army supply (excludes overlords and
-        non-combat support flyers like Medivacs, Ravens, and Warp Prisms)."""
+        """Scouted enemy FLYING combat army supply that threatens ground or
+        air-dominance (excludes overlords, non-combat support flyers like
+        Medivacs/Ravens/Warp Prisms, and pure anti-air VikingFighters which
+        cannot shoot ground units and are already answered by Stalkers in
+        our mixed Robo comps)."""
         air = 0.0
         for units in self.mediator.get_enemy_army_dict.values():
             for u in units:
@@ -628,6 +640,7 @@ class PhoenixBot(AresBot):
                     u.is_flying
                     and u.type_id not in WORKER_TYPES
                     and u.type_id not in SUPPORT_AIR_TYPES
+                    and u.type_id != UnitID.VIKINGFIGHTER
                     and not u.is_hallucination
                 ):
                     air += self.calculate_supply_cost(u.type_id)
@@ -691,15 +704,11 @@ class PhoenixBot(AresBot):
             for u in units
             if u.type_id in CAPITAL_AIR_TYPES and not u.is_hallucination
         )
-        heavy_air = sum(
+        voidray_supply = sum(
             self.calculate_supply_cost(u.type_id)
             for units in self.mediator.get_enemy_army_dict.values()
             for u in units
-            if u.is_flying
-            and u.type_id not in WORKER_TYPES
-            and u.type_id not in SUPPORT_AIR_TYPES
-            and u.type_id not in (UnitID.MUTALISK, UnitID.PHOENIX)
-            and not u.is_hallucination
+            if u.type_id == UnitID.VOIDRAY and not u.is_hallucination
         )
         has_charge = UpgradeId.CHARGE in self.state.upgrades
         ground = armored + light
@@ -708,7 +717,11 @@ class PhoenixBot(AresBot):
             for s in self.enemy_structures
         ):
             self._seen_capital_air = True
-        capital_air_tech = self._seen_capital_air or heavy_air >= 9.0
+        # Only switch to Stargate Void Rays / Tempests for actual capital air
+        # or mass Void Rays (>=3 Void Rays, 12 supply). Counting Vikings or
+        # Liberators here shut down Robo production and massed Void Rays into
+        # Terran Marine/Thor/Viking/Tank armies (Huginn 34 VRs, ANI_dev 9 VRs).
+        capital_air_tech = self._seen_capital_air or voidray_supply >= 12.0
         if capital_air_tech:
             return (
                 CHARGELOT_CAPITAL_AIR_COMP
@@ -1756,26 +1769,48 @@ class PhoenixBot(AresBot):
         total = max(1, stalkers + zealots + immortals + colossi)
 
         target_unit: Optional[UnitID] = None
-        if (
+        armored_sup, light_sup = self._enemy_armored_light_supply()
+        need_col = (
             want_colossus
-            and self.structures(UnitID.ROBOTICSBAY).ready
+            and bool(self.structures(UnitID.ROBOTICSBAY).ready)
             and colossi < 6
             and colossi / total < comp[UnitID.COLOSSUS]["proportion"]
-        ):
+        )
+        need_imm = (
+            want_immortal
+            and immortals < 8
+            and immortals / total < comp[UnitID.IMMORTAL]["proportion"]
+        )
+        if need_col and need_imm:
+            # Interleave Immortals and Colossi in mixed comps (fixes 0-Immortal
+            # losses vs 129 Roaches in JimmyBotZ and 9 Tanks + 22 Marauders in
+            # ANI_dev where Colossus always won the if/elif branch).
+            if light_sup >= 8.0 and colossi == 0:
+                target_unit = UnitID.COLOSSUS
+            elif (
+                armored_sup >= 1.5 * max(light_sup, 1.0)
+                and immortals < colossi + 2
+            ):
+                target_unit = UnitID.IMMORTAL
+            else:
+                col_def = comp[UnitID.COLOSSUS]["proportion"] - colossi / total
+                imm_def = comp[UnitID.IMMORTAL]["proportion"] - immortals / total
+                target_unit = (
+                    UnitID.IMMORTAL
+                    if (imm_def > col_def or (imm_def == col_def and armored_sup >= light_sup))
+                    else UnitID.COLOSSUS
+                )
+        elif need_col:
             target_unit = UnitID.COLOSSUS
         elif (
             want_immortal
             and self.structures(UnitID.ROBOTICSBAY).ready
             and immortals >= 2
             and colossi < 2
-            and self._enemy_armored_light_supply()[1] >= 3.0
+            and light_sup >= 3.0
         ):
             target_unit = UnitID.COLOSSUS
-        elif (
-            want_immortal
-            and immortals < 8
-            and immortals / total < comp[UnitID.IMMORTAL]["proportion"]
-        ):
+        elif need_imm:
             target_unit = UnitID.IMMORTAL
 
         if target_unit is None:
@@ -2191,23 +2226,43 @@ class PhoenixBot(AresBot):
             if self._emergency:
                 # rush defense: gateway units + batteries, plus Immortals once
                 # an emergency Robo completes vs armored 1-base armies
-                # (Stalkers, Marauders, Roaches). Never build Zealots vs flyers
-                # (kas 22-Mutalisk loss built 16 Zealots in emergency mode).
-                if self._enemy_air_supply() >= 4.0:
+                # (Stalkers, Marauders, Roaches, Tanks). Never build Zealots
+                # vs flyers (kas 22-Mutalisk loss built 16 Zealots in emergency).
+                emerg_air = self._enemy_air_supply()
+                emerg_armored = self._enemy_armored_light_supply()[0]
+                emerg_stalkers = (
+                    self.units(UnitID.STALKER).amount
+                    + self.already_pending(UnitID.STALKER)
+                )
+                enemy_zealots = len(
+                    self.mediator.get_enemy_army_dict[UnitID.ZEALOT]
+                )
+                if emerg_air >= 4.0 and (
+                    emerg_air >= emerg_armored or emerg_stalkers < 6
+                ):
                     comp = ARMY_COMP
                 elif (
                     self.structures(UnitID.ROBOTICSFACILITY).ready
-                    and self._enemy_armored_light_supply()[0] >= 6.0
+                    and emerg_armored >= 6.0
                 ):
                     comp = IMMORTAL_COMP
                 else:
                     # Uncharged Zealots get kited by Terran Marines/Reapers/
-                    # Hellions and vaporized by Widow Mines (VeTerran 0.19 trade).
+                    # Hellions, vaporized by Widow Mines, and trade 1:1 into
+                    # proxy Zealot rushes where Stalkers kite for 0 damage.
                     comp = (
                         ARMY_COMP
                         if (
                             self._defense_opening
                             or self.enemy_race == Race.Terran
+                            or (
+                                self.enemy_race == Race.Protoss
+                                and self.structures(
+                                    UnitID.CYBERNETICSCORE
+                                ).ready
+                                and enemy_zealots >= 4
+                                and self.time < 300.0
+                            )
                         )
                         else self._emergency_comp
                     )
@@ -2295,6 +2350,7 @@ class PhoenixBot(AresBot):
                         and len(self.townhalls) >= 2
                         and emerg_army_supply >= 6.0
                         and self.enemy_race in (Race.Terran, Race.Protoss)
+                        and not self._serious_home_threat()
                     )
                 )
             )
