@@ -71,7 +71,10 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         target_robos = 1 if (total_bases >= 2 or t >= 220.0 or intel.seen_cloak_or_burrow) else 0
         if total_bases >= 3 and (want_robo_bay or snap.vespene >= 400):
             target_robos = 2
-        target_stargates = 1 if (intel.seen_air_combat and total_bases >= 2) else 0
+        # Never build Stargate/VoidRays into Terran bio+Medivac+Viking (Lesson L004)
+        target_stargates = (
+            1 if (intel.seen_air_combat and total_bases >= 2 and not (intel.race == "Terran" and intel.seen_bio)) else 0
+        )
 
     target_forges = 0
     if total_bases >= 2 and t >= 280.0:
@@ -201,9 +204,10 @@ def _choose_composition(
             }
 
     if intel.seen_air_combat and not intel.seen_mass_air:
-        weights[UnitID.STALKER] = weights.get(UnitID.STALKER, 0.0) + 0.12
-        weights[UnitID.VOIDRAY] = weights.get(UnitID.VOIDRAY, 0.0) + 0.14
-        weights[UnitID.ZEALOT] = max(0.08, weights.get(UnitID.ZEALOT, 0.0) - 0.12)
+        weights[UnitID.STALKER] = weights.get(UnitID.STALKER, 0.0) + 0.14
+        if not (intel.race == "Terran" and intel.seen_bio):
+            weights[UnitID.VOIDRAY] = weights.get(UnitID.VOIDRAY, 0.0) + 0.14
+        weights[UnitID.ZEALOT] = max(0.08, weights.get(UnitID.ZEALOT, 0.0) - 0.10)
 
     # Bank-driven feedback (Principle 3: never float gas while building mineral-only units)
     if snap.vespene >= 450 and snap.minerals < 450:

@@ -106,6 +106,16 @@ class StrategyInvariantTests(unittest.TestCase):
         self.assertIn(UnitID.COLOSSUS, plan.composition)
         self.assertIn(UpgradeId.EXTENDEDTHERMALLANCE, plan.upgrades)
 
+    def test_terran_bio_with_medivacs_vikings_does_not_build_voidrays(self):
+        """Lesson L004 (Huginn & ANI_dev): never pivot to Stargate/VoidRays into Terran bio+Medivac+Viking."""
+        snap = _snap(time=600.0, bases=4, robos=2, has_robo_bay=True, stargates=0, vespene=800, minerals=200)
+        intel = EnemyRead(race="Terran", seen_bio=True, seen_air_combat=True, seen_mass_air=False)
+        plan = compute_plan(snap, intel)
+        self.assertTrue(plan.want_robo_bay)
+        self.assertEqual(plan.target_stargates, 0)
+        self.assertNotIn(UnitID.VOIDRAY, plan.composition)
+        self.assertIn(UnitID.COLOSSUS, plan.composition)
+
     def test_composition_always_sums_to_one(self):
         """ares SpawnController asserts math.isclose(sum(proportions), 1.0)."""
         import math

@@ -96,6 +96,21 @@ def unit_value(bot, u: Unit) -> float:
         return 100.0
 
 
+# Air units that threaten ground armies and warrant a dedicated Stargate/anti-air switch
+# (explicitly excludes support/anti-colossus air like Medivac, Raven, Viking, WarpPrism).
+MASS_AIR_THREAT_TYPES = {
+    UnitID.VOIDRAY,
+    UnitID.CARRIER,
+    UnitID.TEMPEST,
+    UnitID.MUTALISK,
+    UnitID.BROODLORD,
+    UnitID.BATTLECRUISER,
+    UnitID.BANSHEE,
+    UnitID.ORACLE,
+    UnitID.PHOENIX,
+}
+
+
 class IntelTracker:
     """Tracks persistent observations about the enemy without touching macro/combat."""
 
@@ -134,8 +149,7 @@ class IntelTracker:
         enemy_air_val = 0.0
         enemy_ground_val = 0.0
         home_threat_val = 0.0
-        air_units_now = 0
-        ground_combat_now = 0
+        mass_air_units_now = 0
 
         townhalls = bot.townhalls
         for e in enemies:
@@ -154,18 +168,20 @@ class IntelTracker:
 
             val = unit_value(bot, e)
             enemy_army_val += val
-            if e.type_id in AIR_COMBAT_TYPES or e.is_flying:
+            if e.type_id in MASS_AIR_THREAT_TYPES:
                 self._seen_air_combat = True
                 enemy_air_val += val
-                air_units_now += 1
+                mass_air_units_now += 1
+            elif e.type_id in AIR_COMBAT_TYPES:
+                self._seen_air_combat = True
             else:
                 enemy_ground_val += val
-                ground_combat_now += 1
 
             if townhalls and townhalls.closest_distance_to(e) < 28.0:
                 home_threat_val += val
 
-        self._peak_air_units = max(self._peak_air_units, air_units_now)
+        self._peak_air_units = max(self._peak_air_units, mass_air_units_now)
+        # Never classify Terran bio+Medivac+Viking as mass-air (Lesson L004)
         if (
             self._peak_air_units >= 4
             or self._seen_air_tech_count >= 2
