@@ -1588,6 +1588,7 @@ class PhoenixBot(AresBot):
         )
         if self._won_the_hold() or (
             self.time >= 300.0
+            and (self._enemy_has_expanded or self.time >= 360.0)
             and len(self.townhalls.ready) >= 2
             and army_supply >= 16.0
             and army_supply >= 1.8 * max(scouted_enemy, 1.0)
