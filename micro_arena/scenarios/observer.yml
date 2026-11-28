@@ -17,3 +17,13 @@ scenarios:
     max_seconds: 40
     upgrades: true
     objective: survive_detect
+
+  - name: observer_vs_dark_templar_turrets
+    # Permanently cloaked DTs + Missile Turrets directly test true cloak detection + turret perimeter holding
+    our_units: { OBSERVER: 1, STALKER: 6 }
+    enemy_units: { DARKTEMPLAR: 3, MISSILETURRET: 2 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    objective: survive_detect

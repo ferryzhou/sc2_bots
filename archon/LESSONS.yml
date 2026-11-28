@@ -36,3 +36,51 @@ lessons:
       - "micro_arena/scenarios/stalker.yml::blink_stalkers_vs_voidrays"
       - "micro_arena/scenarios/void_ray.yml::voidrays_vs_stalkers"
     status: codified
+
+  - id: L004
+    date: "2026-11-28"
+    source: "Div 4 scouting vs Huginn (#5158584, T, 1720) & ANI_dev (#5158577, T, 1710)"
+    layer: strategy
+    symptom: "Built 34 Void Rays vs Huginn (254 Marines, 19 Vikings, 6 Thors) and 9 Void Rays vs ANI_dev (209 Marines) while halting Colossus production, throwing 1.80x army-value leads."
+    root_cause: "Terran support/anti-colossus air (Medivacs, Vikings, Liberators) triggered seen_mass_air / Stargate Void Ray switch into Stim Bio+Viking."
+    safeguards:
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_terran_bio_with_medivacs_vikings_does_not_build_voidrays"
+    status: codified
+
+  - id: L005
+    date: "2026-11-28"
+    source: "Div 4 scouting vs Huginn (#5158584, T), Molly (#5158581, T), zig-spudde (#5158579, T)"
+    layer: micro
+    symptom: "Equal/superior ground armies marched frontally into entrenched Siege Tanks + Bio/Vikings and trickled small Stalker packs into 1-base Tank+Lib (0.07-0.36 trades)."
+    root_cause: "CombatCoordinator needs Siege Tank/Liberator zone awareness, army grouping before engaging siege lines, and Stalker Viking/Liberator priority."
+    safeguards:
+      - "micro_arena/scenarios/colossus.yml::colossus_vs_terran_bio"
+    status: open
+
+  - id: L006
+    date: "2026-11-28"
+    source: "Div 4 scouting vs Snow (#5158576, Z, 1658)"
+    layer: strategy+micro
+    symptom: "Led 8625v7125 at 12:00 then lost 8025 in 30s walking ground army into 12 Range-Lurkers + 6 Brood Lords while banking 3315m/1733g."
+    root_cause: "No late-game Zerg Greater Spire / Brood Lord SkyToss transition."
+    safeguards: []
+    status: open
+
+  - id: L007
+    date: "2026-11-28"
+    source: "Div 4 scouting vs JimmyBotZ (#5158580, Z, 1725)"
+    layer: macro+strategy
+    symptom: "Never retook 3rd base after 06:40 loss (capped 49w vs 85 drones) and built only 2 Immortals vs 129 Roaches."
+    root_cause: "Single Robo spent 3 min on Observers and pivoted to Colossi against pure armored Roaches."
+    safeguards: []
+    status: open
+
+  - id: L008
+    date: "2026-11-28"
+    source: "Div 4 scouting vs ZeratulsRevenge (#5158583, P, 1664) & zig-spudde (#5158579, T, 1683)"
+    layer: strategy+micro
+    symptom: "Lost at 06:49 to 1-base 4-Gate pure Zealot all-in (built 2:11 Nat + 3:31 Robo + 2 Obs, Stalkers failed to kite slow Zealots)."
+    root_cause: "All-in defense did not freeze tech/gas or kite slow Zealots cleanly."
+    safeguards:
+      - "micro_arena/scenarios/stalker.yml::stalkers_vs_zealots"
+    status: open

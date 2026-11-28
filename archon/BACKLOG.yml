@@ -7,7 +7,8 @@ tasks:
     owner_file: archon/bot/skills/stalker.py
     benchmark: "micro_arena/runner.py --skill stalker --compare archon/benchmarks/micro_scores.json"
     goal: "Improve Blink Stalker focus-fire, concave spread, and Prismatic Alignment kiting score."
-    status: open
+    status: done
+    result: "Composite 86.10 -> 98.72 (+12.62, 100% win rate across all 4 scenarios)"
 
   - id: SKILL-COLOSSUS-01
     owner_file: archon/bot/skills/colossus.py
@@ -19,7 +20,8 @@ tasks:
     owner_file: archon/bot/skills/observer.py
     benchmark: "micro_arena/runner.py --skill observer --compare archon/benchmarks/micro_scores.json"
     goal: "Keep Observer alive >=95% in turret + cloaked banshee detection scenarios."
-    status: open
+    status: done
+    result: "Fixed turret-runaway bug; 100% Observer survival across all rounds + 98-100 vs cloaked DTs"
 
   - id: SKILL-VOIDRAY-01
     owner_file: archon/bot/skills/void_ray.py
@@ -43,4 +45,23 @@ tasks:
     owner_file: archon/bot/strategy.py
     benchmark: "archon/verify.py --gate 1 && archon/verify.py --gate 3"
     goal: "Diagnose the 10-game Div 4 scouting batch losses (ANI_dev, zig-spudde, JimmyBotZ, Molly, ZeratulsRevenge) and codify top lessons into LESSONS.yml + strategy invariants."
+    status: done
+    result: "Codified L004-L008; fixed L004 Terran Bio+Medivac/Viking false mass-air Void Ray switch"
+
+  - id: COMBAT-SIEGE-L005
+    owner_file: archon/bot/combat.py
+    benchmark: "archon/verify.py --gate 1 && archon/verify.py --gate 3"
+    goal: "Add Siege Tank / Liberator zone discipline and army-grouping before engaging entrenched siege lines (L005)."
+    status: open
+
+  - id: STRATEGY-PVZ-L006-L007
+    owner_file: archon/bot/strategy.py
+    benchmark: "archon/verify.py --gate 1 && archon/verify.py --gate 3"
+    goal: "Add double-Robo Immortal vs mass Roach, fast 3rd re-expand, and Greater Spire/Brood Lord SkyToss transition (L006, L007)."
+    status: open
+
+  - id: STRATEGY-CHEESE-L008
+    owner_file: archon/bot/strategy.py
+    benchmark: "archon/verify.py --gate 1 && archon/verify.py --gate 3"
+    goal: "Freeze tech/gas and add Gates+Batteries on scouted 1-base 4-Gate Zealot / 1-base Tank+Lib all-ins (L008)."
     status: open
