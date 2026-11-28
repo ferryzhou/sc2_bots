@@ -43,7 +43,7 @@ BuildChoices:
     Terran:
         BotName: TerranRace
         Cycle:
-            - SafeExpand
+            - SafeExpandTerran
 
     Zerg:
         BotName: ZergRace
@@ -68,6 +68,23 @@ Builds:
             - 23 zealot
             - 27 expand
             - 27 gas
+
+    # PvT standard opening: 20 Nexus + fast Stalkers (never 2 Zealots that get
+    # kited for 0 damage by 02:20 Reapers and leave 0 Stalkers vs 03:15 Cyclones).
+    SafeExpandTerran:
+        ConstantWorkerProductionTill: 44
+        OpeningBuildOrder:
+            - 14 pylon @ ramp
+            - 15 gateway @ ramp
+            - 15 worker_scout
+            - 16 gas
+            - 19 core @ ramp
+            - 20 expand
+            - 21 pylon
+            - 22 stalker
+            - 24 gateway
+            - 25 gas
+            - 26 stalker
 
     GateExpand:
         ConstantWorkerProductionTill: 44
