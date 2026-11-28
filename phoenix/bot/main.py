@@ -1746,18 +1746,35 @@ class PhoenixBot(AresBot):
         want_colossus = UnitID.COLOSSUS in comp
         want_immortal = UnitID.IMMORTAL in comp
         if not (want_colossus or want_immortal):
-            # When locked to ARMY_COMP by enemy air (e.g. Cloaked Banshees),
-            # never pause Stalkers or build extra Robos, but don't leave our
-            # detection Robo sitting idle if enemy ground also has Siege Tanks
-            # / Cyclones / Marauders and we already have >=8 Stalkers.
+            # When locked to ARMY_COMP by enemy air (e.g. Banshees or
+            # Liberators), never build extra Robos, but don't leave our Robo
+            # sitting idle if enemy ground also has Siege Tanks / Cyclones /
+            # Marauders and we already have >=8 Stalkers. Briefly save for up
+            # to 4 Immortals when enemy armored ground is heavy (>=8 supply).
+            armored_ground = self._enemy_armored_light_supply()[0]
             if (
                 stalkers >= 8
-                and immortals < 2
-                and self._enemy_armored_light_supply()[0] >= 6.0
-                and self.can_afford(UnitID.IMMORTAL)
+                and immortals < (4 if armored_ground >= 12.0 else 2)
+                and armored_ground >= 6.0
                 and self.supply_left >= 4
             ):
-                idle_robos.first.train(UnitID.IMMORTAL)
+                if self.can_afford(UnitID.IMMORTAL):
+                    idle_robos.first.train(UnitID.IMMORTAL)
+                    self._robo_save_since = 0.0
+                    return False
+                if (
+                    armored_ground >= 8.0
+                    and self.vespene >= 100
+                    and self.time >= self._robo_save_cooldown_until
+                ):
+                    if self._robo_save_since == 0.0:
+                        self._robo_save_since = self.time
+                    elif self.time - self._robo_save_since > 6.0:
+                        self._robo_save_since = 0.0
+                        self._robo_save_cooldown_until = self.time + 12.0
+                        return False
+                    return True
+            self._robo_save_since = 0.0
             return False
 
         zealots = self.units(UnitID.ZEALOT).amount + self.already_pending(
@@ -3116,8 +3133,8 @@ class PhoenixBot(AresBot):
                             )
                         )
                 if (
-                    self.minerals >= 325
-                    and self.vespene >= 350
+                    self.minerals >= 225
+                    and self.vespene >= 175
                     and not need_expand
                     and not saving_minerals
                     and (UnitID.IMMORTAL in comp or UnitID.COLOSSUS in comp)
@@ -3126,7 +3143,13 @@ class PhoenixBot(AresBot):
                     robos = self.structures(UnitID.ROBOTICSFACILITY).amount
                     pending_robos = self.already_pending(UnitID.ROBOTICSFACILITY)
                     target_robos = min(3, max(1, len(self.townhalls) - 1))
-                    if army_supply < 28.0:
+                    if (
+                        len(self.townhalls) >= 2
+                        and self.time >= 390.0
+                        and army_supply >= 24.0
+                    ):
+                        target_robos = max(target_robos, 2)
+                    if army_supply < 24.0:
                         target_robos = 1
                     elif army_supply < 50.0:
                         target_robos = min(target_robos, 2)
@@ -3313,26 +3336,42 @@ class PhoenixBot(AresBot):
         ):
             return
         idle_twilights = self.structures(UnitID.TWILIGHTCOUNCIL).ready.idle
-        if (
-            idle_twilights
-            and UpgradeId.BLINKTECH not in self.state.upgrades
-            and not self.already_pending_upgrade(UpgradeId.BLINKTECH)
-            and self.can_afford(UpgradeId.BLINKTECH)
-        ):
-            idle_twilights.first.research(UpgradeId.BLINKTECH)
-        elif (
-            idle_twilights
-            and UpgradeId.BLINKTECH in self.state.upgrades
-            and UpgradeId.CHARGE not in self.state.upgrades
-            and not self.already_pending_upgrade(UpgradeId.CHARGE)
-            and len(self.townhalls) >= 2
-            and (
-                self._enemy_air_supply() < 16.0
-                or self._enemy_armored_light_supply()[0] >= 12.0
+        if idle_twilights:
+            enemy_army = self.mediator.get_enemy_army_dict
+            heavy_anti_armored_ground = (
+                len(self.townhalls) >= 2
+                and self._enemy_air_supply() < 6.0
+                and (
+                    len(enemy_army[UnitID.MARAUDER]) >= 4
+                    or (
+                        len(enemy_army[UnitID.SIEGETANK])
+                        + len(enemy_army[UnitID.SIEGETANKSIEGED])
+                    )
+                    >= 2
+                )
             )
-            and self.can_afford(UpgradeId.CHARGE)
-        ):
-            idle_twilights.first.research(UpgradeId.CHARGE)
+            need_blink = (
+                UpgradeId.BLINKTECH not in self.state.upgrades
+                and not self.already_pending_upgrade(UpgradeId.BLINKTECH)
+            )
+            need_charge = (
+                UpgradeId.CHARGE not in self.state.upgrades
+                and not self.already_pending_upgrade(UpgradeId.CHARGE)
+                and len(self.townhalls) >= 2
+                and (
+                    self._enemy_air_supply() < 16.0
+                    or self._enemy_armored_light_supply()[0] >= 12.0
+                )
+            )
+            if heavy_anti_armored_ground and need_charge:
+                if self.can_afford(UpgradeId.CHARGE):
+                    idle_twilights.first.research(UpgradeId.CHARGE)
+            elif need_blink:
+                if self.can_afford(UpgradeId.BLINKTECH):
+                    idle_twilights.first.research(UpgradeId.BLINKTECH)
+            elif need_charge:
+                if self.can_afford(UpgradeId.CHARGE):
+                    idle_twilights.first.research(UpgradeId.CHARGE)
         idle_forges = self.structures(UnitID.FORGE).ready.idle
         if not idle_forges:
             return
@@ -3695,9 +3734,22 @@ class PhoenixBot(AresBot):
                 )
                 is_locked_on = unit.has_buff(BuffId.LOCKON)
                 if unit.type_id == UnitID.ZEALOT:
-                    # Zealots are melee: always close in and fight rather than
-                    # kiting backwards away from enemies
-                    maneuver.add(AMove(unit=unit, target=enemy_target.position))
+                    # Zealots are melee: close in and fight, EXCEPT never charge
+                    # into unrevealed burrowed Lurkers (10-tile spine range)
+                    # while blind (Snow 81 Lurker kills).
+                    if unrevealed_threats and any(
+                        t.type_id == UnitID.LURKERMPBURROWED
+                        and (
+                            t.distance_to(unit) < 10.5
+                            or t.distance_to(enemy_target) < 9.5
+                        )
+                        for t in unrevealed_threats
+                    ):
+                        maneuver.add(KeepUnitSafe(unit=unit, grid=grid))
+                    else:
+                        maneuver.add(
+                            AMove(unit=unit, target=enemy_target.position)
+                        )
                 elif unit.type_id == UnitID.VOIDRAY:
                     if (
                         unit.shield_percentage < 0.15
