@@ -299,6 +299,7 @@ class PhoenixBot(AresBot):
         self._posthold_logged: bool = False
         self._need_detection: bool = False
         self._detection_logged: bool = False
+        self._seen_capital_air: bool = False
         self._nat_rescout_tag: Optional[int] = None
         self._nat_rescout_done: bool = False
         self._enemy_has_expanded: bool = False
@@ -702,14 +703,12 @@ class PhoenixBot(AresBot):
         )
         has_charge = UpgradeId.CHARGE in self.state.upgrades
         ground = armored + light
-        capital_air_tech = (
-            capital_air >= 6.0
-            or heavy_air >= 9.0
-            or any(
-                s.type_id in (UnitID.FUSIONCORE, UnitID.FLEETBEACON)
-                for s in self.enemy_structures
-            )
-        )
+        if capital_air >= 6.0 or any(
+            s.type_id in (UnitID.FUSIONCORE, UnitID.FLEETBEACON)
+            for s in self.enemy_structures
+        ):
+            self._seen_capital_air = True
+        capital_air_tech = self._seen_capital_air or heavy_air >= 9.0
         if capital_air_tech:
             return (
                 CHARGELOT_CAPITAL_AIR_COMP
@@ -1340,6 +1339,7 @@ class PhoenixBot(AresBot):
                     self.game_info.map_center, 4.0
                 )
             grid: np.ndarray = self.mediator.get_ground_grid
+            air_grid: np.ndarray = self.mediator.get_air_grid
             attackable_enemy: Units = enemy_army.filter(
                 lambda u: not (u.is_cloaked or u.is_burrowed) or u.is_revealed
             )
@@ -1355,13 +1355,30 @@ class PhoenixBot(AresBot):
                 maneuver: CombatManeuver = CombatManeuver()
                 has_action = False
                 # Fighting retreat: shoot pursuing enemies (e.g. fast Cyclones
-                # or Zerglings) whenever our weapon is off cooldown instead of
-                # blind move-commanding 60 tiles home while dying for 0 damage.
+                # or Battlecruisers) whenever our weapon is off cooldown instead
+                # of blind move-commanding 60 tiles home while dying for 0 dmg.
                 if attackable_enemy and (
                     in_range := cy_in_attack_range(unit, attackable_enemy)
                 ):
+                    caps_r = [
+                        u for u in in_range if u.type_id in CAPITAL_AIR_TYPES
+                    ]
+                    retreat_targets = (
+                        [min(caps_r, key=lambda u: u.health + u.shield)]
+                        if caps_r
+                        else in_range
+                    )
+                    if (
+                        unit.type_id == UnitID.VOIDRAY
+                        and any(u.is_armored for u in retreat_targets)
+                        and not unit.has_buff(BuffId.VOIDRAYSWARMDAMAGEBOOST)
+                        and self.time - self._aligned_at.get(unit.tag, -100.0)
+                        > 43.0
+                    ):
+                        unit(AbilityId.EFFECT_VOIDRAYPRISMATICALIGNMENT)
+                        self._aligned_at[unit.tag] = self.time
                     maneuver.add(
-                        ShootTargetInRange(unit=unit, targets=in_range)
+                        ShootTargetInRange(unit=unit, targets=retreat_targets)
                     )
                     has_action = True
                 dest_rally = rally
@@ -1376,7 +1393,9 @@ class PhoenixBot(AresBot):
                 if unit.distance_to(dest_rally) > 8.0:
                     maneuver.add(
                         PathUnitToTarget(
-                            unit=unit, grid=grid, target=dest_rally
+                            unit=unit,
+                            grid=air_grid if unit.is_flying else grid,
+                            target=dest_rally,
                         )
                     )
                     maneuver.add(AMove(unit=unit, target=dest_rally))
@@ -1814,12 +1833,14 @@ class PhoenixBot(AresBot):
         if not want_save:
             self._stargate_save_since = 0.0
             return False
-        max_wait = 14.0 if void_rays < 4 else 8.0
+        max_wait = 16.0 if (void_rays < 6 or self.vespene >= 250) else 8.0
         if self._stargate_save_since == 0.0:
             self._stargate_save_since = self.time
         elif self.time - self._stargate_save_since > max_wait:
             self._stargate_save_since = 0.0
-            self._stargate_save_cooldown_until = self.time + 8.0
+            self._stargate_save_cooldown_until = self.time + (
+                4.0 if self.vespene >= 250 else 8.0
+            )
             return False
         return True
 
@@ -3662,16 +3683,33 @@ class PhoenixBot(AresBot):
                         )
                     )
                     self._blinked_at[unit.tag] = self.time
+                elif is_locked_on:
+                    # Cyclone Lock-On tether is 15 tiles; KeepUnitSafe stops
+                    # at ~7.5 tiles (still inside tether!). Retreat directly
+                    # away from the Cyclone / toward home to break Lock-On.
+                    cyclones = only_enemy_units.of_type(UnitID.CYCLONE)
+                    if cyclones:
+                        c = cyclones.closest_to(unit)
+                        away = unit.position.towards(c.position, -6.0)
+                        if not self.in_pathing_grid(away):
+                            away = self.start_location
+                    else:
+                        away = self.start_location
+                    maneuver.add(
+                        PathUnitToTarget(
+                            unit=unit,
+                            grid=air_grid if unit.is_flying else grid,
+                            target=away,
+                        )
+                    )
                 elif (
                     (
                         unit.shield_percentage < 0.1
                         and unit.health_percentage < 0.75
                     )
                     or (is_shredded and unit.shield_percentage < 0.7)
-                    or is_locked_on
                 ):
-                    # Walk back when hull is taking damage, -3 armor debuffed,
-                    # or tethered by Cyclone Lock-On (breaks 15-range tether).
+                    # Walk back when hull is taking damage or -3 armor debuffed.
                     maneuver.add(KeepUnitSafe(unit=unit, grid=grid))
                 else:
                     # Ranged stutter: ONLY step back on cooldown when already in
