@@ -726,6 +726,11 @@ class PhoenixBot(AresBot):
                 self.units(UnitID.VOIDRAY).amount
                 + self.already_pending(UnitID.VOIDRAY)
             )
+            + 5.0
+            * (
+                self.units(UnitID.TEMPEST).amount
+                + self.already_pending(UnitID.TEMPEST)
+            )
         )
         if (
             (air >= AIR_TRIGGER and air > max(armored, light) and (ground < 8.0 or own_aa_supply < 2.2 * air))
@@ -1260,7 +1265,10 @@ class PhoenixBot(AresBot):
                 + forces(UnitID.COLOSSUS).amount
                 >= 3
             )
-            or forces(UnitID.VOIDRAY).amount >= 2
+            or (
+                forces(UnitID.VOIDRAY).amount + forces(UnitID.TEMPEST).amount
+                >= 2
+            )
         )
         siege_tank_hold = (
             heavy_siege >= 2
@@ -1803,8 +1811,8 @@ class PhoenixBot(AresBot):
         return True
 
     def _train_stargate_units(self, comp: dict[UnitID, dict]) -> bool:
-        """Train Void Rays directly from idle Stargates when CAPITAL_AIR_COMP
-        is active (Battlecruisers, Carriers, Tempests, Brood Lords)."""
+        """Train Tempests (once Fleet Beacon is ready vs Capital Air) or Void
+        Rays directly from idle Stargates when CAPITAL_AIR_COMP is active."""
         if UnitID.VOIDRAY not in comp:
             self._stargate_save_since = 0.0
             return False
@@ -1812,28 +1820,36 @@ class PhoenixBot(AresBot):
         if not idle_sgs:
             self._stargate_save_since = 0.0
             return False
-        if self.can_afford(UnitID.VOIDRAY) and self.supply_left >= 4:
-            idle_sgs.first.train(UnitID.VOIDRAY)
+        want_tempest = self._seen_capital_air and bool(
+            self.structures(UnitID.FLEETBEACON).ready
+        )
+        sg_unit = UnitID.TEMPEST if want_tempest else UnitID.VOIDRAY
+        supply_need = 5 if want_tempest else 4
+        if self.can_afford(sg_unit) and self.supply_left >= supply_need:
+            idle_sgs.first.train(sg_unit)
             self._stargate_save_since = 0.0
             return False
         army_supply = self.supply_used - self.supply_workers
         stalkers = self.units(UnitID.STALKER).amount + self.already_pending(
             UnitID.STALKER
         )
-        void_rays = self.units(UnitID.VOIDRAY).amount + self.already_pending(
-            UnitID.VOIDRAY
+        sg_count = (
+            self.units(UnitID.VOIDRAY).amount
+            + self.already_pending(UnitID.VOIDRAY)
+            + self.units(UnitID.TEMPEST).amount
+            + self.already_pending(UnitID.TEMPEST)
         )
         want_save = (
             army_supply >= 8.0
             and stalkers >= 4
-            and self.vespene >= 100
-            and self.supply_left >= 4
+            and self.vespene >= 120
+            and self.supply_left >= supply_need
             and self.time >= self._stargate_save_cooldown_until
         )
         if not want_save:
             self._stargate_save_since = 0.0
             return False
-        max_wait = 16.0 if (void_rays < 6 or self.vespene >= 250) else 8.0
+        max_wait = 16.0 if (sg_count < 6 or self.vespene >= 250) else 8.0
         if self._stargate_save_since == 0.0:
             self._stargate_save_since = self.time
         elif self.time - self._stargate_save_since > max_wait:
@@ -2766,6 +2782,29 @@ class PhoenixBot(AresBot):
                             and self.minerals < 200
                         )
                     elif (
+                        self._seen_capital_air
+                        and bool(self.structures(UnitID.STARGATE).ready)
+                        and len(self.townhalls) >= 3
+                        and not self.structures(UnitID.FLEETBEACON)
+                        and not self.already_pending(UnitID.FLEETBEACON)
+                        and not self.not_started_but_in_building_tracker(
+                            UnitID.FLEETBEACON
+                        )
+                    ):
+                        macro_plan.add(
+                            BuildStructure(
+                                base_location=prod_base,
+                                structure_id=UnitID.FLEETBEACON,
+                                to_count=1,
+                                production=False,
+                            )
+                        )
+                        saving_for_tech = (
+                            can_pause_for_tech
+                            and self.vespene >= 150
+                            and self.minerals < 325
+                        )
+                    elif (
                         self.time >= 300.0
                         and len(self.townhalls.ready) >= 2
                         and bool(self.structures(UnitID.ROBOTICSFACILITY))
@@ -2788,12 +2827,40 @@ class PhoenixBot(AresBot):
                             )
                         )
 
+                idle_twi = self.structures(UnitID.TWILIGHTCOUNCIL).ready.idle
+                need_twi_upg = bool(idle_twi) and (
+                    (
+                        UpgradeId.BLINKTECH not in self.state.upgrades
+                        and not self.already_pending_upgrade(
+                            UpgradeId.BLINKTECH
+                        )
+                    )
+                    or (
+                        UpgradeId.BLINKTECH in self.state.upgrades
+                        and UpgradeId.CHARGE not in self.state.upgrades
+                        and not self.already_pending_upgrade(UpgradeId.CHARGE)
+                        and len(self.townhalls) >= 2
+                        and (
+                            self._enemy_air_supply() < 16.0
+                            or self._enemy_armored_light_supply()[0] >= 12.0
+                        )
+                    )
+                )
+                saving_for_twilight_upg = (
+                    need_twi_upg
+                    and self.vespene >= 150
+                    and self.minerals < 160
+                    and army_supply >= 10.0
+                    and not self._serious_home_threat()
+                )
+
                 saving_minerals = (
                     saving_for_observer
                     or saving_for_robo
                     or saving_for_robo_unit
                     or saving_for_stargate_unit
                     or saving_for_tech
+                    or saving_for_twilight_upg
                     or (need_expand and self.minerals < 425)
                 )
 
@@ -3080,20 +3147,21 @@ class PhoenixBot(AresBot):
                 gas_cap = (
                     2
                     if (self.supply_workers < 30 and self.vespene >= 100)
-                    else len(self.townhalls) * 2
+                    else min(8, len(self.townhalls) * 2)
                 )
-                if (not early_gate_priority or self.gas_buildings.amount < 2) and (
-                    not saving_minerals or self.vespene < 150
+                if (
+                    (not early_gate_priority or self.gas_buildings.amount < 2)
+                    and (not saving_minerals or self.vespene < 150)
+                    and self.vespene < 500
                 ):
                     macro_plan.add(GasBuildingController(to_count=gas_cap))
         else:
             macro_plan.add(SpawnController(ARMY_COMP))
-        self.register_behavior(macro_plan)
-
         self._research_warpgate()
         self._research_thermal_lance()
         if not saving_for_robo_unit:
             self._research_forge_and_twilight()
+        self.register_behavior(macro_plan)
         self._chrono_production()
 
     async def _fallback_build_robo(self) -> None:
@@ -3479,7 +3547,8 @@ class PhoenixBot(AresBot):
                             for u in reachable_units
                             if u.type_id in CAPITAL_AIR_TYPES
                         ]
-                        if unit.type_id in (UnitID.STALKER, UnitID.VOIDRAY)
+                        if unit.type_id
+                        in (UnitID.STALKER, UnitID.VOIDRAY, UnitID.TEMPEST)
                         else []
                     )
                     if caps_reachable:
@@ -3730,12 +3799,17 @@ class PhoenixBot(AresBot):
                     if (
                         in_range_unit
                         and enemy_target.type_id not in ALL_STRUCTURES
-                        and enemy_target.type_id != UnitID.BATTLECRUISER
+                        and (
+                            enemy_target.type_id != UnitID.BATTLECRUISER
+                            or unit.type_id == UnitID.TEMPEST
+                        )
                         and enemy_range <= own_range + 0.5
                     ):
                         maneuver.add(
                             StutterUnitBack(
-                                unit=unit, target=enemy_target, grid=grid
+                                unit=unit,
+                                target=enemy_target,
+                                grid=air_grid if unit.is_flying else grid,
                             )
                         )
                     elif not in_range_unit and (
@@ -3769,7 +3843,7 @@ class PhoenixBot(AresBot):
                 # doesn't arrive 10s early blind or piecemeal.
                 move_target = target
                 if (
-                    unit.type_id == UnitID.VOIDRAY
+                    unit.type_id in (UnitID.VOIDRAY, UnitID.TEMPEST)
                     and (
                         ground_forces := forces.filter(
                             lambda f: not f.is_flying
