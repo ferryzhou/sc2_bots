@@ -1269,9 +1269,25 @@ class PhoenixBot(AresBot):
             and forces_supply < self._pressure_valve_supply
         )
 
+        # Lanchester deathball scaling: attacking at 23 supply is right on 2
+        # bases, but streaming 25-35 supply waves on 3-4 bases into entrenched
+        # Siege Tanks / Thors / Ravens / Battlecruisers / Lurkers loses every
+        # wave at 0.10-0.30 trade (VeTerran 15:00-17:30, MicroMachine 12:30).
+        # Stage a full wave on 3+ bases against expanded opponents, and always
+        # attack once near max supply (>=180).
+        effective_attack_supply = self._attack_at_supply
+        effective_regroup_supply = self._regroup_below_supply
+        if self._enemy_has_expanded and self.supply_used < 180:
+            if self.time >= 690.0 and len(self.townhalls) >= 4:
+                effective_attack_supply = max(effective_attack_supply, 68.0)
+                effective_regroup_supply = max(effective_regroup_supply, 34.0)
+            elif self.time >= 510.0 and len(self.townhalls) >= 3:
+                effective_attack_supply = max(effective_attack_supply, 44.0)
+                effective_regroup_supply = max(effective_regroup_supply, 24.0)
+
         if self._commenced_attack:
             if (
-                forces_supply < self._regroup_below_supply
+                forces_supply < effective_regroup_supply
                 or (fight is not None and fight in LOSS_CLOSE_OR_WORSE)
                 or shredded_retreat
                 or (blind_to_cloak and forces_supply < self._pressure_valve_supply)
@@ -1283,7 +1299,8 @@ class PhoenixBot(AresBot):
             and not blind_to_cloak
             and not siege_tank_hold
             and (
-                forces_supply >= self._attack_at_supply
+                forces_supply >= effective_attack_supply
+                or self.supply_used >= 180
                 or (
                     forces_supply >= 18.0
                     and not self._enemy_has_expanded
@@ -1435,6 +1452,32 @@ class PhoenixBot(AresBot):
             return None
         return cy_closest_to(self.start_location, Units(threats, self))
 
+    def _serious_home_threat(self) -> bool:
+        """True when a real attack (not a 1-Reaper / 1-Banshee harass poke)
+        is threatening our bases: >= 6.0 combat supply near our townhalls or
+        >= 35% of our own army supply."""
+        threats = [
+            u
+            for u in self.enemy_units
+            if u.type_id not in WORKER_TYPES
+            and u.type_id not in COMMON_UNIT_IGNORE_TYPES
+            and not u.is_memory
+            and not u.is_hallucination
+            and (
+                any(u.distance_to(th) < DEFEND_RADIUS for th in self.townhalls)
+                or any(
+                    u.distance_to(s) < 14.0 for s in self.structures.ready
+                )
+            )
+        ]
+        if not threats:
+            return False
+        threat_supply = sum(
+            self.calculate_supply_cost(u.type_id) for u in threats
+        )
+        own_army = max(self.supply_used - self.supply_workers, 1.0)
+        return threat_supply >= 5.0 or threat_supply >= 0.35 * own_army
+
     def _early_aggression_seen(self) -> bool:
         """Enemy combat units or proxy structures near our main."""
         combat = [
@@ -1521,7 +1564,13 @@ class PhoenixBot(AresBot):
             and len(self.townhalls.ready) >= 2
             and army_supply >= 16.0
             and army_supply >= 1.8 * max(scouted_enemy, 1.0)
-            and not self._home_threat()
+            and not self._serious_home_threat()
+        ) or (
+            self.time >= 240.0
+            and len(self.townhalls.ready) >= 2
+            and self._enemy_has_expanded
+            and army_supply >= 8.0
+            and not self._serious_home_threat()
         ):
             if self._emergency:
                 self._emergency = False
@@ -1570,10 +1619,19 @@ class PhoenixBot(AresBot):
             + self.already_pending(UnitID.GATEWAY)
         )
         if (
-            self.time >= 315.0
-            and self.supply_workers >= 30
-            and army_supply >= 16.0
-            and gates_total >= 3
+            gates_total >= 3
+            and (
+                (
+                    self.time >= 315.0
+                    and self.supply_workers >= 30
+                    and army_supply >= 16.0
+                )
+                or (
+                    self.time >= 360.0
+                    and self.supply_workers >= 36
+                    and army_supply >= 12.0
+                )
+            )
         ):
             target = 3
         if (
@@ -2431,7 +2489,7 @@ class PhoenixBot(AresBot):
                     )
                     or (
                         bool(self._home_threat())
-                        and emerg_army_supply < 12.0
+                        and emerg_army_supply < 8.0
                         and self.workers.amount >= 16
                     )
                 )
@@ -2547,7 +2605,7 @@ class PhoenixBot(AresBot):
                 # bases once we already have 36+ probes (MicroMachine built 16
                 # probes while our army dropped to 2 Stalkers).
                 if not (
-                    (self._home_threat() and self.supply_workers >= 36)
+                    (self._serious_home_threat() and self.supply_workers >= 36)
                     or saving_for_robo_unit
                     or saving_for_stargate_unit
                 ):
@@ -2561,7 +2619,7 @@ class PhoenixBot(AresBot):
                 desired_bases = self._desired_bases(army_supply)
                 need_expand = (
                     not self._all_in_read
-                    and not self._home_threat()
+                    and not self._serious_home_threat()
                     and len(self.townhalls) < desired_bases
                     and not self.already_pending(UnitID.NEXUS)
                 )
@@ -2578,7 +2636,7 @@ class PhoenixBot(AresBot):
                 # (0 Colossi vs 43 Marines in BioBot2.0 / Terranosaur / Mulebot).
                 saving_for_tech = False
                 can_pause_for_tech = (
-                    not self._home_threat() or army_supply >= 20.0
+                    not self._serious_home_threat() or army_supply >= 20.0
                 )
                 macro_robo_ready = (
                     len(self.townhalls.ready) >= 2
@@ -2613,7 +2671,7 @@ class PhoenixBot(AresBot):
                 if (
                     (not need_expand or urgent_first_robo or urgent_robo_bay)
                     and not self._all_in_read
-                    and (not self._home_threat() or army_supply >= 16.0)
+                    and (not self._serious_home_threat() or army_supply >= 16.0)
                     and army_supply >= 6.0
                     and self.structures(UnitID.CYBERNETICSCORE).ready
                 ):
@@ -2695,7 +2753,7 @@ class PhoenixBot(AresBot):
                         and not self.not_started_but_in_building_tracker(
                             UnitID.TWILIGHTCOUNCIL
                         )
-                        and not self._home_threat()
+                        and not self._serious_home_threat()
                         and army_supply >= 12.0
                         and self.vespene >= 150
                         and self.minerals >= 150
@@ -2771,7 +2829,7 @@ class PhoenixBot(AresBot):
                     and pend_gates == 0
                     and not need_expand
                     and not saving_minerals
-                    and not self._home_threat()
+                    and not self._serious_home_threat()
                     and army_supply >= 8.0
                     and (
                         self.minerals < 160
@@ -2807,7 +2865,7 @@ class PhoenixBot(AresBot):
                             prioritize=(
                                 self.vespene >= 100
                                 and army_supply >= 22.0
-                                and not self._home_threat()
+                                and not self._serious_home_threat()
                                 and not saving_minerals
                             ),
                         )
@@ -2817,7 +2875,7 @@ class PhoenixBot(AresBot):
                         and cur_gates + pend_gates >= 5
                         and self.time > 360.0
                         and army_supply >= 24.0
-                        and not self._home_threat()
+                        and not self._serious_home_threat()
                         and not saving_minerals
                         and self.structures(UnitID.FORGE).amount == 1
                         and not self.already_pending(UnitID.FORGE)
@@ -2843,7 +2901,7 @@ class PhoenixBot(AresBot):
                 saving_for_upgrade_bldg = (
                     fresh_upgrade_bldg
                     and self.minerals < 175
-                    and not self._home_threat()
+                    and not self._serious_home_threat()
                 )
                 if not (
                     saving_minerals
@@ -3350,6 +3408,15 @@ class PhoenixBot(AresBot):
                         ]
                     else:
                         shoot_targets = in_attack_range
+                    if (
+                        unit.type_id == UnitID.VOIDRAY
+                        and any(u.is_armored for u in shoot_targets)
+                        and not unit.has_buff(BuffId.VOIDRAYSWARMDAMAGEBOOST)
+                        and self.time - self._aligned_at.get(unit.tag, -100.0)
+                        > 43.0
+                    ):
+                        unit(AbilityId.EFFECT_VOIDRAYPRISMATICALIGNMENT)
+                        self._aligned_at[unit.tag] = self.time
                     maneuver.add(
                         ShootTargetInRange(unit=unit, targets=shoot_targets)
                     )
@@ -3385,7 +3452,21 @@ class PhoenixBot(AresBot):
                     )
                 )
                 if reachable_units:
-                    enemy_target: Unit = cy_pick_enemy_target(reachable_units)
+                    caps_reachable = (
+                        [
+                            u
+                            for u in reachable_units
+                            if u.type_id in CAPITAL_AIR_TYPES
+                        ]
+                        if unit.type_id in (UnitID.STALKER, UnitID.VOIDRAY)
+                        else []
+                    )
+                    if caps_reachable:
+                        enemy_target: Unit = min(
+                            caps_reachable, key=lambda u: u.health + u.shield
+                        )
+                    else:
+                        enemy_target = cy_pick_enemy_target(reachable_units)
                 elif structures_close:
                     enemy_target = cy_pick_enemy_target(structures_close)
                 else:
@@ -3471,22 +3552,6 @@ class PhoenixBot(AresBot):
                     # kiting backwards away from enemies
                     maneuver.add(AMove(unit=unit, target=enemy_target.position))
                 elif unit.type_id == UnitID.VOIDRAY:
-                    if (
-                        in_range_unit
-                        and enemy_target.is_armored
-                        and not unit.has_buff(
-                            BuffId.VOIDRAYSWARMDAMAGEBOOST
-                        )
-                        and self.time - self._aligned_at.get(unit.tag, -100.0)
-                        > 43.0
-                    ):
-                        maneuver.add(
-                            UseAbility(
-                                AbilityId.EFFECT_VOIDRAYPRISMATICALIGNMENT,
-                                unit,
-                            )
-                        )
-                        self._aligned_at[unit.tag] = self.time
                     if (
                         unit.shield_percentage < 0.15
                         and unit.health_percentage < 0.65
