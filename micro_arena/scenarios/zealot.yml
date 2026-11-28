@@ -1,0 +1,17 @@
+skill: zealot
+scenarios:
+  - name: charge_zealots_vs_marines
+    our_units: { ZEALOT: 8 }
+    enemy_units: { MARINE: 16 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 35
+    upgrades: true
+
+  - name: charge_zealots_vs_siege_line
+    our_units: { ZEALOT: 8 }
+    enemy_units: { SIEGETANK: 2, MARINE: 8 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true

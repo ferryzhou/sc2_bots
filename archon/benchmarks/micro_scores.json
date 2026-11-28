@@ -1,0 +1,148 @@
+{
+  "skills": {
+    "immortal": {
+      "composite_score": 98.44,
+      "scenarios": {
+        "immortals_vs_roaches": {
+          "score": 100.0,
+          "win_pct": 100.0,
+          "survival_pct": 100.0,
+          "killed_pct": 100.0,
+          "trade_ratio": 24.0,
+          "rounds": 2
+        },
+        "immortals_vs_marauders": {
+          "score": 96.88,
+          "win_pct": 100.0,
+          "survival_pct": 87.5,
+          "killed_pct": 100.0,
+          "trade_ratio": 14.29,
+          "rounds": 2
+        }
+      }
+    },
+    "stalker": {
+      "composite_score": 86.1,
+      "scenarios": {
+        "stalkers_vs_zealots": {
+          "score": 70.66,
+          "win_pct": 50.0,
+          "survival_pct": 100.0,
+          "killed_pct": 82.7,
+          "trade_ratio": 14.0,
+          "rounds": 2
+        },
+        "blink_stalkers_vs_marines_medivac": {
+          "score": 96.66,
+          "win_pct": 100.0,
+          "survival_pct": 100.0,
+          "killed_pct": 86.7,
+          "trade_ratio": 26.0,
+          "rounds": 2
+        },
+        "blink_stalkers_vs_roaches": {
+          "score": 85.41,
+          "win_pct": 75.0,
+          "survival_pct": 100.0,
+          "killed_pct": 91.7,
+          "trade_ratio": 22.0,
+          "rounds": 2
+        },
+        "blink_stalkers_vs_voidrays": {
+          "score": 91.67,
+          "win_pct": 100.0,
+          "survival_pct": 66.7,
+          "killed_pct": 100.0,
+          "trade_ratio": 3.81,
+          "rounds": 2
+        }
+      }
+    },
+    "void_ray": {
+      "composite_score": 100.0,
+      "scenarios": {
+        "voidrays_vs_stalkers": {
+          "score": 100.0,
+          "win_pct": 100.0,
+          "survival_pct": 100.0,
+          "killed_pct": 100.0,
+          "trade_ratio": 28.0,
+          "rounds": 2
+        },
+        "voidrays_vs_corruptors": {
+          "score": 100.0,
+          "win_pct": 100.0,
+          "survival_pct": 100.0,
+          "killed_pct": 100.0,
+          "trade_ratio": 30.0,
+          "rounds": 2
+        }
+      }
+    },
+    "colossus": {
+      "composite_score": 95.84,
+      "scenarios": {
+        "colossus_vs_terran_bio": {
+          "score": 95.24,
+          "win_pct": 100.0,
+          "survival_pct": 100.0,
+          "killed_pct": 81.0,
+          "trade_ratio": 34.0,
+          "rounds": 2
+        },
+        "colossus_vs_zerg_swarm": {
+          "score": 96.43,
+          "win_pct": 100.0,
+          "survival_pct": 85.7,
+          "killed_pct": 100.0,
+          "trade_ratio": 9.0,
+          "rounds": 2
+        }
+      }
+    },
+    "observer": {
+      "composite_score": 87.5,
+      "scenarios": {
+        "observer_vs_cloaked_banshees": {
+          "score": 75.0,
+          "win_pct": 75.0,
+          "survival_pct": 100.0,
+          "killed_pct": 50.0,
+          "trade_ratio": 7.5,
+          "rounds": 2
+        },
+        "observer_evade_turrets": {
+          "score": 100.0,
+          "win_pct": 100.0,
+          "survival_pct": 100.0,
+          "killed_pct": 100.0,
+          "trade_ratio": 14.0,
+          "rounds": 2
+        }
+      }
+    },
+    "zealot": {
+      "composite_score": 90.9,
+      "scenarios": {
+        "charge_zealots_vs_marines": {
+          "score": 86.11,
+          "win_pct": 100.0,
+          "survival_pct": 50.0,
+          "killed_pct": 94.5,
+          "trade_ratio": 2.0,
+          "rounds": 2
+        },
+        "charge_zealots_vs_siege_line": {
+          "score": 95.69,
+          "win_pct": 100.0,
+          "survival_pct": 87.5,
+          "killed_pct": 95.2,
+          "trade_ratio": 9.5,
+          "rounds": 2
+        }
+      }
+    }
+  },
+  "updated_at": "2026-11-28T19:06:49.697298+00:00",
+  "map": "PylonAIE_v4"
+}

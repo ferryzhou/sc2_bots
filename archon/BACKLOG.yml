@@ -1,0 +1,46 @@
+# ArchonBot Source-Controlled Work Queue (for single-conversation swarm / teamwork).
+# Agents claim independent tasks (especially per-unit micro skills) without file overlap.
+# Statuses: open | in_progress | verified | done
+
+tasks:
+  - id: SKILL-STALKER-01
+    owner_file: archon/bot/skills/stalker.py
+    benchmark: "micro_arena/runner.py --skill stalker --compare archon/benchmarks/micro_scores.json"
+    goal: "Improve Blink Stalker focus-fire, concave spread, and Prismatic Alignment kiting score."
+    status: open
+
+  - id: SKILL-COLOSSUS-01
+    owner_file: archon/bot/skills/colossus.py
+    benchmark: "micro_arena/runner.py --skill colossus --compare archon/benchmarks/micro_scores.json"
+    goal: "Improve Colossus max-range splash targeting and anti-air hunter evasion vs Terran bio."
+    status: open
+
+  - id: SKILL-OBSERVER-01
+    owner_file: archon/bot/skills/observer.py
+    benchmark: "micro_arena/runner.py --skill observer --compare archon/benchmarks/micro_scores.json"
+    goal: "Keep Observer alive >=95% in turret + cloaked banshee detection scenarios."
+    status: open
+
+  - id: SKILL-VOIDRAY-01
+    owner_file: archon/bot/skills/void_ray.py
+    benchmark: "micro_arena/runner.py --skill void_ray --compare archon/benchmarks/micro_scores.json"
+    goal: "Improve Prismatic Alignment timing, focus-fire, and wounded Void Ray pull-back."
+    status: open
+
+  - id: SKILL-IMMORTAL-01
+    owner_file: archon/bot/skills/immortal.py
+    benchmark: "micro_arena/runner.py --skill immortal --compare archon/benchmarks/micro_scores.json"
+    goal: "Maximize Immortal stutter-step and armored focus-fire trade ratio vs Roaches & Marauders."
+    status: open
+
+  - id: SKILL-ZEALOT-01
+    owner_file: archon/bot/skills/zealot.py
+    benchmark: "micro_arena/runner.py --skill zealot --compare archon/benchmarks/micro_scores.json"
+    goal: "Improve Charge Zealot surround and Siege Tank / bio engagement trade ratio."
+    status: open
+
+  - id: MACRO-SCOUT-DIV4
+    owner_file: archon/bot/strategy.py
+    benchmark: "archon/verify.py --gate 1 && archon/verify.py --gate 3"
+    goal: "Diagnose the 10-game Div 4 scouting batch losses (ANI_dev, zig-spudde, JimmyBotZ, Molly, ZeratulsRevenge) and codify top lessons into LESSONS.yml + strategy invariants."
+    status: open

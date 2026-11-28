@@ -1,0 +1,34 @@
+skill: stalker
+scenarios:
+  - name: stalkers_vs_zealots
+    our_units: { STALKER: 6 }
+    enemy_units: { ZEALOT: 8 }
+    spawn_distance: 10
+    rounds: 3
+    max_seconds: 40
+    upgrades: false
+
+  - name: blink_stalkers_vs_marines_medivac
+    our_units: { STALKER: 8 }
+    enemy_units: { MARINE: 22, MEDIVAC: 2 }
+    spawn_distance: 11
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+
+  - name: blink_stalkers_vs_roaches
+    our_units: { STALKER: 6 }
+    enemy_units: { ROACH: 12 }
+    spawn_distance: 11
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+
+  - name: blink_stalkers_vs_voidrays
+    # Direct Micro Arena benchmark derived from Season 2 VoidrayBot losses
+    our_units: { STALKER: 9 }
+    enemy_units: { VOIDRAY: 5 }
+    spawn_distance: 10
+    rounds: 3
+    max_seconds: 45
+    upgrades: true

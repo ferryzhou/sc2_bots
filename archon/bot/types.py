@@ -1,0 +1,108 @@
+"""Frozen data contracts separating Intel, Strategy, Macro, Combat, and UnitSkills.
+
+Keeping every boundary immutable and explicit makes Strategy 100% unit-testable
+without launching SC2, prevents Combat from mutating Macro state, and lets
+per-unit micro skills be developed and benchmarked in complete isolation.
+"""
+
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any
+
+from sc2.ids.unit_typeid import UnitTypeId as UnitID
+from sc2.ids.upgrade_id import UpgradeId
+from sc2.position import Point2
+
+
+class Posture(str, Enum):
+    OPENING = "opening"
+    HOLD = "hold"
+    MACRO = "macro"
+    DEFEND = "defend"
+    PRESSURE = "pressure"
+    ATTACK = "attack"
+
+
+@dataclass(frozen=True)
+class EnemyRead:
+    """Read-only summary of everything Intel has observed about the opponent."""
+
+    race: str = "Unknown"
+    seen_bases: int = 1
+    seen_early_aggression: bool = False
+    seen_air_combat: bool = False
+    seen_mass_air: bool = False
+    seen_cloak_or_burrow: bool = False
+    seen_siege_tanks: bool = False
+    seen_bio: bool = False
+    seen_mech: bool = False
+    seen_splash: bool = False
+    enemy_army_value: float = 0.0
+    enemy_air_value: float = 0.0
+    enemy_ground_value: float = 0.0
+    home_threat_value: float = 0.0
+    lethal_home_threat: bool = False
+
+
+@dataclass(frozen=True)
+class MacroSnapshot:
+    """Pure snapshot of our own economy, tech, and production state."""
+
+    time: float
+    minerals: int
+    vespene: int
+    supply_used: int
+    supply_cap: int
+    supply_left: int
+    workers: int
+    bases: int
+    pending_bases: int
+    gateways: int
+    robos: int
+    stargates: int
+    forges: int
+    has_cyber: bool
+    has_twilight: bool
+    has_robo_bay: bool
+    has_templar: bool
+    army_value: float
+    army_supply: float
+    opening_complete: bool
+    unit_counts: dict[UnitID, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Plan:
+    """Declarative execution plan computed by Strategy and consumed by Macro & Combat."""
+
+    posture: Posture
+    target_workers: int
+    target_bases: int
+    allow_expand: bool
+    composition: dict[UnitID, float]
+    target_gateways: int
+    target_robos: int
+    target_stargates: int
+    target_forges: int
+    want_twilight: bool
+    want_robo_bay: bool
+    want_observers: int
+    upgrades: tuple[UpgradeId, ...]
+    attack_supply: int
+    want_shield_battery_at_nat: bool = False
+
+
+@dataclass(frozen=True)
+class SkillContext:
+    """Read-only context passed to each isolated UnitSkill.execute(ctx)."""
+
+    bot: Any
+    units: Any
+    allies: Any
+    enemies: Any
+    target: Point2
+    retreat_point: Point2
+    posture: Posture
+    grid: Any
+    air_grid: Any
+    in_arena: bool = False
