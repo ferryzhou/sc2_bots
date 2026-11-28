@@ -1,0 +1,38 @@
+# ArchonBot Loss-Learning Ledger (source-controlled, replaces external trackers).
+# Every diagnosed ladder or local loss appends an entry here linked to its
+# permanent non-regression safeguard (invariant test, Micro Arena scenario, or sparring mimic).
+
+lessons:
+  - id: L001
+    date: "2026-11-28"
+    source: "Season 2 vs BioBotGod (#5156367, Terran, Elo 1615)"
+    layer: macro
+    symptom: "Stayed 1-base until 07:22, capped at 43-44 probes, built only 2 Colossi vs 105 Marines."
+    root_cause: "Emergency lockdown stalled natural expansion and probe cap stopped worker scaling on 3+ bases."
+    safeguards:
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_never_trapped_on_one_base_without_lethal_threat"
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_workers_scale_past_44_on_three_bases"
+      - "micro_arena/scenarios/colossus.yml::colossus_vs_terran_bio"
+    status: codified
+
+  - id: L002
+    date: "2026-11-28"
+    source: "Season 2 vs Slenderina (#5157522, Protoss, Elo 1653)"
+    layer: strategy
+    symptom: "Held army lead at 06:00-09:00 on 1 base while enemy scaled to 68 probes and rolled over."
+    root_cause: "Passive 1-base posture failed to expand behind early defense."
+    safeguards:
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_never_trapped_on_one_base_without_lethal_threat"
+    status: codified
+
+  - id: L003
+    date: "2026-11-28"
+    source: "Season 2 vs VoidrayBot (#5157339, Protoss, Elo 1654)"
+    layer: strategy+micro
+    symptom: "Built RoboticsBay at 08:29 vs 2-Stargate Void Rays, floated 1000+ gas, Stalkers melted to Prismatic Alignment."
+    root_cause: "No mass-air RoboBay suppression, insufficient Stargate production, and Stalkers stood inside charged Void Ray beams."
+    safeguards:
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_mass_air_skips_robo_bay_and_builds_stargates"
+      - "micro_arena/scenarios/stalker.yml::blink_stalkers_vs_voidrays"
+      - "micro_arena/scenarios/void_ray.yml::voidrays_vs_stalkers"
+    status: codified

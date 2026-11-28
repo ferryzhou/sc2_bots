@@ -1,0 +1,19 @@
+skill: observer
+scenarios:
+  - name: observer_vs_cloaked_banshees
+    our_units: { OBSERVER: 1, STALKER: 6 }
+    enemy_units: { BANSHEE: 3 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    objective: survive_detect
+
+  - name: observer_evade_turrets
+    our_units: { OBSERVER: 1, STALKER: 5 }
+    enemy_units: { BANSHEE: 2, MISSILETURRET: 2 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    objective: survive_detect

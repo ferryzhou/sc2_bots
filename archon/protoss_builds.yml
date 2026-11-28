@@ -1,0 +1,65 @@
+# ArchonBot opening builds, executed by the ares build runner.
+# Once the opening finishes, bot/strategy.py + bot/macro.py take over cleanly.
+
+UseData: True
+BuildSelection: WinrateBased
+MinGamesWinrateBased: 3
+
+BuildChoices:
+    test_123:
+        BotName: Test
+        Cycle:
+            - SafeExpand
+            - GateExpand
+
+    Protoss:
+        BotName: ProtossRace
+        Cycle:
+            - SafeExpand
+
+    Terran:
+        BotName: TerranRace
+        Cycle:
+            - GateExpand
+            - SafeExpand
+
+    Zerg:
+        BotName: ZergRace
+        Cycle:
+            - SafeExpand
+
+    Random:
+        BotName: RandomRace
+        Cycle:
+            - SafeExpand
+
+Builds:
+    # Units-first ramp-wall expand: safe vs early aggression, natural by ~3:30.
+    SafeExpand:
+        ConstantWorkerProductionTill: 44
+        OpeningBuildOrder:
+            - 14 pylon @ ramp
+            - 15 gateway @ ramp
+            - 15 worker_scout
+            - 16 gas
+            - 19 core @ ramp
+            - 19 zealot
+            - 22 pylon
+            - 22 gateway
+            - 23 zealot
+            - 27 expand
+            - 27 gas
+
+    # Economic 1-gate natural expand (~2:15 Nexus) for macro matchups.
+    GateExpand:
+        ConstantWorkerProductionTill: 44
+        OpeningBuildOrder:
+            - 14 pylon @ ramp
+            - 15 gateway @ ramp
+            - 15 worker_scout
+            - 16 gas
+            - 19 core @ ramp
+            - 20 expand
+            - 20 pylon
+            - 21 gas
+            - 22 gateway

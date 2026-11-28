@@ -1,0 +1,18 @@
+skill: colossus
+scenarios:
+  - name: colossus_vs_terran_bio
+    # Derived from BioBotGod Season 2 losses (Marines + Medivacs + Marauders)
+    our_units: { COLOSSUS: 2, STALKER: 6 }
+    enemy_units: { MARINE: 24, MARAUDER: 4, MEDIVAC: 2 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+
+  - name: colossus_vs_zerg_swarm
+    our_units: { COLOSSUS: 2, ZEALOT: 4 }
+    enemy_units: { ZERGLING: 24, HYDRALISK: 8 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true

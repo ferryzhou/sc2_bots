@@ -1,0 +1,26 @@
+# ArchonBot configuration (clean-room modular Protoss bot on ares-sc2).
+# Check `ares-sc2/src/ares/config.yml` for all valid options; values here override them.
+
+MyBotName: ArchonBot
+MyBotRace: Protoss
+
+AutoUploadToAiarena: False
+BotZipPubliclyDownloadable: False
+BotDataPubliclyDownloadable: False
+BotDataEnabled: True
+
+UseData: True
+Debug: False
+GameStep: 2
+DebugGameStep: 2
+
+Features:
+    TacticalGroundGrid: False
+
+DebugOptions:
+    ActiveGrid: TacticalGround
+    ChatDebug: False
+    DebugSpawn: False
+    ShowPathingCost: False
+    ResourceDebug: False
+    ShowBuildingFormation: False

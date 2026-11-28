@@ -1,0 +1,17 @@
+skill: immortal
+scenarios:
+  - name: immortals_vs_roaches
+    our_units: { IMMORTAL: 4 }
+    enemy_units: { ROACH: 12 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: false
+
+  - name: immortals_vs_marauders
+    our_units: { IMMORTAL: 4 }
+    enemy_units: { MARAUDER: 10 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true

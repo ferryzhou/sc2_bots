@@ -1,0 +1,17 @@
+skill: void_ray
+scenarios:
+  - name: voidrays_vs_stalkers
+    our_units: { VOIDRAY: 4 }
+    enemy_units: { STALKER: 8 }
+    spawn_distance: 10
+    rounds: 3
+    max_seconds: 45
+    upgrades: false
+
+  - name: voidrays_vs_corruptors
+    our_units: { VOIDRAY: 4 }
+    enemy_units: { CORRUPTOR: 6 }
+    spawn_distance: 10
+    rounds: 3
+    max_seconds: 45
+    upgrades: false

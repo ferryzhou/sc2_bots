@@ -31,6 +31,8 @@ BOT_REGISTRY = {
                 "[ares-sc2](https://github.com/AresSC2/ares-sc2)."),
     "griffin": ("GriffinBot", "# GriffinBot\n\nTerran bot made with "
                 "[ares-sc2](https://github.com/AresSC2/ares-sc2)."),
+    "archon": ("ArchonBot", "# ArchonBot\n\nModular Protoss bot with isolated "
+               "per-unit micro skills on [ares-sc2](https://github.com/AresSC2/ares-sc2)."),
 }
 
 ENROLL_MUTATION = """
