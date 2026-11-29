@@ -432,6 +432,7 @@ class PhoenixBot(AresBot):
         return (
             rax >= 3
             or (rax >= ONE_BASE_MIN_GATES and rax_techlabs >= 2)
+            or (rax >= ONE_BASE_MIN_GATES and rax_techlabs >= 1 and self.time < 105.0)
             or (rax >= ONE_BASE_MIN_GATES and marauders >= 2)
         )
 
@@ -2303,6 +2304,9 @@ class PhoenixBot(AresBot):
                 enemy_zealots = len(
                     self.mediator.get_enemy_army_dict[UnitID.ZEALOT]
                 )
+                enemy_marauders = len(
+                    self.mediator.get_enemy_army_dict[UnitID.MARAUDER]
+                )
                 if emerg_air >= 4.0 and (
                     emerg_air >= emerg_armored or emerg_stalkers < 6
                 ):
@@ -2315,12 +2319,17 @@ class PhoenixBot(AresBot):
                 else:
                     # Uncharged Zealots get kited by Terran Marines/Reapers/
                     # Hellions, vaporized by Widow Mines, and trade 1:1 into
-                    # proxy Zealot rushes where Stalkers kite for 0 damage.
+                    # proxy Zealot rushes — EXCEPT against Marauder rushes
+                    # (>=2 Marauders), where Armored Stalkers get 3-shot and
+                    # gas-starved while Light 0-gas Zealots tank and shred them.
                     comp = (
                         ARMY_COMP
                         if (
-                            self._defense_opening
-                            or self.enemy_race == Race.Terran
+                            (self._defense_opening and enemy_marauders < 2)
+                            or (
+                                self.enemy_race == Race.Terran
+                                and enemy_marauders < 2
+                            )
                             or (
                                 self.enemy_race == Race.Protoss
                                 and self.structures(
@@ -2716,11 +2725,22 @@ class PhoenixBot(AresBot):
                             )
                         )
                 # Bank-driven emergency Gateways: never float 1k+ minerals on 2
-                # gates during an emergency hold (Thssprtssbt / VeTerran), but
-                # never build Gateways #4-5 on 1 base while supply-blocked or
-                # while idle Gateways need Zealots (12PoolBot Persephone/Torches).
+                # gates during an emergency hold (Thssprtssbt / VeTerran /
+                # Mulebot), and on 2+ bases scale to 4 gates at 200m, while
+                # never building Gateways #4-5 on 1 base while supply-blocked
+                # or while idle Gateways need Zealots (12PoolBot).
+                gates_emerg_total = (
+                    self.structures(UnitID.GATEWAY).amount
+                    + self.structures(UnitID.WARPGATE).amount
+                    + self.already_pending(UnitID.GATEWAY)
+                )
+                emerg_gate_min_m = (
+                    200
+                    if (len(self.townhalls) >= 2 and gates_emerg_total < 4)
+                    else 300
+                )
                 if (
-                    self.minerals >= 300
+                    self.minerals >= emerg_gate_min_m
                     and not saving_for_robo
                     and not early_gate_priority
                     and self.supply_left >= 2
