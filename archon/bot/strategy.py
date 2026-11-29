@@ -16,12 +16,18 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     t = snap.time
     total_bases = snap.bases + snap.pending_bases
 
+    # Strategic mode flags (L003, L006, L007, L008)
+    one_base_defense = intel.seen_one_base_allin and t < 360.0 and total_bases <= 2
+    skytoss_needed = intel.seen_greater_spire_or_broodlord
+    mass_air = intel.seen_mass_air
+    mass_roach = intel.seen_mass_roach and intel.race == "Zerg" and not skytoss_needed and not mass_air
+
     # 1. Posture selection
-    if not snap.opening_complete and not intel.lethal_home_threat:
+    if not snap.opening_complete and not intel.lethal_home_threat and not one_base_defense:
         posture = Posture.OPENING
     elif intel.lethal_home_threat:
         posture = Posture.DEFEND
-    elif t < 240.0 and intel.seen_early_aggression:
+    elif one_base_defense or (t < 240.0 and intel.seen_early_aggression):
         posture = Posture.HOLD
     else:
         attack_supply = _attack_supply_threshold(snap, intel)
@@ -45,28 +51,55 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     if not intel.lethal_home_threat and t >= 240.0:
         desired_bases = max(desired_bases, min(6, intel.seen_bases))
 
+    # L007 (Mass Roach): re-expand 3rd promptly when we have workers and minerals
+    if mass_roach and snap.workers >= 32 and snap.minerals >= 400:
+        desired_bases = max(desired_bases, 3)
+
+    # L008 (1-base all-in): do not expand while actively holding a 1-base rush
+    if one_base_defense:
+        desired_bases = min(desired_bases, max(1, total_bases))
+
     allow_expand = (not intel.lethal_home_threat) and (total_bases < desired_bases)
     # Scale workers cleanly to full saturation (~22/base, capped at 74)
     target_workers = min(74, max(22, total_bases * 22))
-    if posture == Posture.HOLD and t < 240.0:
+    if one_base_defense:
+        target_workers = min(target_workers, 32 if total_bases >= 2 else 22)
+    elif posture == Posture.HOLD and t < 240.0:
         target_workers = min(target_workers, 26)
 
-    # 3. Tech & counter-composition (fixes VoidrayBot mass-air RoboBay waste)
-    mass_air = intel.seen_mass_air
-    want_twilight = snap.has_cyber and (t >= 260.0 or total_bases >= 2)
-    # Never waste RoboticsBay vs pure/mass air — invest in Stargates + Blink Stalkers instead.
+    # 3. Tech & counter-composition (L003, L004, L006, L007, L008)
+    freeze_gas_and_tech = one_base_defense
+    want_fleet_beacon = skytoss_needed and not one_base_defense
+    want_twilight = (not one_base_defense) and snap.has_cyber and (t >= 260.0 or total_bases >= 2)
+    # Never waste RoboticsBay vs mass air (L003), Brood Lords (L006), pure Mass Roach (L007), or 1-base all-ins (L008).
+    # In PvZ, do not rush RoboticsBay before seeing light swarm/splash or late game (t >= 420s) so pure Roach gets 2-Robo Immortals first.
+    pvz_wants_robo_bay = intel.race == "Zerg" and (t >= 420.0 or intel.seen_splash)
+    non_zerg_wants_robo_bay = intel.race != "Zerg" and (t >= 340.0 or intel.seen_bio or intel.race == "Terran")
     want_robo_bay = (
-        (not mass_air)
+        (not one_base_defense)
+        and (not mass_air)
+        and (not skytoss_needed)
+        and (not mass_roach)
         and snap.robos >= 1
         and total_bases >= 2
-        and (t >= 340.0 or intel.seen_bio or intel.race in ("Terran", "Zerg"))
+        and (pvz_wants_robo_bay or non_zerg_wants_robo_bay)
     )
 
-    if mass_air:
+    if one_base_defense:
+        target_robos = 1 if (intel.seen_cloak_or_burrow or intel.seen_lurker or snap.robos >= 1) else 0
+        target_stargates = 1 if mass_air else 0
+    elif skytoss_needed:
+        target_robos = 1 if (intel.seen_lurker or intel.seen_cloak_or_burrow or snap.robos >= 1) else 0
+        target_stargates = 3 if total_bases >= 3 else 2
+    elif mass_air:
         target_robos = 1 if (intel.seen_cloak_or_burrow or snap.robos >= 1) else 0
         target_stargates = 2 if total_bases >= 2 else 1
         if total_bases >= 3 and snap.vespene >= 400:
             target_stargates = 3
+    elif mass_roach:
+        # L007: keep 2 Robos even on 2 bases so losing 3rd does not halve Immortal output
+        target_robos = 2 if total_bases >= 2 else 1
+        target_stargates = 1 if (intel.seen_air_combat and total_bases >= 2) else 0
     else:
         target_robos = 1 if (total_bases >= 2 or t >= 220.0 or intel.seen_cloak_or_burrow) else 0
         if total_bases >= 3 and (want_robo_bay or snap.vespene >= 400):
@@ -77,49 +110,102 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         )
 
     target_forges = 0
-    if total_bases >= 2 and t >= 280.0:
+    if not one_base_defense and total_bases >= 2 and t >= 280.0:
         target_forges = 2 if (total_bases >= 3 or t >= 420.0) else 1
 
-    # Gateway scaling: ~3 gates per base + extra when floating minerals
-    base_gates = max(2, total_bases * 3)
-    if snap.minerals >= 600 and total_bases >= 2:
-        base_gates += 2
-    target_gateways = min(14, base_gates)
+    # Gateway scaling: ~3 gates per base + extra when floating minerals (or 3-4+ vs 1-base all-in)
+    if one_base_defense:
+        base_gates = 4 if total_bases >= 2 else 3
+        if snap.minerals >= 400:
+            base_gates += 1
+        target_gateways = min(14, base_gates)
+    else:
+        base_gates = max(2, total_bases * 3)
+        if snap.minerals >= 600 and total_bases >= 2:
+            base_gates += 2
+        target_gateways = min(14, base_gates)
 
-    want_observers = 2 if (intel.seen_cloak_or_burrow or t >= 300.0) else 1
+    if one_base_defense:
+        want_observers = 2 if (intel.seen_cloak_or_burrow or intel.seen_lurker) else 0
+    elif intel.seen_lurker or intel.seen_cloak_or_burrow:
+        want_observers = 2
+    elif mass_roach:
+        # L007: throttle to 1 Observer so Robo production stays focused on Immortals
+        want_observers = 1
+    else:
+        want_observers = 2 if t >= 300.0 else 1
     if target_robos == 0:
         want_observers = 0
 
+    if one_base_defense:
+        shield_batteries_target = 3
+    elif total_bases >= 2 and (intel.seen_early_aggression or t >= 220.0):
+        shield_batteries_target = 1
+    else:
+        shield_batteries_target = 0
+
     # 4. Army composition weights
-    comp = _choose_composition(snap, intel, want_robo_bay=want_robo_bay)
+    comp = _choose_composition(
+        snap,
+        intel,
+        want_robo_bay=want_robo_bay,
+        one_base_defense=one_base_defense,
+        skytoss_needed=skytoss_needed,
+        mass_roach=mass_roach,
+    )
 
     # 5. Upgrade priority queue
+    # Only emit Forge upgrades when target_forges > 0 (or a Forge already exists) so ares
+    # UpgradeController never sneak-builds a premature Forge before our planned timing.
+    allow_forge_upgrades = target_forges > 0 or snap.forges > 0
     upgrades: list[UpgradeId] = [UpgradeId.WARPGATERESEARCH]
-    if mass_air:
+    if one_base_defense:
+        pass
+    elif skytoss_needed or mass_air:
         upgrades.extend([
             UpgradeId.BLINKTECH,
             UpgradeId.PROTOSSAIRWEAPONSLEVEL1,
-            UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1,
             UpgradeId.PROTOSSAIRARMORSLEVEL1,
-            UpgradeId.PROTOSSGROUNDARMORSLEVEL1,
             UpgradeId.PROTOSSAIRWEAPONSLEVEL2,
-            UpgradeId.PROTOSSGROUNDWEAPONSLEVEL2,
-            UpgradeId.PROTOSSSHIELDSLEVEL1,
             UpgradeId.PROTOSSAIRWEAPONSLEVEL3,
         ])
-    else:
+        if allow_forge_upgrades:
+            upgrades.extend([
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1,
+                UpgradeId.PROTOSSGROUNDARMORSLEVEL1,
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL2,
+                UpgradeId.PROTOSSSHIELDSLEVEL1,
+            ])
+    elif mass_roach:
         upgrades.extend([
             UpgradeId.BLINKTECH,
-            UpgradeId.EXTENDEDTHERMALLANCE,
             UpgradeId.CHARGE,
-            UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1,
-            UpgradeId.PROTOSSGROUNDARMORSLEVEL1,
-            UpgradeId.PROTOSSGROUNDWEAPONSLEVEL2,
-            UpgradeId.PROTOSSGROUNDARMORSLEVEL2,
-            UpgradeId.PROTOSSGROUNDWEAPONSLEVEL3,
-            UpgradeId.PROTOSSGROUNDARMORSLEVEL3,
-            UpgradeId.PROTOSSSHIELDSLEVEL1,
         ])
+        if allow_forge_upgrades:
+            upgrades.extend([
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1,
+                UpgradeId.PROTOSSGROUNDARMORSLEVEL1,
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL2,
+                UpgradeId.PROTOSSGROUNDARMORSLEVEL2,
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL3,
+                UpgradeId.PROTOSSGROUNDARMORSLEVEL3,
+                UpgradeId.PROTOSSSHIELDSLEVEL1,
+            ])
+    else:
+        upgrades.append(UpgradeId.BLINKTECH)
+        if want_robo_bay or snap.has_robo_bay:
+            upgrades.append(UpgradeId.EXTENDEDTHERMALLANCE)
+        upgrades.append(UpgradeId.CHARGE)
+        if allow_forge_upgrades:
+            upgrades.extend([
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1,
+                UpgradeId.PROTOSSGROUNDARMORSLEVEL1,
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL2,
+                UpgradeId.PROTOSSGROUNDARMORSLEVEL2,
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL3,
+                UpgradeId.PROTOSSGROUNDARMORSLEVEL3,
+                UpgradeId.PROTOSSSHIELDSLEVEL1,
+            ])
 
     return Plan(
         posture=posture,
@@ -136,14 +222,17 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         want_observers=want_observers,
         upgrades=tuple(upgrades),
         attack_supply=_attack_supply_threshold(snap, intel),
-        want_shield_battery_at_nat=total_bases >= 2 and (intel.seen_early_aggression or t >= 220.0),
+        want_shield_battery_at_nat=total_bases >= 2 and (intel.seen_early_aggression or one_base_defense or t >= 220.0),
+        want_fleet_beacon=want_fleet_beacon,
+        shield_batteries_target=shield_batteries_target,
+        freeze_gas_and_tech=freeze_gas_and_tech,
     )
 
 
 def _attack_supply_threshold(snap: MacroSnapshot, intel: EnemyRead) -> int:
     if intel.seen_siege_tanks:
         return 56
-    if intel.seen_mass_air:
+    if intel.seen_mass_air or intel.seen_greater_spire_or_broodlord:
         return 46
     if snap.bases >= 3:
         return 52
@@ -151,14 +240,48 @@ def _attack_supply_threshold(snap: MacroSnapshot, intel: EnemyRead) -> int:
 
 
 def _choose_composition(
-    snap: MacroSnapshot, intel: EnemyRead, *, want_robo_bay: bool
+    snap: MacroSnapshot,
+    intel: EnemyRead,
+    *,
+    want_robo_bay: bool,
+    one_base_defense: bool = False,
+    skytoss_needed: bool = False,
+    mass_roach: bool = False,
 ) -> dict[UnitID, float]:
     """Return normalized unit weights driven by enemy read + bank feedback."""
-    if intel.seen_mass_air:
-        weights: dict[UnitID, float] = {
+    if one_base_defense:
+        if snap.robos > 0:
+            weights: dict[UnitID, float] = {
+                UnitID.STALKER: 0.52,
+                UnitID.ZEALOT: 0.28,
+                UnitID.IMMORTAL: 0.20,
+            }
+        else:
+            weights = {
+                UnitID.STALKER: 0.62,
+                UnitID.ZEALOT: 0.38,
+            }
+    elif skytoss_needed:
+        # L006: Brood Lord / Greater Spire SkyToss transition (drop Colossus/Immortal)
+        weights = {
+            UnitID.TEMPEST: 0.32,
+            UnitID.CARRIER: 0.24,
+            UnitID.VOIDRAY: 0.22,
+            UnitID.STALKER: 0.14,
+            UnitID.ZEALOT: 0.08,
+        }
+    elif intel.seen_mass_air:
+        weights = {
             UnitID.STALKER: 0.50,
             UnitID.VOIDRAY: 0.42,
             UnitID.ZEALOT: 0.08,
+        }
+    elif mass_roach:
+        # L007: Heavy Immortal focus vs pure armored Roaches (no Colossi)
+        weights = {
+            UnitID.IMMORTAL: 0.48,
+            UnitID.STALKER: 0.30,
+            UnitID.ZEALOT: 0.22,
         }
     elif intel.race == "Terran":
         if want_robo_bay and snap.has_robo_bay:
@@ -203,7 +326,7 @@ def _choose_composition(
                 UnitID.ZEALOT: 0.20,
             }
 
-    if intel.seen_air_combat and not intel.seen_mass_air:
+    if intel.seen_air_combat and not intel.seen_mass_air and not skytoss_needed and not one_base_defense:
         weights[UnitID.STALKER] = weights.get(UnitID.STALKER, 0.0) + 0.14
         if not (intel.race == "Terran" and intel.seen_bio):
             weights[UnitID.VOIDRAY] = weights.get(UnitID.VOIDRAY, 0.0) + 0.14
@@ -213,9 +336,12 @@ def _choose_composition(
     if snap.vespene >= 450 and snap.minerals < 450:
         weights[UnitID.ZEALOT] = min(weights.get(UnitID.ZEALOT, 0.0), 0.05)
         weights[UnitID.STALKER] = weights.get(UnitID.STALKER, 0.0) + 0.15
-        if snap.stargates > 0:
+        if skytoss_needed and snap.stargates > 0:
+            air_unit = UnitID.TEMPEST if snap.fleet_beacons > 0 else UnitID.VOIDRAY
+            weights[air_unit] = weights.get(air_unit, 0.0) + 0.15
+        elif snap.stargates > 0:
             weights[UnitID.VOIDRAY] = weights.get(UnitID.VOIDRAY, 0.0) + 0.15
-        elif snap.has_robo_bay:
+        elif want_robo_bay and snap.has_robo_bay:
             weights[UnitID.COLOSSUS] = weights.get(UnitID.COLOSSUS, 0.0) + 0.15
     elif snap.minerals >= 600 and snap.vespene < 100:
         weights[UnitID.ZEALOT] = weights.get(UnitID.ZEALOT, 0.0) + 0.25

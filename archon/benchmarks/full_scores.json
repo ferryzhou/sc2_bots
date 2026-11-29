@@ -1,23 +1,48 @@
 {
-  "updated_at": "2026-11-28T19:18:33.833102+00:00",
+  "updated_at": "2026-11-29T02:05:20.410869+00:00",
   "matches": [
     {
       "opponent": "terran_veryhard",
       "map": "PylonAIE_v4",
       "result": "Victory",
-      "game_time_s": 677.3,
-      "workers": 68,
+      "game_time_s": 569.5,
+      "workers": 66,
       "bases": 4
     },
     {
       "opponent": "zerg_veryhard",
       "map": "PylonAIE_v4",
       "result": "Victory",
-      "game_time_s": 686.1,
-      "workers": 69,
+      "game_time_s": 538.0,
+      "workers": 70,
       "bases": 4
+    },
+    {
+      "opponent": "fourgate",
+      "map": "PylonAIE_v4",
+      "result": "Victory",
+      "game_time_s": 561.3,
+      "workers": 0,
+      "bases": 0
+    },
+    {
+      "opponent": "macroroach",
+      "map": "PylonAIE_v4",
+      "result": "Victory",
+      "game_time_s": 995.4,
+      "workers": 0,
+      "bases": 0
+    },
+    {
+      "opponent": "phoenix",
+      "map": "PylonAIE_v4",
+      "result": "Victory",
+      "game_time_s": 0.0,
+      "wall_seconds": 456.0,
+      "workers": 0,
+      "bases": 0
     }
   ],
-  "wins": 2,
-  "total": 2
+  "wins": 5,
+  "total": 5
 }

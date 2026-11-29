@@ -1,0 +1,173 @@
+{
+  "updated_at": "2026-11-29T01:51:09.644435+00:00",
+  "map": "PylonAIE_v4",
+  "matches": [
+    {
+      "opponent": "banshee",
+      "race": "Terran",
+      "map": "PylonAIE_v4",
+      "result": "Victory",
+      "game_time_s": 606.8,
+      "wall_seconds": 242.6,
+      "replay": "/home/antigravity/ferryzhou/sc2_bots/archon/replays/sparring/ArchonBot_vs_banshee_PylonAIE_v4_0.SC2Replay"
+    },
+    {
+      "opponent": "fourgate",
+      "race": "Protoss",
+      "map": "PylonAIE_v4",
+      "result": "Victory",
+      "game_time_s": 561.3,
+      "wall_seconds": 206.2,
+      "replay": "/home/antigravity/ferryzhou/sc2_bots/archon/replays/sparring/ArchonBot_vs_fourgate_PylonAIE_v4_0.SC2Replay"
+    },
+    {
+      "opponent": "macroprotoss",
+      "race": "Protoss",
+      "map": "PylonAIE_v4",
+      "result": "Victory",
+      "game_time_s": 645.8,
+      "wall_seconds": 277.9,
+      "replay": "/home/antigravity/ferryzhou/sc2_bots/archon/replays/sparring/ArchonBot_vs_macroprotoss_PylonAIE_v4_0.SC2Replay"
+    },
+    {
+      "opponent": "macroroach",
+      "race": "Zerg",
+      "map": "PylonAIE_v4",
+      "result": "Victory",
+      "game_time_s": 995.4,
+      "wall_seconds": 573.5,
+      "replay": "/home/antigravity/ferryzhou/sc2_bots/archon/replays/sparring/ArchonBot_vs_macroroach_PylonAIE_v4_0.SC2Replay"
+    },
+    {
+      "opponent": "macroterran",
+      "race": "Terran",
+      "map": "PylonAIE_v4",
+      "result": "Victory",
+      "game_time_s": 613.9,
+      "wall_seconds": 267.4,
+      "replay": "/home/antigravity/ferryzhou/sc2_bots/archon/replays/sparring/ArchonBot_vs_macroterran_PylonAIE_v4_0.SC2Replay"
+    },
+    {
+      "opponent": "massling",
+      "race": "Zerg",
+      "map": "PylonAIE_v4",
+      "result": "Victory",
+      "game_time_s": 783.7,
+      "wall_seconds": 392.3,
+      "replay": "/home/antigravity/ferryzhou/sc2_bots/archon/replays/sparring/ArchonBot_vs_massling_PylonAIE_v4_0.SC2Replay"
+    },
+    {
+      "opponent": "stalker",
+      "race": "Protoss",
+      "map": "PylonAIE_v4",
+      "result": "Defeat",
+      "game_time_s": 501.1,
+      "wall_seconds": 196.9,
+      "replay": "/home/antigravity/ferryzhou/sc2_bots/archon/replays/sparring/ArchonBot_vs_stalker_PylonAIE_v4_0.SC2Replay"
+    },
+    {
+      "opponent": "tanklib",
+      "race": "Terran",
+      "map": "PylonAIE_v4",
+      "result": "Victory",
+      "game_time_s": 661.1,
+      "wall_seconds": 530.2,
+      "replay": "/home/antigravity/ferryzhou/sc2_bots/archon/replays/sparring/ArchonBot_vs_tanklib_PylonAIE_v4_0.SC2Replay"
+    },
+    {
+      "opponent": "twelvepool",
+      "race": "Zerg",
+      "map": "PylonAIE_v4",
+      "result": "Defeat",
+      "game_time_s": 332.7,
+      "wall_seconds": 208.5,
+      "replay": "/home/antigravity/ferryzhou/sc2_bots/archon/replays/sparring/ArchonBot_vs_twelvepool_PylonAIE_v4_0.SC2Replay"
+    },
+    {
+      "opponent": "voidray",
+      "race": "Protoss",
+      "map": "PylonAIE_v4",
+      "result": "Victory",
+      "game_time_s": 740.7,
+      "wall_seconds": 327.6,
+      "replay": "/home/antigravity/ferryzhou/sc2_bots/archon/replays/sparring/ArchonBot_vs_voidray_PylonAIE_v4_0.SC2Replay"
+    }
+  ],
+  "by_opponent": {
+    "banshee": {
+      "wins": 1,
+      "losses": 0,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "fourgate": {
+      "wins": 1,
+      "losses": 0,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "macroprotoss": {
+      "wins": 1,
+      "losses": 0,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "macroroach": {
+      "wins": 1,
+      "losses": 0,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "macroterran": {
+      "wins": 1,
+      "losses": 0,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "massling": {
+      "wins": 1,
+      "losses": 0,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "stalker": {
+      "wins": 0,
+      "losses": 1,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "tanklib": {
+      "wins": 1,
+      "losses": 0,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "twelvepool": {
+      "wins": 0,
+      "losses": 1,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "voidray": {
+      "wins": 1,
+      "losses": 0,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    }
+  },
+  "wins": 8,
+  "losses": 2,
+  "ties": 0,
+  "errors": 0,
+  "total": 10
+}

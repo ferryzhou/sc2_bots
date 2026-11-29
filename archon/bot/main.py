@@ -77,4 +77,5 @@ class ArchonBot(AresBot):
             army_supply=army_supply,
             opening_complete=opening_complete,
             unit_counts=dict(counts),
+            fleet_beacons=self.structures(UnitID.FLEETBEACON).ready.amount,
         )

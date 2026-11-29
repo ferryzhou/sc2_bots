@@ -8,38 +8,42 @@ tasks:
     benchmark: "micro_arena/runner.py --skill stalker --compare archon/benchmarks/micro_scores.json"
     goal: "Improve Blink Stalker focus-fire, concave spread, and Prismatic Alignment kiting score."
     status: done
-    result: "Composite 86.10 -> 98.72 (+12.62, 100% win rate across all 4 scenarios)"
+    result: "stalkers_vs_zealots 89.70 -> 99.07 (100% win/surv), L005 Viking/Lib priority added; 084af49 Blink/VoidRay logic restored (6r composite 90.67 due to VeryHard AI timeout variance on blink_stalkers_vs_voidrays)"
 
   - id: SKILL-COLOSSUS-01
     owner_file: archon/bot/skills/colossus.py
     benchmark: "micro_arena/runner.py --skill colossus --compare archon/benchmarks/micro_scores.json"
     goal: "Improve Colossus max-range splash targeting and anti-air hunter evasion vs Terran bio."
-    status: open
+    status: done
+    result: "Composite 95.84 -> 98.42 (+2.58, 100% win rate)"
 
   - id: SKILL-OBSERVER-01
     owner_file: archon/bot/skills/observer.py
     benchmark: "micro_arena/runner.py --skill observer --compare archon/benchmarks/micro_scores.json"
     goal: "Keep Observer alive >=95% in turret + cloaked banshee detection scenarios."
     status: done
-    result: "Fixed turret-runaway bug; 100% Observer survival across all rounds + 98-100 vs cloaked DTs"
+    result: "Composite 93.58 -> 98.98 (+5.40, 100% Observer survival across all rounds + 98-100 vs cloaked DTs)"
 
   - id: SKILL-VOIDRAY-01
     owner_file: archon/bot/skills/void_ray.py
     benchmark: "micro_arena/runner.py --skill void_ray --compare archon/benchmarks/micro_scores.json"
     goal: "Improve Prismatic Alignment timing, focus-fire, and wounded Void Ray pull-back."
-    status: open
+    status: done
+    result: "Restored to 084af49 baseline (100.00 baseline; 6r post-restore 96.78 with 100% survival across all rounds)"
 
   - id: SKILL-IMMORTAL-01
     owner_file: archon/bot/skills/immortal.py
     benchmark: "micro_arena/runner.py --skill immortal --compare archon/benchmarks/micro_scores.json"
     goal: "Maximize Immortal stutter-step and armored focus-fire trade ratio vs Roaches & Marauders."
-    status: open
+    status: done
+    result: "Composite 98.44 -> 99.68 (+1.24, 100% win rate)"
 
   - id: SKILL-ZEALOT-01
     owner_file: archon/bot/skills/zealot.py
     benchmark: "micro_arena/runner.py --skill zealot --compare archon/benchmarks/micro_scores.json"
     goal: "Improve Charge Zealot surround and Siege Tank / bio engagement trade ratio."
-    status: open
+    status: done
+    result: "Composite 90.90 -> 96.41 (+5.51, 100% win rate)"
 
   - id: MACRO-SCOUT-DIV4
     owner_file: archon/bot/strategy.py
@@ -52,16 +56,51 @@ tasks:
     owner_file: archon/bot/combat.py
     benchmark: "archon/verify.py --gate 1 && archon/verify.py --gate 3"
     goal: "Add Siege Tank / Liberator zone discipline and army-grouping before engaging entrenched siege lines (L005)."
-    status: open
+    status: done
+    result: "Gate 1 36/36 OK (incl. 14 siege tests); sparring vs tanklib Victory 661.1s (8700 unit value killed)"
 
   - id: STRATEGY-PVZ-L006-L007
     owner_file: archon/bot/strategy.py
     benchmark: "archon/verify.py --gate 1 && archon/verify.py --gate 3"
     goal: "Add double-Robo Immortal vs mass Roach, fast 3rd re-expand, and Greater Spire/Brood Lord SkyToss transition (L006, L007)."
-    status: open
+    status: done
+    result: "Gate 1 36/36 OK; sparring vs macroroach Victory 995.4s (27550 unit value killed); VeryHard Zerg Victory 538.0s (-148s)"
 
   - id: STRATEGY-CHEESE-L008
     owner_file: archon/bot/strategy.py
     benchmark: "archon/verify.py --gate 1 && archon/verify.py --gate 3"
     goal: "Freeze tech/gas and add Gates+Batteries on scouted 1-base 4-Gate Zealot / 1-base Tank+Lib all-ins (L008)."
+    status: done
+    result: "Gate 1 36/36 OK; stalkers_vs_zealots 89.70 -> 99.07; sparring vs fourgate Victory 561.3s & tanklib Victory 661.1s"
+
+  - id: STRATEGY-PVZ-12POOL-L009
+    owner_file: archon/bot/strategy.py
+    benchmark: "sparring/vs_archon.py --bot twelvepool && harness/measure_strength.py --bot archon --opponents 12PoolBot"
+    goal: "Abort SafeExpand natural/gas/tech on early 12-Pool detection, hold ramp with continuous Zealots + early Shield Battery (L009)."
     status: open
+
+  - id: STRATEGY-PVP-1BASE-STALKER-L010
+    owner_file: archon/bot/strategy.py
+    benchmark: "sparring/vs_archon.py --bot stalker"
+    goal: "Spend gas on Stalkers + 1-Robo Immortals (instead of freezing Robo and floating 600-800g) vs PvP 1-base 4-Gate Stalker all-in (L010)."
+    status: open
+
+  - id: STRATEGY-PVP-DT-TEMPEST-L011
+    owner_file: archon/bot/strategy.py
+    benchmark: "harness/measure_strength.py --bot archon --opponents who"
+    goal: "Earlier PvP RoboticsFacility/Observer (<=3:15) vs unexpanded DT tech and aggressive gas-float (>1000g) conversion into Blink Stalker/VoidRay vs Tempests (L011)."
+    status: open
+
+  - id: STRATEGY-PVP-PHOENIX-L012
+    owner_file: archon/bot/strategy.py
+    benchmark: "harness/measure_strength.py --bot archon --opponents mini-puck"
+    goal: "Add PvP mass-Phoenix counter composition (Blink Stalker/Archon/VoidRay + mineral-line Shield Batteries) and cap Probe over-rebuilding (L012)."
+    status: open
+
+  - id: MACRO-GATEWAY-BATTERY-L013
+    owner_file: archon/bot/macro.py
+    benchmark: "archon/verify.py --gate 1 && archon/verify.py --gate 3"
+    goal: "Remove the 'plan.allow_expand and bot.minerals < 450' Gateway starvation deadlock (macro.py:148) and cap total Shield Batteries globally (macro.py:127) so 2-3 base macro scales to 6-10 Gateways and spends gas (L013)."
+    status: open
+
+

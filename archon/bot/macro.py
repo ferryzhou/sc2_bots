@@ -62,18 +62,23 @@ class MacroExecutor:
         if plan.allow_expand and bot.townhalls.amount + bot.already_pending(UnitID.NEXUS) < plan.target_bases:
             macro.add(ExpansionController(to_count=plan.target_bases, can_afford_check=False))
 
-        # 4. Gas assimilators — keep gas flowing smoothly for Protoss tech
-        max_gas = min(bot.townhalls.amount * 2, 8)
-        if bot.workers.amount >= 20:
+        # 4. Gas assimilators — keep gas flowing smoothly unless frozen for 1-base defense (L008)
+        if not plan.freeze_gas_and_tech and bot.workers.amount >= 20:
+            max_gas = min(bot.townhalls.amount * 2, 8)
             macro.add(GasBuildingController(to_count=max_gas, max_pending=2))
 
-        # 5. Core tech structures (Cyber -> Robo / Twilight / Stargate / RoboBay / Forges)
+        # 5. Core tech structures (Cyber -> Robo / Twilight / Stargate / FleetBeacon / RoboBay / Forges)
         base_loc = bot.start_location
         if not bot.structures(UnitID.CYBERNETICSCORE) and not bot.already_pending(UnitID.CYBERNETICSCORE):
             if bot.structures({UnitID.GATEWAY, UnitID.WARPGATE}).ready:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.CYBERNETICSCORE))
 
-        if plan.want_twilight and not bot.structures(UnitID.TWILIGHTCOUNCIL) and not bot.already_pending(UnitID.TWILIGHTCOUNCIL):
+        if (
+            plan.want_twilight
+            and not plan.freeze_gas_and_tech
+            and not bot.structures(UnitID.TWILIGHTCOUNCIL)
+            and not bot.already_pending(UnitID.TWILIGHTCOUNCIL)
+        ):
             if bot.structures(UnitID.CYBERNETICSCORE).ready:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.TWILIGHTCOUNCIL))
 
@@ -82,7 +87,12 @@ class MacroExecutor:
             if robos < plan.target_robos and bot.structures(UnitID.CYBERNETICSCORE).ready:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.ROBOTICSFACILITY))
 
-        if plan.want_robo_bay and not bot.structures(UnitID.ROBOTICSBAY) and not bot.already_pending(UnitID.ROBOTICSBAY):
+        if (
+            plan.want_robo_bay
+            and not plan.freeze_gas_and_tech
+            and not bot.structures(UnitID.ROBOTICSBAY)
+            and not bot.already_pending(UnitID.ROBOTICSBAY)
+        ):
             if bot.structures(UnitID.ROBOTICSFACILITY).ready:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.ROBOTICSBAY))
 
@@ -91,16 +101,40 @@ class MacroExecutor:
             if sgs < plan.target_stargates and bot.structures(UnitID.CYBERNETICSCORE).ready:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.STARGATE))
 
-        if plan.target_forges > 0:
+        if (
+            plan.want_fleet_beacon
+            and not plan.freeze_gas_and_tech
+            and not bot.structures(UnitID.FLEETBEACON)
+            and not bot.already_pending(UnitID.FLEETBEACON)
+        ):
+            if bot.structures(UnitID.STARGATE).ready:
+                macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.FLEETBEACON))
+
+        if plan.target_forges > 0 and not plan.freeze_gas_and_tech:
             forges = bot.structures(UnitID.FORGE).amount + bot.already_pending(UnitID.FORGE)
             if forges < plan.target_forges:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.FORGE))
 
-        if plan.want_shield_battery_at_nat and bot.townhalls.amount >= 2:
-            nat = bot.mediator.get_own_nat
-            if nat and not bot.structures(UnitID.SHIELDBATTERY).closer_than(12.0, nat) and not bot.already_pending(UnitID.SHIELDBATTERY):
-                if bot.structures(UnitID.CYBERNETICSCORE).ready:
-                    macro.add(BuildStructure(base_location=nat, structure_id=UnitID.SHIELDBATTERY))
+        battery_target = max(
+            plan.shield_batteries_target,
+            1 if (plan.want_shield_battery_at_nat and bot.townhalls.amount >= 2) else 0,
+        )
+        if battery_target > 0 and bot.structures(UnitID.CYBERNETICSCORE).ready:
+            battery_loc = bot.mediator.get_own_nat if bot.townhalls.amount >= 2 else None
+            if battery_loc is None:
+                battery_loc = bot.main_base_ramp.top_center.towards(bot.start_location, 3.0)
+            existing_batteries = (
+                bot.structures(UnitID.SHIELDBATTERY).ready.closer_than(14.0, battery_loc).amount
+                + int(bot.already_pending(UnitID.SHIELDBATTERY))
+            )
+            if existing_batteries < battery_target:
+                macro.add(
+                    BuildStructure(
+                        base_location=battery_loc,
+                        structure_id=UnitID.SHIELDBATTERY,
+                        closest_to=battery_loc,
+                    )
+                )
 
         # 6. Upgrades
         if plan.upgrades:
@@ -112,6 +146,7 @@ class MacroExecutor:
             + bot.already_pending(UnitID.GATEWAY)
         )
         if gates < plan.target_gateways and not (plan.allow_expand and bot.minerals < 450):
+            prod_bank = (150, 0) if plan.freeze_gas_and_tech else (350, 0)
             macro.add(
                 ProductionController(
                     army_composition_dict={
@@ -119,7 +154,7 @@ class MacroExecutor:
                         for i, (u, w) in enumerate(plan.composition.items())
                     },
                     base_location=base_loc,
-                    add_production_at_bank=(350, 0),
+                    add_production_at_bank=prod_bank,
                 )
             )
 
@@ -145,8 +180,12 @@ class MacroExecutor:
     def _train_observers(self, bot, plan: Plan) -> None:
         if plan.want_observers <= 0:
             return
-        obs_count = bot.units(UnitID.OBSERVER).amount + bot.already_pending(UnitID.OBSERVER)
+        obs_count = bot.units(UnitID.OBSERVER).amount + int(bot.already_pending(UnitID.OBSERVER))
         if obs_count >= plan.want_observers:
+            return
+        # L007: When prioritizing heavy Immortals (e.g. Mass Roach) and 1 Observer is already out,
+        # never queue a 2nd Observer ahead of Immortals unless want_observers >= 2 (cloak/lurker).
+        if obs_count >= 1 and plan.want_observers <= 1:
             return
         for robo in bot.structures(UnitID.ROBOTICSFACILITY).ready.idle:
             if bot.can_afford(UnitID.OBSERVER) and bot.supply_left >= 1:
@@ -165,16 +204,28 @@ class MacroExecutor:
         nexuses = [n for n in bot.townhalls.ready if n.energy >= 50]
         if not nexuses:
             return
-        # Priority: key tech upgrades -> Robo/Stargate producing -> Nexus producing probes
+        # Priority: key tech upgrades -> Stargate/FleetBeacon (during SkyToss) or Robo -> Nexus probes
+        if plan.want_fleet_beacon:
+            chrono_order = (
+                UnitID.CYBERNETICSCORE,
+                UnitID.FLEETBEACON,
+                UnitID.STARGATE,
+                UnitID.TWILIGHTCOUNCIL,
+                UnitID.FORGE,
+                UnitID.ROBOTICSFACILITY,
+            )
+        else:
+            chrono_order = (
+                UnitID.CYBERNETICSCORE,
+                UnitID.TWILIGHTCOUNCIL,
+                UnitID.ROBOTICSBAY,
+                UnitID.FLEETBEACON,
+                UnitID.FORGE,
+                UnitID.ROBOTICSFACILITY,
+                UnitID.STARGATE,
+            )
         targets = []
-        for s_type in (
-            UnitID.CYBERNETICSCORE,
-            UnitID.TWILIGHTCOUNCIL,
-            UnitID.ROBOTICSBAY,
-            UnitID.FORGE,
-            UnitID.ROBOTICSFACILITY,
-            UnitID.STARGATE,
-        ):
+        for s_type in chrono_order:
             for s in bot.structures(s_type).ready:
                 if not s.is_idle and not s.has_buff(BuffId.CHRONOBOOSTENERGYCOST):
                     targets.append(s)

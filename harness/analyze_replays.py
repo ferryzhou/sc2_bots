@@ -12,7 +12,7 @@ from collections import Counter
 import mpyq
 from s2protocol import versions
 
-OUR_NAMES = {b"lishimin", b"PhoenixBot", b"GriffinBot"}
+OUR_NAMES = {b"lishimin", b"PhoenixBot", b"GriffinBot", b"ArchonBot"}
 SAMPLE_MINUTES = (4, 6, 8, 10, 12, 16)
 LOOPS_PER_MIN = 16 * 60  # tracker gameloops: 16/game-second
 

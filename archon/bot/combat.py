@@ -1,6 +1,9 @@
-"""Combat coordinator: decides army objective & dispatches each unit to its UnitSkill."""
+"""Combat coordinator: decides army objective, siege staging & dispatches each unit to its UnitSkill."""
 
+import math
 from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.position import Point2
@@ -9,6 +12,271 @@ from bot.skills.registry import build_skill_registry
 from bot.types import EnemyRead, Plan, Posture, SkillContext
 
 ARMY_EXCLUDED = {UnitID.PROBE, UnitID.INTERCEPTOR}
+NON_COMBAT_ARMY = {UnitID.OBSERVER, UnitID.WARPPRISM, UnitID.WARPPRISMPHASING}
+
+# Threat radii for entrenched siege units (range + unit radii)
+SIEGE_THREAT_RADIUS: dict[UnitID, float] = {
+    UnitID.SIEGETANKSIEGED: 14.5,
+    UnitID.LIBERATORAG: 11.0,
+}
+SIEGE_SAFETY_BUFFER = 2.5
+DEFAULT_GROUPING_RADIUS = 11.0
+STAGE_COHESION_ENTER = 0.75
+STAGE_COHESION_EXIT = 0.82
+REINFORCEMENT_JOIN_DIST = 14.0
+
+
+@dataclass(frozen=True)
+class SiegeZone:
+    """Active enemy siege threat zone (Sieged Tank or Defender-Mode Liberator)."""
+
+    position: Point2
+    radius: float
+    unit_type: UnitID
+
+
+def _point_to_segment_distance(p: Point2, a: Point2, b: Point2) -> float:
+    dx = b.x - a.x
+    dy = b.y - a.y
+    seg_len_sq = dx * dx + dy * dy
+    if seg_len_sq < 1e-6:
+        return p.distance_to(a)
+    t = max(0.0, min(1.0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / seg_len_sq))
+    proj = Point2((a.x + t * dx, a.y + t * dy))
+    return p.distance_to(proj)
+
+
+def _step_towards(origin: Point2, dest: Point2, distance: float) -> Point2:
+    dx = dest.x - origin.x
+    dy = dest.y - origin.y
+    mag = math.hypot(dx, dy)
+    if mag < 1e-6:
+        return origin
+    return Point2((origin.x + (dx / mag) * distance, origin.y + (dy / mag) * distance))
+
+
+def extract_siege_zones(enemies: Iterable) -> list[SiegeZone]:
+    """Extract active Siege Tank (sieged) and Liberator (AG) threat zones from enemy units."""
+    zones: list[SiegeZone] = []
+    for e in enemies:
+        radius = SIEGE_THREAT_RADIUS.get(e.type_id)
+        if radius is None:
+            continue
+        if getattr(e, "is_cloaked", False) and not getattr(e, "is_revealed", True):
+            continue
+        zones.append(SiegeZone(position=e.position, radius=radius, unit_type=e.type_id))
+    return zones
+
+
+def siege_zones_blocking_approach(
+    siege_zones: Sequence[SiegeZone],
+    army_center: Point2,
+    objective: Point2,
+    corridor_margin: float = 6.0,
+) -> list[SiegeZone]:
+    """Return siege zones guarding the approach corridor between army_center and objective."""
+    blocking: list[SiegeZone] = []
+    for z in siege_zones:
+        if _point_to_segment_distance(z.position, army_center, objective) <= z.radius + corridor_margin:
+            blocking.append(z)
+    return blocking
+
+
+def compute_army_cohesion(
+    units_supply: Sequence[tuple[Point2, float]],
+    grouping_radius: float = DEFAULT_GROUPING_RADIUS,
+    anchor: Point2 | None = None,
+) -> tuple[Point2, float, float]:
+    """Compute (main_centroid, cohesion_ratio, total_supply) for a combat army.
+
+    When `anchor` is None, locates the densest supply cluster within `grouping_radius`
+    so a few trailing reinforcements do not pull the main centroid into empty space.
+    When `anchor` is provided, measures cohesion around `anchor`.
+    """
+    if not units_supply:
+        return (anchor if anchor is not None else Point2((0.0, 0.0)), 0.0, 0.0)
+
+    total_supply = sum(max(0.0, s) for _, s in units_supply)
+    if total_supply <= 0.0:
+        avg_x = sum(p.x for p, _ in units_supply) / len(units_supply)
+        avg_y = sum(p.y for p, _ in units_supply) / len(units_supply)
+        return (Point2((avg_x, avg_y)), 1.0, 0.0)
+
+    if anchor is not None:
+        center = anchor
+    else:
+        best_pos = units_supply[0][0]
+        best_nearby = -1.0
+        for pos_i, _ in units_supply:
+            nearby = sum(max(0.0, s_j) for pos_j, s_j in units_supply if pos_i.distance_to(pos_j) <= grouping_radius)
+            if nearby > best_nearby:
+                best_nearby = nearby
+                best_pos = pos_i
+        center = best_pos
+
+    grouped = [(p, s) for p, s in units_supply if center.distance_to(p) <= grouping_radius]
+    grouped_supply = sum(max(0.0, s) for _, s in grouped)
+    if grouped_supply <= 0.0:
+        return (center, 0.0, total_supply)
+
+    cx = sum(p.x * max(0.0, s) for p, s in grouped) / grouped_supply
+    cy = sum(p.y * max(0.0, s) for p, s in grouped) / grouped_supply
+    centroid = Point2((cx, cy))
+
+    # Re-evaluate supply within grouping_radius of the refined centroid when anchor is None
+    if anchor is None:
+        refined_supply = sum(max(0.0, s) for p, s in units_supply if centroid.distance_to(p) <= grouping_radius)
+        cohesion = min(1.0, refined_supply / total_supply)
+    else:
+        cohesion = min(1.0, grouped_supply / total_supply)
+
+    return (centroid, cohesion, total_supply)
+
+
+def _is_outside_zones(point: Point2, siege_zones: Sequence[SiegeZone], margin: float) -> bool:
+    return all(point.distance_to(z.position) >= z.radius + margin for z in siege_zones)
+
+
+def _is_pathable(pathable_fn: Callable[[Point2], bool] | None, point: Point2) -> bool:
+    if pathable_fn is None:
+        return True
+    try:
+        return bool(pathable_fn(point))
+    except (AssertionError, IndexError, ValueError):
+        return False
+
+
+def find_siege_staging_point(
+    siege_zones: Sequence[SiegeZone],
+    objective: Point2,
+    retreat_point: Point2,
+    safety_buffer: float = SIEGE_SAFETY_BUFFER,
+    pathable_fn: Callable[[Point2], bool] | None = None,
+) -> Point2:
+    """Compute a safe staging point outside all siege threat zones, stepped back toward retreat_point."""
+    if not siege_zones:
+        return objective
+
+    # Start from the siege zone closest to our retreat_point (frontmost threat)
+    front_zone = min(siege_zones, key=lambda z: z.position.distance_to(retreat_point))
+    dist_to_retreat = front_zone.position.distance_to(retreat_point)
+    standoff = front_zone.radius + safety_buffer
+
+    if dist_to_retreat <= 0.5:
+        return retreat_point
+
+    # Step back from front_zone toward retreat_point; do not overshoot past retreat_point
+    if dist_to_retreat <= standoff:
+        cand = retreat_point
+    else:
+        cand = _step_towards(front_zone.position, retreat_point, standoff)
+
+    # Iteratively push candidate outside any overlapping siege zones
+    for _ in range(8):
+        worst_zone: SiegeZone | None = None
+        worst_deficit = 0.0
+        for z in siege_zones:
+            req = z.radius + safety_buffer
+            deficit = req - cand.distance_to(z.position)
+            if deficit > worst_deficit:
+                worst_deficit = deficit
+                worst_zone = z
+        if worst_zone is None or worst_deficit <= 1e-3:
+            break
+
+        # Blend push direction: away from violating zone + toward retreat_point
+        away_dx = cand.x - worst_zone.position.x
+        away_dy = cand.y - worst_zone.position.y
+        away_mag = math.hypot(away_dx, away_dy)
+        ret_dx = retreat_point.x - cand.x
+        ret_dy = retreat_point.y - cand.y
+        ret_mag = math.hypot(ret_dx, ret_dy)
+        if ret_mag < 0.5:
+            cand = retreat_point
+            break
+
+        if away_mag > 1e-4:
+            dir_x = 0.6 * (away_dx / away_mag) + 0.4 * (ret_dx / ret_mag)
+            dir_y = 0.6 * (away_dy / away_mag) + 0.4 * (ret_dy / ret_mag)
+        else:
+            dir_x, dir_y = ret_dx / ret_mag, ret_dy / ret_mag
+
+        dir_mag = math.hypot(dir_x, dir_y)
+        if dir_mag < 1e-4:
+            cand = retreat_point
+            break
+
+        push = worst_deficit + 0.5
+        cand = Point2((cand.x + (dir_x / dir_mag) * push, cand.y + (dir_y / dir_mag) * push))
+
+    # If still inside any siege zone after pushing, fall back to retreat_point if it is safer
+    if not _is_outside_zones(cand, siege_zones, safety_buffer - 0.1) and _is_outside_zones(
+        retreat_point, siege_zones, 0.0
+    ):
+        cand = retreat_point
+
+    if _is_pathable(pathable_fn, cand):
+        return cand
+
+    # Search nearby angular offsets from front_zone for a pathable safe staging point
+    base_angle = math.atan2(cand.y - front_zone.position.y, cand.x - front_zone.position.x)
+    base_dist = max(standoff, cand.distance_to(front_zone.position))
+    for extra_dist in (0.0, 2.5, 5.0):
+        r = base_dist + extra_dist
+        for deg in (0, 20, -20, 40, -40, 60, -60):
+            ang = base_angle + math.radians(deg)
+            alt = Point2((front_zone.position.x + r * math.cos(ang), front_zone.position.y + r * math.sin(ang)))
+            if _is_outside_zones(alt, siege_zones, safety_buffer * 0.5) and _is_pathable(pathable_fn, alt):
+                return alt
+
+    return retreat_point
+
+
+def should_stage_before_siege(
+    *,
+    is_attacking: bool,
+    home_threat_value: float,
+    posture: Posture,
+    siege_zones: Sequence[SiegeZone],
+    army_supply: float,
+    attack_supply: float,
+    cohesion: float,
+    was_staging: bool = False,
+    engaged_in_breach: bool = False,
+    min_siege_supply_ratio: float = 0.85,
+    cohesion_enter: float = STAGE_COHESION_ENTER,
+    cohesion_exit: float = STAGE_COHESION_EXIT,
+) -> bool:
+    """Decide whether the attacking army should stage outside siege range before committing."""
+    # Never delay home defense
+    if home_threat_value > 0 or posture == Posture.DEFEND:
+        return False
+    if not is_attacking or not siege_zones:
+        return False
+
+    min_required_supply = max(12.0, attack_supply * min_siege_supply_ratio)
+    if army_supply < min_required_supply:
+        return True
+
+    # If the main ball is already actively breaching with critical mass, do not abort mid-fight
+    # solely because fresh reinforcements just warped in at home.
+    if engaged_in_breach and not was_staging:
+        return False
+
+    threshold = cohesion_exit if was_staging else cohesion_enter
+    return cohesion < threshold
+
+
+def is_straggling_reinforcement(
+    unit_pos: Point2,
+    main_centroid: Point2,
+    objective: Point2,
+    join_distance: float = REINFORCEMENT_JOIN_DIST,
+) -> bool:
+    """Return True when a combat unit is far behind the main ball during an attack."""
+    if unit_pos.distance_to(main_centroid) <= join_distance:
+        return False
+    return unit_pos.distance_to(objective) > main_centroid.distance_to(objective) + 2.0
 
 
 class CombatCoordinator:
@@ -17,6 +285,7 @@ class CombatCoordinator:
     def __init__(self) -> None:
         self._by_unit, self._by_name = build_skill_registry()
         self._attack_committed = False
+        self._staging_for_siege = False
         self._search_idx = 0
 
     def step(self, bot, plan: Plan, intel: EnemyRead) -> None:
@@ -34,7 +303,46 @@ class CombatCoordinator:
             self._attack_committed = False
 
         retreat_point = self._rally_point(bot)
-        target = self._pick_objective(bot, plan, intel, retreat_point)
+        objective = self._pick_objective(bot, plan, intel, retreat_point)
+
+        combat_units = [u for u in all_army if u.type_id not in NON_COMBAT_ARMY]
+        units_supply = [(u.position, float(bot.calculate_supply_cost(u.type_id))) for u in combat_units]
+        main_centroid, cohesion, combat_supply = compute_army_cohesion(units_supply)
+
+        siege_zones = extract_siege_zones(bot.enemy_units)
+        blocking_zones = siege_zones_blocking_approach(siege_zones, main_centroid, objective)
+
+        min_siege_supply = max(12.0, plan.attack_supply * 0.85)
+        main_ball_supply = combat_supply * cohesion
+        in_siege_now = any(
+            main_centroid.distance_to(z.position) <= z.radius - 1.5 for z in blocking_zones
+        )
+        engaged_in_breach = in_siege_now and main_ball_supply >= min_siege_supply * STAGE_COHESION_ENTER
+
+        self._staging_for_siege = should_stage_before_siege(
+            is_attacking=self._attack_committed,
+            home_threat_value=intel.home_threat_value,
+            posture=plan.posture,
+            siege_zones=blocking_zones,
+            army_supply=combat_supply,
+            attack_supply=float(plan.attack_supply),
+            cohesion=cohesion,
+            was_staging=self._staging_for_siege,
+            engaged_in_breach=engaged_in_breach,
+        )
+
+        if self._staging_for_siege:
+            pathable_fn = getattr(bot, "in_pathing_grid", None)
+            target = find_siege_staging_point(
+                blocking_zones,
+                objective,
+                retreat_point,
+                pathable_fn=pathable_fn,
+            )
+            dispatch_posture = Posture.HOLD
+        else:
+            target = objective
+            dispatch_posture = Posture.ATTACK if self._attack_committed else plan.posture
 
         # Group combat units by UnitTypeId and dispatch each group to its isolated skill
         by_type = defaultdict(list)
@@ -48,26 +356,83 @@ class CombatCoordinator:
         grid = bot.mediator.get_ground_grid
         air_grid = bot.mediator.get_air_grid
 
+        anti_trickle_active = (
+            self._attack_committed
+            and not self._staging_for_siege
+            and intel.home_threat_value <= 0
+            and plan.posture != Posture.DEFEND
+            and len(combat_units) >= 2
+        )
+
         for unit_type, group in by_type.items():
-            skill = self._by_unit.get(unit_type)
-            if skill is not None:
-                ctx = SkillContext(
-                    bot=bot,
-                    units=group,
-                    allies=all_army,
-                    enemies=enemies,
-                    target=target,
-                    retreat_point=retreat_point,
-                    posture=Posture.ATTACK if self._attack_committed else plan.posture,
-                    grid=grid,
-                    air_grid=air_grid,
-                    in_arena=False,
-                )
-                skill.execute(ctx)
-            else:
+            # While staging outside a siege line, pull back any combat unit currently inside siege fire
+            if self._staging_for_siege and unit_type not in NON_COMBAT_ARMY:
+                active_group = []
                 for u in group:
-                    if u.distance_to(target) > 4.0:
-                        u.attack(target)
+                    if any(u.position.distance_to(z.position) <= z.radius + 0.5 for z in blocking_zones):
+                        u.move(target)
+                    else:
+                        active_group.append(u)
+                if not active_group:
+                    continue
+                group = active_group
+
+            # Anti-trickling rally discipline: straggling reinforcements rally to main army centroid
+            if anti_trickle_active and unit_type not in NON_COMBAT_ARMY:
+                main_group = []
+                reinf_group = []
+                for u in group:
+                    if is_straggling_reinforcement(u.position, main_centroid, target):
+                        reinf_group.append(u)
+                    else:
+                        main_group.append(u)
+                dispatches = []
+                if main_group:
+                    dispatches.append((main_group, target, False))
+                if reinf_group:
+                    dispatches.append((reinf_group, main_centroid, True))
+            else:
+                dispatches = [(group, target, False)]
+
+            skill = self._by_unit.get(unit_type)
+            for sub_group, sub_target, is_reinf in dispatches:
+                if self._staging_for_siege and unit_type not in NON_COMBAT_ARMY:
+                    # Only expose enemies outside blocking siege zones that are locally threatening
+                    # the staging group, so UnitSkills cleanly move to staging_point when uncontested.
+                    sub_enemies = [
+                        e
+                        for e in enemies
+                        if not any(e.position.distance_to(z.position) <= z.radius + 0.5 for z in blocking_zones)
+                        and any(e.position.distance_to(u.position) <= 12.0 for u in sub_group)
+                    ]
+                elif is_reinf:
+                    # Reinforcements rally to main_centroid unless locally ambushed en route.
+                    sub_enemies = [
+                        e
+                        for e in enemies
+                        if any(e.position.distance_to(u.position) <= 12.0 for u in sub_group)
+                    ]
+                else:
+                    sub_enemies = enemies
+
+                if skill is not None:
+                    ctx = SkillContext(
+                        bot=bot,
+                        units=sub_group,
+                        allies=all_army,
+                        enemies=sub_enemies,
+                        target=sub_target,
+                        retreat_point=retreat_point,
+                        posture=dispatch_posture,
+                        grid=grid,
+                        air_grid=air_grid,
+                        in_arena=False,
+                    )
+                    skill.execute(ctx)
+                else:
+                    for u in sub_group:
+                        if u.distance_to(sub_target) > 4.0:
+                            u.attack(sub_target)
 
         # Probe evacuation skill when bases are threatened
         probe_skill = self._by_unit.get(UnitID.PROBE)

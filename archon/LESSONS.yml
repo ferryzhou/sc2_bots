@@ -39,9 +39,9 @@ lessons:
 
   - id: L004
     date: "2026-11-28"
-    source: "Div 4 scouting vs Huginn (#5158584, T, 1720) & ANI_dev (#5158577, T, 1710)"
+    source: "Div 4 scouting vs Huginn (#5158584, T, 1720) & ANI_dev (#5158577, T, 1710); corroborated online Comp 38 vs Creepy_Benshee (#5160487, T, 18:50 loss)"
     layer: strategy
-    symptom: "Built 34 Void Rays vs Huginn (254 Marines, 19 Vikings, 6 Thors) and 9 Void Rays vs ANI_dev (209 Marines) while halting Colossus production, throwing 1.80x army-value leads."
+    symptom: "Built 34 Void Rays vs Huginn (254 Marines, 19 Vikings, 6 Thors), 9 Void Rays vs ANI_dev (209 Marines), and 10 Void Rays (Stargate@7:49) vs Creepy_Benshee (106 Marines, 28 Marauders, 18 Banshees, 14 Tanks) while halting Colossus production."
     root_cause: "Terran support/anti-colossus air (Medivacs, Vikings, Liberators) triggered seen_mass_air / Stargate Void Ray switch into Stim Bio+Viking."
     safeguards:
       - "archon/tests/test_invariants.py::StrategyInvariantTests::test_terran_bio_with_medivacs_vikings_does_not_build_voidrays"
@@ -52,10 +52,14 @@ lessons:
     source: "Div 4 scouting vs Huginn (#5158584, T), Molly (#5158581, T), zig-spudde (#5158579, T)"
     layer: micro
     symptom: "Equal/superior ground armies marched frontally into entrenched Siege Tanks + Bio/Vikings and trickled small Stalker packs into 1-base Tank+Lib (0.07-0.36 trades)."
-    root_cause: "CombatCoordinator needs Siege Tank/Liberator zone awareness, army grouping before engaging siege lines, and Stalker Viking/Liberator priority."
+    root_cause: "CombatCoordinator lacked Siege Tank/Liberator zone awareness, army grouping before engaging siege lines, and Stalker Viking/Liberator priority."
     safeguards:
+      - "archon/tests/test_combat_siege.py::CombatCoordinatorSiegeIntegrationTests::test_spread_out_army_stages_outside_siege_range_and_pulls_back_exposed_units"
+      - "archon/tests/test_combat_siege.py::CombatCoordinatorSiegeIntegrationTests::test_real_stalker_skill_stages_outside_siege_line_instead_of_attacking_tank"
+      - "archon/tests/test_combat_siege.py::CombatCoordinatorSiegeIntegrationTests::test_real_stalker_skill_anti_trickle_rallies_reinforcement_to_main_centroid"
+      - "sparring/tank_lib_bot.py (verified Victory 661.1s on PylonAIE_v4)"
       - "micro_arena/scenarios/colossus.yml::colossus_vs_terran_bio"
-    status: open
+    status: codified
 
   - id: L006
     date: "2026-11-28"
@@ -63,8 +67,10 @@ lessons:
     layer: strategy+micro
     symptom: "Led 8625v7125 at 12:00 then lost 8025 in 30s walking ground army into 12 Range-Lurkers + 6 Brood Lords while banking 3315m/1733g."
     root_cause: "No late-game Zerg Greater Spire / Brood Lord SkyToss transition."
-    safeguards: []
-    status: open
+    safeguards:
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_greater_spire_or_broodlord_triggers_fleet_beacon_and_skytoss"
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_intel_detects_l006_l007_l008_triggers"
+    status: codified
 
   - id: L007
     date: "2026-11-28"
@@ -72,8 +78,12 @@ lessons:
     layer: macro+strategy
     symptom: "Never retook 3rd base after 06:40 loss (capped 49w vs 85 drones) and built only 2 Immortals vs 129 Roaches."
     root_cause: "Single Robo spent 3 min on Observers and pivoted to Colossi against pure armored Roaches."
-    safeguards: []
-    status: open
+    safeguards:
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_mass_roach_builds_two_robos_on_two_bases_skips_robo_bay_and_throttles_observers"
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_mass_roach_does_not_false_trigger_on_fog_of_war_and_triggers_on_roach_warren"
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_early_pvz_two_base_does_not_prematurely_rush_robo_bay"
+      - "sparring/macro_roach_bot.py (verified Victory 995.4s on PylonAIE_v4, 27550 unit value killed)"
+    status: codified
 
   - id: L008
     date: "2026-11-28"
@@ -82,5 +92,62 @@ lessons:
     symptom: "Lost at 06:49 to 1-base 4-Gate pure Zealot all-in (built 2:11 Nat + 3:31 Robo + 2 Obs, Stalkers failed to kite slow Zealots)."
     root_cause: "All-in defense did not freeze tech/gas or kite slow Zealots cleanly."
     safeguards:
-      - "micro_arena/scenarios/stalker.yml::stalkers_vs_zealots"
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_one_base_allin_freezes_gas_and_tech_and_builds_gates_and_batteries"
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_one_base_allin_does_not_false_trigger_on_six_zerglings_or_five_marines"
+      - "micro_arena/scenarios/stalker.yml::stalkers_vs_zealots (improved 89.70 -> 99.07)"
+      - "sparring/four_gate_zealot_bot.py (verified Victory 561.3s on PylonAIE_v4)"
+      - "sparring/tank_lib_bot.py (verified Victory 661.1s on PylonAIE_v4)"
+    status: codified
+
+  - id: L009
+    date: "2026-11-29"
+    source: "Local M5 benchmark vs sparring twelvepool (Defeat 332.7s) & AI Arena 12PoolBot (Defeat 248s, PylonAIE_v4)"
+    layer: opening+macro
+    symptom: "Lost to 12-Pool Zergling rush (50-56 Lings): SafeExpand still built 2:07 natural Nexus, 2:13 2nd Assimilator, and 2:56 TwilightCouncil/Robo while banking 820m and producing only 2-3 Zealots + 2 Stalkers."
+    root_cause: "Opening build order runner did not abort SafeExpand natural/gas/tech on early SpawningPool (<1:30) or ares enemy ling rush detection (02:20), and Shield Batteries started too late (>3:15)."
+    safeguards:
+      - "sparring/twelve_pool_bot.py (Gate 3 sparring benchmark)"
+      - "harness/measure_strength.py::12PoolBot (Gate 3 arena benchmark)"
     status: open
+
+  - id: L010
+    date: "2026-11-29"
+    source: "Local M5 benchmark vs sparring stalker (OneBaseStalkerBot, Defeat 501.1s on PylonAIE_v4); corroborated online Comp 38 vs DannySnickers (#5160489, P, 08:11 loss on MagannathaAIE_v2)"
+    layer: strategy+macro
+    symptom: "Lost at 08:21 to 1-base 4-Gate Stalkers (37 enemy Stalkers, 4725 army value vs 0-200 ArchonBot army value) while floating 520-830m / 600-806g and spamming 4 Shield Batteries with only 3 Gateways and 0 Robos; same pattern online vs DannySnickers (#5160489: stayed on 2 Gateways, built 4 Shield Batteries, floated 643-917g, warped only 4 Stalkers + 2 Zealots vs 1-base 3-Gate Robo Stalker+Prism)."
+    root_cause: "one_base_defense froze tech/Robo against PvP 1-base Stalkers and failed to scale Gateway/Stalker+Immortal production, leaving 600+ gas unspent while ares tech_up looped on Gateway placement."
+    safeguards:
+      - "sparring/one_base_stalker_bot.py (Gate 3 sparring benchmark)"
+    status: open
+
+  - id: L011
+    date: "2026-11-29"
+    source: "Local M5 benchmark vs AI Arena who (Random->Protoss, Elo 1760, Defeat 677s on MagannathaAIE_v2)"
+    layer: strategy+macro
+    symptom: "Lost 18 probes at 04:00-05:35 to 4-DT warp-in (Robo started late at 03:58), then floated 1830-2266 vespene gas at 07:00-08:30 while enemy scaled to 13 Tempests."
+    root_cause: "PvP Robo/Observer timing was too late against unexpanded DT tech, and mid-game gas-float (>1000g) did not force rapid Blink Stalker / Stargate anti-Tempest production."
+    safeguards:
+      - "harness/measure_strength.py::who (Gate 3 arena benchmark)"
+    status: open
+
+  - id: L012
+    date: "2026-11-29"
+    source: "Local M5 benchmark vs AI Arena mini-puck (Protoss, Elo 1596, Defeat 761s on IncorporealAIE_v4)"
+    layer: strategy+micro
+    symptom: "Lost at 12:41 to 13 Phoenixes + Gateway/Immortal (4300 vs 2150 army value) while rebuilding 98 probes and floating 738-804 gas."
+    root_cause: "No PvP mass-Phoenix counter composition (Stalker/Archon/VoidRay + mineral-line Shield Batteries) to punish Phoenix lift harassment."
+    safeguards:
+      - "harness/measure_strength.py::mini-puck (Gate 3 arena benchmark)"
+    status: open
+
+  - id: L013
+    date: "2026-11-29"
+    source: "Online Comp 38 batch 2W-4L (#5160486 Win vs Zummok [T], #5160491 Win vs Paya [P]; Losses: #5160487 vs Creepy_Benshee [T, 18:50], #5160488 vs Slenderina [P, 12:32], #5160490 vs Vesper [P, 11:39])"
+    layer: macro
+    symptom: "Starved on 2 Gateways until 09:50-10:44 (3-7 total Gateways vs enemy 10-11) while spamming 9-11 Shield Batteries (~1 every 50s) and floating 1562-4561 vespene gas with <270 minerals, getting overwhelmed in mid-game army value (1225 vs 3600 vs Slenderina; 200 vs 7375 vs Vesper)."
+    root_cause: "archon/bot/macro.py:148 gates Gateway construction behind 'not (plan.allow_expand and bot.minerals < 450)', which almost always blocks Gateways during active probe/tech/battery spending; meanwhile archon/bot/macro.py:127 counts only ready Shield Batteries within 14.0 of shifting battery_loc, spamming 9-11 batteries."
+    safeguards:
+      - "archon/BACKLOG.yml::MACRO-GATEWAY-BATTERY-L013 (open follow-up task)"
+    status: open
+
+

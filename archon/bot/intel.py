@@ -110,6 +110,27 @@ MASS_AIR_THREAT_TYPES = {
     UnitID.PHOENIX,
 }
 
+LURKER_TYPES = {
+    UnitID.LURKERMP,
+    UnitID.LURKERMPBURROWED,
+    UnitID.LURKERDENMP,
+}
+
+ROACH_RAVAGER_TYPES = {
+    UnitID.ROACH,
+    UnitID.ROACHBURROWED,
+    UnitID.RAVAGER,
+}
+
+LING_HYDRA_TYPES = {
+    UnitID.ZERGLING,
+    UnitID.ZERGLINGBURROWED,
+    UnitID.HYDRALISK,
+    UnitID.HYDRALISKBURROWED,
+    UnitID.BANELING,
+    UnitID.BANELINGBURROWED,
+}
+
 
 class IntelTracker:
     """Tracks persistent observations about the enemy without touching macro/combat."""
@@ -124,14 +145,25 @@ class IntelTracker:
         self._seen_mech = False
         self._seen_splash = False
         self._seen_early_aggression = False
+        self._seen_greater_spire_or_broodlord = False
+        self._seen_lurker = False
+        self._seen_roach_warren = False
+        self._seen_mass_roach = False
+        self._seen_one_base_allin = False
         self._peak_air_units = 0
         self._seen_air_tech_count = 0
+        self._peak_roach_ravager = 0
 
     def update(self, bot) -> EnemyRead:
         enemies = bot.enemy_units
         enemy_structs = bot.enemy_structures
 
-        # Track distinct enemy base positions seen
+        enemy_gates = 0
+        enemy_factories = 0
+        enemy_starports = 0
+        enemy_barracks = 0
+
+        # Track distinct enemy base positions and key tech structures seen
         for s in enemy_structs:
             if s.type_id in TOWN_HALLS:
                 pos = (round(s.position.x, 0), round(s.position.y, 0))
@@ -139,6 +171,20 @@ class IntelTracker:
                     self._seen_base_positions.append(pos)
             if s.type_id in CLOAK_ENABLERS:
                 self._seen_cloak_or_burrow = True
+            if s.type_id == UnitID.GREATERSPIRE:
+                self._seen_greater_spire_or_broodlord = True
+            if s.type_id in LURKER_TYPES:
+                self._seen_lurker = True
+            if s.type_id == UnitID.ROACHWARREN:
+                self._seen_roach_warren = True
+            if s.type_id in {UnitID.GATEWAY, UnitID.WARPGATE}:
+                enemy_gates += 1
+            elif s.type_id in {UnitID.FACTORY, UnitID.FACTORYFLYING}:
+                enemy_factories += 1
+            elif s.type_id in {UnitID.STARPORT, UnitID.STARPORTFLYING}:
+                enemy_starports += 1
+            elif s.type_id in {UnitID.BARRACKS, UnitID.BARRACKSFLYING}:
+                enemy_barracks += 1
 
         stargate_or_spire = sum(
             1 for s in enemy_structs if s.type_id in {UnitID.STARGATE, UnitID.SPIRE, UnitID.GREATERSPIRE}
@@ -150,11 +196,17 @@ class IntelTracker:
         enemy_ground_val = 0.0
         home_threat_val = 0.0
         mass_air_units_now = 0
+        roach_ravager_now = 0
+        ling_hydra_now = 0
 
         townhalls = bot.townhalls
         for e in enemies:
             if e.type_id in CLOAK_ENABLERS or e.is_cloaked or e.is_burrowed:
                 self._seen_cloak_or_burrow = True
+            if e.type_id == UnitID.BROODLORD:
+                self._seen_greater_spire_or_broodlord = True
+            if e.type_id in LURKER_TYPES:
+                self._seen_lurker = True
             if e.type_id in {UnitID.SIEGETANK, UnitID.SIEGETANKSIEGED}:
                 self._seen_siege_tanks = True
             if e.type_id in BIO_TYPES:
@@ -165,6 +217,11 @@ class IntelTracker:
                 self._seen_splash = True
             if e.type_id in NON_COMBAT:
                 continue
+
+            if e.type_id in ROACH_RAVAGER_TYPES:
+                roach_ravager_now += 1
+            elif e.type_id in LING_HYDRA_TYPES:
+                ling_hydra_now += 1
 
             val = unit_value(bot, e)
             enemy_army_val += val
@@ -189,16 +246,39 @@ class IntelTracker:
         ):
             self._seen_mass_air = True
 
+        # Mass Roach detection (Lesson L007): only latch on ticks where Roaches are actively
+        # observed and Roach-heavy ratio holds (never latch on empty fog-of-war ticks).
+        self._peak_roach_ravager = max(self._peak_roach_ravager, roach_ravager_now)
+        roach_heavy = roach_ravager_now > 0 and ling_hydra_now <= roach_ravager_now * 1.5
+        if roach_heavy and (
+            roach_ravager_now >= 5
+            or (self._seen_roach_warren and roach_ravager_now >= 3)
+        ):
+            self._seen_mass_roach = True
+
         # Early aggression: meaningful enemy combat force near our side before 4:30
         if bot.time < 270.0 and home_threat_val >= 350.0:
             self._seen_early_aggression = True
+
+        seen_bases = max(1, len(self._seen_base_positions))
+
+        # Proactive 1-base all-in detection (Lesson L008)
+        if bot.time < 330.0 and seen_bases <= 1:
+            if (
+                self._seen_early_aggression
+                or enemy_gates >= 3
+                or (enemy_factories >= 1 and enemy_starports >= 1)
+                or enemy_barracks >= 3
+                or (bot.time < 210.0 and enemy_army_val >= 450.0)
+            ):
+                self._seen_one_base_allin = True
 
         # Lethal home threat: enemy force actively threatening bases right now
         lethal = home_threat_val >= 450.0 or (bot.time < 300.0 and home_threat_val >= 250.0)
 
         return EnemyRead(
             race=bot.enemy_race.name,
-            seen_bases=max(1, len(self._seen_base_positions)),
+            seen_bases=seen_bases,
             seen_early_aggression=self._seen_early_aggression,
             seen_air_combat=self._seen_air_combat,
             seen_mass_air=self._seen_mass_air,
@@ -212,4 +292,8 @@ class IntelTracker:
             enemy_ground_value=enemy_ground_val,
             home_threat_value=home_threat_val,
             lethal_home_threat=lethal,
+            seen_greater_spire_or_broodlord=self._seen_greater_spire_or_broodlord,
+            seen_lurker=self._seen_lurker,
+            seen_mass_roach=self._seen_mass_roach,
+            seen_one_base_allin=self._seen_one_base_allin and seen_bases <= 1,
         )

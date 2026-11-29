@@ -28,7 +28,7 @@ from pathlib import Path
 import requests
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-BOTS_DIR = Path(environ.get("ARENA_BOTS_DIR", "/root/arena_bots"))
+BOTS_DIR = Path(environ.get("ARENA_BOTS_DIR", str(Path.home() / "arena_bots")))
 MANIFEST = REPO_ROOT / "results" / "opponents.json"
 BLOCKLIST = REPO_ROOT / "results" / "opponents_blocklist.json"
 RUNNABLE_TYPES = {"python", "cpplinux"}
@@ -50,6 +50,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=None,
                         help="max bots to download (default: all runnable)")
+    parser.add_argument("--names", default=None,
+                        help="comma-separated bot names to explicitly download & probe")
     parser.add_argument("--no-probe", action="store_true",
                         help="skip the launchability probe on new downloads")
     parser.add_argument("--retry-blocked", action="store_true",
@@ -97,6 +99,13 @@ def main() -> None:
     # strongest first so a partial download still gets useful opponents
     runnable.sort(key=lambda b: (elo_by_bot.get(b["id"], {}).get("elo") or 0),
                   reverse=True)
+    if args.names:
+        wanted = {n.strip() for n in args.names.split(",") if n.strip()}
+        found_names = {b["name"] for b in runnable}
+        missing = sorted(wanted - found_names)
+        if missing:
+            print(f"warning: requested names not in runnable downloadable bots: {', '.join(missing)}")
+        runnable = [b for b in runnable if b["name"] in wanted]
     if args.limit:
         runnable = runnable[: args.limit]
     print(f"{len(bots)} downloadable, {len(runnable)} runnable "

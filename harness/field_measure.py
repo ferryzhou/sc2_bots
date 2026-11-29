@@ -23,8 +23,8 @@ from os import environ
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-BOTS_DIR = Path(environ.get("ARENA_BOTS_DIR", "/root/arena_bots"))
-PY312 = environ.get("LADDER_PYTHON", "/root/venv312/bin/python")
+BOTS_DIR = Path(environ.get("ARENA_BOTS_DIR", str(Path.home() / "arena_bots")))
+PY312 = environ.get("LADDER_PYTHON", sys.executable)
 
 
 def opponents():
