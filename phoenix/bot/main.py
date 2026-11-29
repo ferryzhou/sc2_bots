@@ -501,6 +501,13 @@ class PhoenixBot(AresBot):
             found = any(
                 s.type_id in CLOAK_BURROW_STRUCTURES
                 for s in self.enemy_structures
+            ) or (
+                self.time < 270.0
+                and self.enemy_structures.filter(
+                    lambda s: s.type_id
+                    in (UnitID.STARPORT, UnitID.STARPORTFLYING)
+                ).amount
+                >= 2
             )
         if found:
             self._need_detection = True
@@ -1085,6 +1092,7 @@ class PhoenixBot(AresBot):
                         u.distance_to(s) < 14.0 for s in self.structures.ready
                     )
                 )
+                and self._is_engageable_home_raider(u)
             )
             local_home_supply = self.get_total_supply(local_home)
             if (
@@ -1115,17 +1123,155 @@ class PhoenixBot(AresBot):
                 defenders = forces.filter(lambda u: u.tag in def_tags)
                 attackers = forces.filter(lambda u: u.tag not in def_tags)
                 if defenders:
-                    self._micro(defenders, target=threat.position)
+                    def_target = (
+                        self._ground_engage_pos(
+                            threat.position, self.start_location, 6.8
+                        )
+                        or self.start_location
+                        if threat.is_flying
+                        else threat.position
+                    )
+                    self._micro(defenders, target=def_target)
                 forces = attackers
                 forces_supply = self.get_total_supply(forces)
             else:
-                # Full defense: never stand underneath unrevealed Cloaked
-                # Banshees / DTs / Lurkers fighting visible escorts while our
-                # Observer is still flying in from the Robo (MicroMachine
-                # 09:42 lost 6 Stalkers + 1 Immortal while Observer was 35
-                # tiles behind at (69, 161)). Pull back to merge with our
-                # Observer first, then step in together with detection.
-                target: Point2 = threat.position
+                # Multi-base harass split: when enemy raiders simultaneously hit
+                # 2+ distinct ready bases (e.g. 2-Port Cloaked Banshees hitting
+                # Main & Natural in who/yenniku), split defenders across bases
+                # instead of marching 100% of our army back and forth.
+                ready_ths = self.townhalls.ready
+                observers = self.units(UnitID.OBSERVER)
+                obs_incoming = bool(observers) or bool(
+                    self.already_pending(UnitID.OBSERVER)
+                )
+                threat_by_th: dict[int, list[Unit]] = {}
+                if len(ready_ths) >= 2 and len(forces) >= 4:
+                    for u in local_home:
+                        near_th = ready_ths.closest_to(u)
+                        if u.distance_to(near_th) < 24.0:
+                            threat_by_th.setdefault(near_th.tag, []).append(u)
+                if len(threat_by_th) >= 2:
+                    th_map = {th.tag: th for th in ready_ths}
+                    sup_by_th = {
+                        tag: max(
+                            1.0,
+                            sum(
+                                self.calculate_supply_cost(u.type_id)
+                                for u in us
+                            ),
+                        )
+                        for tag, us in threat_by_th.items()
+                    }
+                    total_th_sup = sum(sup_by_th.values())
+                    remaining = list(forces)
+                    ordered_ths = sorted(
+                        threat_by_th.keys(), key=lambda t: sup_by_th[t]
+                    )
+                    for idx_th, th_tag in enumerate(ordered_ths):
+                        if not remaining:
+                            break
+                        th_obj = th_map[th_tag]
+                        th_enemies = threat_by_th[th_tag]
+                        primary = min(
+                            th_enemies, key=lambda u: u.distance_to(th_obj)
+                        )
+                        need_aa_th = any(u.is_flying for u in th_enemies)
+                        if idx_th == len(ordered_ths) - 1:
+                            assigned = remaining
+                        else:
+                            share = max(
+                                2,
+                                round(
+                                    len(forces) * sup_by_th[th_tag] / total_th_sup
+                                ),
+                            )
+                            share = min(share, max(1, len(remaining) - 2))
+                            remaining.sort(
+                                key=lambda u: (
+                                    0
+                                    if (not need_aa_th or u.can_attack_air)
+                                    else 1,
+                                    u.distance_to(th_obj),
+                                )
+                            )
+                            assigned = remaining[:share]
+                            remaining = remaining[share:]
+                        unrev_th = [
+                            u
+                            for u in th_enemies
+                            if (u.is_cloaked or u.is_burrowed)
+                            and not u.is_revealed
+                            and u.type_id
+                            not in (UnitID.WIDOWMINE, UnitID.WIDOWMINEBURROWED)
+                        ]
+                        if (
+                            unrev_th
+                            and obs_incoming
+                            and not any(
+                                any(
+                                    obs.distance_to(u) < 12.0
+                                    for obs in observers
+                                )
+                                for u in unrev_th
+                            )
+                        ):
+                            near_obs = (
+                                observers.closest_to(primary)
+                                if observers
+                                else None
+                            )
+                            if (
+                                near_obs is not None
+                                and near_obs.distance_to(th_obj) <= 16.0
+                            ):
+                                grp_target = (
+                                    self._ground_engage_pos(
+                                        near_obs.position, th_obj.position, 4.5
+                                    )
+                                    or th_obj.position
+                                )
+                            else:
+                                fallback = primary.position.towards(
+                                    self.main_base_ramp.top_center, 10.5
+                                )
+                                grp_target = (
+                                    fallback
+                                    if self.in_pathing_grid(fallback)
+                                    else th_obj.position
+                                )
+                            grp_hold: Optional[Point2] = grp_target
+                        else:
+                            grp_target = (
+                                self._ground_engage_pos(
+                                    primary.position, th_obj.position, 6.8
+                                )
+                                or th_obj.position.towards(primary.position, 4.0)
+                                if primary.is_flying
+                                else primary.position
+                            )
+                            grp_hold = None
+                        self._micro(
+                            Units(assigned, self),
+                            target=grp_target,
+                            hold_pos=grp_hold,
+                        )
+                    return
+
+                # Single-front full defense: never stand underneath unrevealed
+                # Cloaked Banshees / DTs / Lurkers while our Observer is still
+                # flying in from the Robo. Pull back to merge with our Observer
+                # first, then step in together with detection.
+                ref_th = (
+                    ready_ths.closest_to(threat).position
+                    if ready_ths
+                    else self.start_location
+                )
+                target: Point2 = (
+                    self._ground_engage_pos(threat.position, ref_th, 6.8)
+                    or ref_th.towards(threat.position, 4.0)
+                    if threat.is_flying
+                    else threat.position
+                )
                 hold_pos: Optional[Point2] = None
                 unrev_home = [
                     u
@@ -1135,27 +1281,39 @@ class PhoenixBot(AresBot):
                     and u.type_id
                     not in (UnitID.WIDOWMINE, UnitID.WIDOWMINEBURROWED)
                 ]
-                observers = self.units(UnitID.OBSERVER)
-                obs_incoming = bool(observers) or bool(
-                    self.already_pending(UnitID.OBSERVER)
-                )
                 if (
                     unrev_home
                     and obs_incoming
                     and not any(
-                        any(obs.distance_to(u) < 12.5 for obs in observers)
+                        any(obs.distance_to(u) < 12.0 for obs in observers)
                         for u in unrev_home
                     )
                 ):
-                    if observers:
-                        merge_pt = observers.closest_to(threat).position
+                    near_obs = (
+                        observers.closest_to(threat) if observers else None
+                    )
+                    if (
+                        near_obs is not None
+                        and near_obs.distance_to(ref_th) <= 18.0
+                    ):
+                        merge_pt = (
+                            self._ground_engage_pos(
+                                near_obs.position, ref_th, 4.5
+                            )
+                            or ref_th
+                        )
                     else:
                         safe_ths = [
                             th
-                            for th in self.townhalls.ready
+                            for th in ready_ths
                             if all(th.distance_to(u) > 14.0 for u in unrev_home)
                         ]
-                        if safe_ths:
+                        fallback = threat.position.towards(
+                            self.main_base_ramp.top_center, 10.5
+                        )
+                        if self.in_pathing_grid(fallback):
+                            merge_pt = fallback
+                        elif safe_ths:
                             merge_pt = safe_ths[0].position
                         else:
                             merge_pt = self.mediator.find_closest_safe_spot(
@@ -1180,9 +1338,11 @@ class PhoenixBot(AresBot):
                     hold_pos = self.main_base_ramp.top_center
                 else:
                     # Defender's advantage (Rule 7 & 9a): when outnumbered or
-                    # roughly even, hold at our ramp / Shield Battery anchor
-                    # instead of sallying 25-30 tiles into open field, UNLESS
-                    # enemy siege units are already shelling our structures.
+                    # roughly even vs a GROUND push, hold at our ramp / Shield
+                    # Battery anchor instead of sallying 25-30 tiles into open
+                    # field. Never leash at hold_pos against pure flying raiders
+                    # or flyers already inside our mineral lines (yenniku/who
+                    # froze 18 Stalkers at anchor while Banshees killed Probes).
                     local_enemy = self.enemy_units.filter(
                         lambda u: u.type_id not in COMMON_UNIT_IGNORE_TYPES
                         and u.type_id not in WORKER_TYPES
@@ -1197,30 +1357,39 @@ class PhoenixBot(AresBot):
                         any(u.distance_to(s) < 14.5 for s in self.structures)
                         for u in local_enemy
                     )
+                    air_harassing_base = bool(local_enemy) and (
+                        all(u.is_flying for u in local_enemy)
+                        or any(
+                            u.is_flying
+                            and any(u.distance_to(th) < 20.0 for th in self.townhalls)
+                            for u in local_enemy
+                        )
+                    )
                     ratio_gate = 1.5 if self._emergency else 1.35
                     if (
                         not shelling_structures
+                        and not air_harassing_base
                         and forces_supply
                         < ratio_gate * max(local_enemy_supply, 4.0)
                     ):
-                        ready_th = self.townhalls.ready
                         if (
                             self._emergency
-                            and len(ready_th) <= 1
+                            and len(ready_ths) <= 1
                             and threat.distance_to(self.start_location) > 18.0
                         ):
                             target = self.main_base_ramp.top_center
                             hold_pos = self.main_base_ramp.top_center
                         elif (
-                            ready_th
-                            and ready_th.closest_distance_to(threat) > 11.5
+                            ready_ths
+                            and ready_ths.closest_distance_to(threat) > 11.5
                         ):
-                            closest_th = ready_th.closest_to(threat)
+                            closest_th = ready_ths.closest_to(threat)
                             anchor = closest_th.position.towards(
                                 threat.position, 5.0
                             )
-                            target = anchor
-                            hold_pos = anchor
+                            if self.in_pathing_grid(anchor):
+                                target = anchor
+                                hold_pos = anchor
                 self._micro(forces, target=target, hold_pos=hold_pos)
                 return
 
@@ -1511,6 +1680,105 @@ class PhoenixBot(AresBot):
                 self.current_base_target = next(self.expansions_generator)
             return self.current_base_target
 
+    def _ground_engage_pos(
+        self, flyer_pos: Point2, ref_pos: Point2, max_range: float = 6.8
+    ) -> Optional[Point2]:
+        """Return a pathable ground tile within `max_range` (center-to-center)
+        of `flyer_pos` preferring the same terrain plateau as `ref_pos` so
+        Stalkers shoot cliff/mineral-line Banshees/Oracles from inside our base
+        instead of routing down the ramp or wedging on unpathable void tiles."""
+        ref_h = self.get_terrain_height(ref_pos)
+        flyer_pathable = self.in_pathing_grid(flyer_pos)
+        if (
+            flyer_pathable
+            and abs(self.get_terrain_height(flyer_pos) - ref_h) <= 4.0
+        ):
+            return flyer_pos
+
+        anchors: list[Point2] = [ref_pos]
+        for th in self.townhalls:
+            if th.distance_to(flyer_pos) < 26.0:
+                anchors.append(th.position)
+
+        same_level: list[Point2] = []
+        any_level: list[Point2] = []
+        steps = [
+            d
+            for d in (2.0, 3.5, 4.8, 5.8, 6.4, max_range)
+            if d <= max_range + 1e-6
+        ]
+        for anc in anchors:
+            dist_anc = flyer_pos.distance_to(anc)
+            if dist_anc < 0.5:
+                continue
+            for d in steps:
+                if d > dist_anc + 2.0:
+                    continue
+                cand = flyer_pos.towards(anc, d)
+                if self.in_pathing_grid(cand):
+                    if abs(self.get_terrain_height(cand) - ref_h) <= 4.0:
+                        same_level.append(cand)
+                    else:
+                        any_level.append(cand)
+
+        if not same_level:
+            radii = (
+                (min(max_range, 5.2), max_range)
+                if max_range > 5.3
+                else (max_range,)
+            )
+            for r in radii:
+                for dx, dy in (
+                    (r, 0.0),
+                    (-r, 0.0),
+                    (0.0, r),
+                    (0.0, -r),
+                    (0.707 * r, 0.707 * r),
+                    (0.707 * r, -0.707 * r),
+                    (-0.707 * r, 0.707 * r),
+                    (-0.707 * r, -0.707 * r),
+                ):
+                    cand = Point2((flyer_pos.x + dx, flyer_pos.y + dy))
+                    if (
+                        0 <= cand.x < self.game_info.map_size.width
+                        and 0 <= cand.y < self.game_info.map_size.height
+                        and self.in_pathing_grid(cand)
+                    ):
+                        if abs(self.get_terrain_height(cand) - ref_h) <= 4.0:
+                            same_level.append(cand)
+                        else:
+                            any_level.append(cand)
+
+        if same_level:
+            return min(same_level, key=lambda p: p.distance_to(ref_pos))
+        if flyer_pathable:
+            return flyer_pos
+        if any_level:
+            return min(any_level, key=lambda p: p.distance_to(ref_pos))
+        return None
+
+    def _is_engageable_home_raider(self, u: Unit) -> bool:
+        """Ignore enemy flyers parked out in unreachable void space (>6.8 tiles
+        beyond our cliff edge and out of range of all friendly workers/structures),
+        which otherwise bait all Stalkers & Observers to one corner (who 04:35)."""
+        if not u.is_flying:
+            return True
+        if self.units.of_type(
+            {UnitID.VOIDRAY, UnitID.TEMPEST, UnitID.PHOENIX, UnitID.CARRIER}
+        ):
+            return True
+        ref_pos = (
+            self.townhalls.closest_to(u).position
+            if self.townhalls
+            else self.start_location
+        )
+        if self._ground_engage_pos(u.position, ref_pos, 6.8 + u.radius * 0.3) is not None:
+            return True
+        reach = max(u.ground_range, u.air_range, 6.0) + 2.5
+        return any(u.distance_to(w) <= reach for w in self.workers) or any(
+            u.distance_to(s) <= reach for s in self.structures
+        )
+
     def _home_threat(self) -> Optional[Unit]:
         """Closest enemy combat unit near any of our townhalls or shelling
         our outer structures (range-14 Tempests / Siege Tanks)."""
@@ -1529,6 +1797,7 @@ class PhoenixBot(AresBot):
                     )
                 )
             )
+            and self._is_engageable_home_raider(u)
         ]
         if not threats:
             return None
@@ -1551,6 +1820,7 @@ class PhoenixBot(AresBot):
                     u.distance_to(s) < 14.0 for s in self.structures.ready
                 )
             )
+            and self._is_engageable_home_raider(u)
         ]
         if not threats:
             return False
@@ -1746,7 +2016,7 @@ class PhoenixBot(AresBot):
         if self._need_detection:
             want_obs = 3 if (len(robos) >= 2 and army_supply >= 28.0) else 2
         else:
-            want_obs = 1 if (self.time >= 245.0 or self._emergency) else 0
+            want_obs = 1 if (self.time >= 195.0 or self._emergency) else 0
         if urgent_only:
             want_obs = min(want_obs, 2 if self._need_detection else 1)
         if want_obs == 0:
@@ -1762,7 +2032,11 @@ class PhoenixBot(AresBot):
         if self.can_afford(UnitID.OBSERVER) and self.supply_left >= 1:
             idle_robos.first.train(UnitID.OBSERVER)
             return False
-        return self._need_detection and obs_total == 0
+        return (
+            self.supply_left >= 1
+            and obs_total == 0
+            and (self._need_detection or self.vespene >= 35)
+        )
 
     def _train_robo_units(self, comp: dict[UnitID, dict]) -> bool:
         """Train Colossi / Immortals directly from idle Robotics Facilities
@@ -1972,18 +2246,19 @@ class PhoenixBot(AresBot):
         )
         home_hidden = hidden.filter(
             lambda u: any(u.distance_to(th) < 30.0 for th in self.townhalls)
+            and self._is_engageable_home_raider(u)
         )
         enemy_nat: Point2 = self.mediator.get_enemy_nat
         if (
             self._enemy_has_expanded
             or home_hidden
-            or (self._need_detection and len(observers) < 2)
+            or (self._need_detection and len(observers) < 3)
             or self._home_threat()
         ):
             self._obs_nat_check_active = False
         elif (
             not self._obs_nat_check_active
-            and (not self._need_detection or len(observers) >= 2)
+            and (not self._need_detection or len(observers) >= 3)
             and self.time >= 270.0
             and self.time - self._last_obs_nat_check >= 75.0
         ):
@@ -2002,22 +2277,18 @@ class PhoenixBot(AresBot):
             army_center = forces.center
         else:
             army_center = self.main_base_ramp.top_center
-        # Assign the closest Observer to home_hidden so our home-guard
-        # Observer handles base DTs instead of recalling the army escort
-        # Observer across the map (leaving attacking Stalkers blind).
-        home_obs_tag: Optional[int] = (
-            observers.closest_to(home_hidden.center).tag if home_hidden else None
-        )
-        army_hidden = hidden.filter(
-            lambda u: u.distance_to(army_center) < 25.0
-        )
+
         aa_threats = self.enemy_units.filter(
             lambda u: not u.is_memory
             and not u.is_hallucination
             and (
                 u.can_attack_air
                 or u.type_id
-                in (UnitID.WIDOWMINE, UnitID.WIDOWMINEBURROWED, UnitID.AUTOTURRET)
+                in (
+                    UnitID.WIDOWMINE,
+                    UnitID.WIDOWMINEBURROWED,
+                    UnitID.AUTOTURRET,
+                )
             )
         )
         aa_structures = self.enemy_structures.filter(
@@ -2027,14 +2298,65 @@ class PhoenixBot(AresBot):
             lambda u: not u.is_memory
             and u.type_id in (UnitID.WIDOWMINE, UnitID.WIDOWMINEBURROWED)
         )
+
+        # Assign distinct Observers to distinct home_hidden clusters (Main vs
+        # Natural Banshees/DTs) BEFORE army_hidden so both Observers never stack
+        # on one corner while a second Banshee wipes out our Natural (who).
+        home_assign: dict[int, Unit] = {}
+        if home_hidden:
+            obs_pool = list(observers)
+            t1 = home_hidden.closest_to(self.start_location)
+            obs1 = min(obs_pool, key=lambda o: o.distance_to(t1))
+            home_assign[obs1.tag] = home_hidden.closest_to(obs1)
+            obs_pool = [o for o in obs_pool if o.tag != obs1.tag]
+            uncovered = [
+                u
+                for u in home_hidden
+                if u.distance_to(home_assign[obs1.tag]) > 10.0
+            ]
+            if uncovered and obs_pool and (
+                not self._commenced_attack or len(observers) >= 3
+            ):
+                t2 = max(
+                    uncovered,
+                    key=lambda u: u.distance_to(home_assign[obs1.tag]),
+                )
+                obs2 = min(obs_pool, key=lambda o: o.distance_to(t2))
+                home_assign[obs2.tag] = t2
+
+        army_hidden = hidden.filter(
+            lambda u: u.distance_to(army_center) < 25.0
+            and (not u.is_flying or self._is_engageable_home_raider(u))
+        )
+        ready_ths_exposed = sorted(
+            self.townhalls.ready,
+            key=lambda th: th.distance_to(self.start_location),
+            reverse=True,
+        )
         air_grid: np.ndarray = self.mediator.get_air_grid
+
+        def _hover_dest(obs: Unit, t: Unit, home_mode: bool) -> Point2:
+            near_turret = any(t.distance_to(s) < 11.0 for s in aa_structures)
+            near_aa = any(t.distance_to(u) < 12.0 for u in aa_threats)
+            hover = (
+                8.5
+                if (obs.is_revealed or near_turret)
+                else (4.5 if near_aa else 2.5)
+            )
+            anchor = (
+                self.townhalls.closest_to(t).position
+                if (home_mode and self.townhalls)
+                else self.start_location
+            )
+            raw = t.position.towards(anchor, hover)
+            if home_mode and t.is_flying and not self.in_pathing_grid(raw):
+                return (
+                    self._ground_engage_pos(t.position, anchor, 6.5)
+                    or t.position.towards(anchor, 5.5)
+                )
+            return raw
+
         for idx, obs in enumerate(observers):
-            # Cloak-aware Observer survival: an Observer is cloaked, so
-            # Marines/Cyclones cannot see or shoot it unless obs.is_revealed
-            # (Scan/Raven/Turret/Overseer/Observer). Hovering 9.2 tiles from
-            # hidden threats toward start_location keeps them inside Observer
-            # 11.0 detection radius while staying behind our Stalkers and
-            # outside Marine (5.0), Mine (5.0), Turret (6.0), Cyclone (7.0).
             mine_danger = any(obs.distance_to(m) < 6.2 for m in widow_mines)
             turret_danger = any(
                 obs.distance_to(s) < max(s.air_range, 7.0) + 1.5
@@ -2060,67 +2382,33 @@ class PhoenixBot(AresBot):
                 )
                 obs.move(safe)
                 continue
-            if home_hidden and (obs.tag == home_obs_tag or len(observers) == 1):
-                t = home_hidden.closest_to(obs)
-                near_turret = any(
-                    t.distance_to(s) < 11.0 for s in aa_structures
-                )
-                near_aa = any(t.distance_to(u) < 12.0 for u in aa_threats)
-                hover = (
-                    8.5
-                    if (obs.is_revealed or near_turret)
-                    else (4.5 if near_aa else 2.5)
-                )
-                dest = t.position.towards(self.start_location, hover)
+            if obs.tag in home_assign:
+                dest = _hover_dest(obs, home_assign[obs.tag], home_mode=True)
             elif army_hidden and (
-                obs.tag != home_obs_tag or len(observers) == 1
+                not home_assign or len(observers) == 1 or self._commenced_attack
             ):
                 t = army_hidden.closest_to(army_center)
-                near_turret = any(
-                    t.distance_to(s) < 11.0 for s in aa_structures
-                )
-                near_aa = any(t.distance_to(u) < 12.0 for u in aa_threats)
-                hover = (
-                    8.5
-                    if (obs.is_revealed or near_turret)
-                    else (4.5 if near_aa else 2.5)
-                )
-                dest = t.position.towards(self.start_location, hover)
-            elif (
-                home_hidden
-                and len(observers) >= 2
-                and obs.tag != home_obs_tag
-                and any(
-                    u.distance_to(home_hidden.closest_to(observers.closest_to(home_hidden.center)))
-                    > 11.0
-                    for u in home_hidden
-                )
-            ):
-                # Cover a second cloaked raider splitting between main & natural
-                t = max(
-                    home_hidden,
-                    key=lambda u: u.distance_to(
-                        observers.find_by_tag(home_obs_tag).position
-                    )
-                    if observers.find_by_tag(home_obs_tag) is not None
-                    else 0.0,
-                )
-                near_turret = any(
-                    t.distance_to(s) < 11.0 for s in aa_structures
-                )
-                near_aa = any(t.distance_to(u) < 12.0 for u in aa_threats)
-                hover = 8.5 if (obs.is_revealed or near_turret or near_aa) else 2.5
-                dest = t.position.towards(self.start_location, hover)
+                dest = _hover_dest(obs, t, home_mode=not self._commenced_attack)
             elif (
                 self._obs_nat_check_active
-                and (not self._need_detection or len(observers) >= 2)
+                and (not self._need_detection or len(observers) >= 3)
                 and idx == len(observers) - 1
             ):
                 dest = enemy_nat
                 if obs.distance_to(enemy_nat) < 9.0:
                     self._obs_nat_check_active = False
             elif (
-                (idx == 0 or (home_obs_tag is not None and obs.tag != home_obs_tag))
+                self._need_detection
+                and not self._commenced_attack
+                and ready_ths_exposed
+            ):
+                # Spread home Observers across exposed -> inner bases so Main &
+                # Natural each have instant detection against 2-Port Banshees/DTs.
+                dest = ready_ths_exposed[
+                    idx % len(ready_ths_exposed)
+                ].position
+            elif (
+                (idx == 0 or (home_assign and obs.tag not in home_assign))
                 and forces
             ):
                 near_army_aa = any(
@@ -2129,13 +2417,8 @@ class PhoenixBot(AresBot):
                 dest = army_center.towards(
                     self.start_location, 7.5 if near_army_aa else 3.5
                 )
-            elif self.townhalls:
-                # second observer guards our most exposed expansion
-                exposed = max(
-                    self.townhalls,
-                    key=lambda th: th.distance_to(self.start_location),
-                )
-                dest = exposed.position
+            elif ready_ths_exposed:
+                dest = ready_ths_exposed[0].position
             else:
                 dest = army_center
             if obs.distance_to(dest) > 2.0:
@@ -2421,10 +2704,11 @@ class PhoenixBot(AresBot):
                         and self._enemy_armored_light_supply()[0] >= 4.0
                     )
                     or (
-                        self.time >= 225.0
+                        self.time >= 195.0
                         and len(self.townhalls) >= 2
-                        and emerg_army_supply >= 6.0
-                        and self.enemy_race in (Race.Terran, Race.Protoss)
+                        and emerg_army_supply >= 4.0
+                        and self.enemy_race
+                        in (Race.Terran, Race.Protoss, Race.Random)
                         and not self._serious_home_threat()
                     )
                 )
@@ -2822,8 +3106,9 @@ class PhoenixBot(AresBot):
                     len(self.townhalls.ready) >= 2
                     and self.time
                     >= (
-                        225.0
-                        if self.enemy_race in (Race.Terran, Race.Protoss)
+                        190.0
+                        if self.enemy_race
+                        in (Race.Terran, Race.Protoss, Race.Random)
                         else 240.0
                     )
                     and self.supply_workers >= 22
@@ -2852,7 +3137,15 @@ class PhoenixBot(AresBot):
                     (not need_expand or urgent_first_robo or urgent_robo_bay)
                     and not self._all_in_read
                     and (not self._serious_home_threat() or army_supply >= 16.0)
-                    and army_supply >= 6.0
+                    and army_supply
+                    >= (
+                        4.0
+                        if (
+                            macro_robo_ready
+                            and not self.structures(UnitID.ROBOTICSFACILITY)
+                        )
+                        else 6.0
+                    )
                     and self.structures(UnitID.CYBERNETICSCORE).ready
                 ):
                     if want_robo and not self.structures(
@@ -3085,6 +3378,7 @@ class PhoenixBot(AresBot):
                         or cur_gates + pend_gates >= 3
                     )
                     and not self._all_in_read
+                    and (not self._home_threat() or army_supply >= 28.0)
                     and not need_expand
                     and not saving_for_gate
                     and not saving_for_robo_unit
@@ -3263,10 +3557,24 @@ class PhoenixBot(AresBot):
                     and not saving_minerals
                     and not self._home_threat()
                 ):
+                    enemy_dict = self.mediator.get_enemy_army_dict
+                    want_base_cannon = bool(
+                        self.structures(UnitID.FORGE).ready
+                    ) and (
+                        bool(enemy_dict[UnitID.BANSHEE])
+                        or bool(enemy_dict[UnitID.ORACLE])
+                        or bool(enemy_dict[UnitID.DARKTEMPLAR])
+                        or bool(enemy_dict[UnitID.MUTALISK])
+                        or any(
+                            s.type_id
+                            in (UnitID.STARPORTTECHLAB, UnitID.DARKSHRINE)
+                            for s in self.enemy_structures
+                        )
+                    )
                     macro_plan.add(
                         ProtossStaticDefence(
                             pylons_per_base=1,
-                            photon_cannons_per_base=0,
+                            photon_cannons_per_base=1 if want_base_cannon else 0,
                             shield_batteries_per_base=1,
                         )
                     )
@@ -3659,6 +3967,8 @@ class PhoenixBot(AresBot):
                             in (
                                 UnitID.RAVEN,
                                 UnitID.VIPER,
+                                UnitID.BANSHEE,
+                                UnitID.ORACLE,
                                 UnitID.WARPPRISM,
                                 UnitID.WARPPRISMPHASING,
                                 UnitID.MEDIVAC,
@@ -3698,7 +4008,12 @@ class PhoenixBot(AresBot):
                                 key=lambda u: (
                                     0
                                     if u.type_id
-                                    in (UnitID.RAVEN, UnitID.VIPER)
+                                    in (
+                                        UnitID.RAVEN,
+                                        UnitID.VIPER,
+                                        UnitID.BANSHEE,
+                                        UnitID.ORACLE,
+                                    )
                                     else 1,
                                     u.health + u.shield,
                                 ),
@@ -3725,11 +4040,10 @@ class PhoenixBot(AresBot):
                         ShootTargetInRange(unit=unit, targets=in_attack_range)
                     )
 
-                # Never pick an enemy unit our weapon cannot hit (MicroMachine
-                # 11:03: Immortals picked flying Banshees as enemy_target and
-                # StutterUnitForward-walked past Marauders straight into Sieged
-                # Tanks without firing), and never get stuck pressing into a
-                # cliff wall chasing a flyer over unpathable dead space.
+                # Never pick an enemy unit our weapon cannot hit, and check
+                # _ground_engage_pos for flyers so Stalkers walk up to mineral
+                # lines / cliff edges to kill Banshees/Oracles while ignoring
+                # unreachable flyers deep in void space.
                 reachable_units: Units = attackable_units.filter(
                     lambda u: (
                         unit.can_attack_air
@@ -3738,8 +4052,18 @@ class PhoenixBot(AresBot):
                     )
                     and (
                         (not u.is_flying)
-                        or u.distance_to(unit) <= unit.air_range + 1.5
-                        or self.in_pathing_grid(u.position)
+                        or unit.is_flying
+                        or u.distance_to(unit)
+                        <= unit.air_range + unit.radius + u.radius + 0.5
+                        or self._ground_engage_pos(
+                            u.position,
+                            unit.position,
+                            max(
+                                unit.air_range + unit.radius + u.radius - 0.35,
+                                1.5,
+                            ),
+                        )
+                        is not None
                     )
                 )
                 structures_close: Units = all_close.filter(
@@ -3762,9 +4086,26 @@ class PhoenixBot(AresBot):
                         in (UnitID.STALKER, UnitID.VOIDRAY, UnitID.TEMPEST)
                         else []
                     )
+                    raiders_reachable = (
+                        [
+                            u
+                            for u in reachable_units
+                            if u.type_id in (UnitID.BANSHEE, UnitID.ORACLE)
+                            and any(
+                                u.distance_to(th) < 24.0
+                                for th in self.townhalls
+                            )
+                        ]
+                        if (not caps_reachable and unit.type_id == UnitID.STALKER)
+                        else []
+                    )
                     if caps_reachable:
                         enemy_target: Unit = min(
                             caps_reachable, key=lambda u: u.health + u.shield
+                        )
+                    elif raiders_reachable:
+                        enemy_target = min(
+                            raiders_reachable, key=lambda u: u.health + u.shield
                         )
                     else:
                         enemy_target = cy_pick_enemy_target(reachable_units)
@@ -3810,9 +4151,8 @@ class PhoenixBot(AresBot):
                     self.register_behavior(maneuver)
                     continue
                 # Ramp-hold leash (Thssprtssbt loss): never march down our own
-                # main ramp 1-by-1 into a larger army camping the low ground.
-                # Units shoot freely from high ground and stay near hold_pos
-                # until the enemy actually climbs onto our terrain height.
+                # main ramp 1-by-1 into a larger GROUND army camping the low
+                # ground. Flying enemies ignore terrain height.
                 if hold_pos is not None:
                     unit_height = self.get_terrain_height(unit.position)
                     enemy_height = self.get_terrain_height(enemy_target.position)
@@ -3828,7 +4168,10 @@ class PhoenixBot(AresBot):
                         self.register_behavior(maneuver)
                         continue
                     if (
-                        enemy_height < hold_height - 4.0
+                        (
+                            not enemy_target.is_flying
+                            and enemy_height < hold_height - 4.0
+                        )
                         or enemy_target.distance_to(hold_pos) > 8.5
                     ):
                         if unit.shield_percentage < 0.2:
@@ -4036,6 +4379,50 @@ class PhoenixBot(AresBot):
                                 grid=air_grid if unit.is_flying else grid,
                             )
                         )
+                    elif (
+                        not in_range_unit
+                        and enemy_target.is_flying
+                        and not unit.is_flying
+                    ):
+                        flyer_dest = self._ground_engage_pos(
+                            enemy_target.position,
+                            unit.position,
+                            max(
+                                unit.air_range
+                                + unit.radius
+                                + enemy_target.radius
+                                - 0.35,
+                                1.5,
+                            ),
+                        )
+                        if flyer_dest is None:
+                            maneuver.add(
+                                PathUnitToTarget(
+                                    unit=unit, grid=clean_grid, target=target
+                                )
+                            )
+                        elif (
+                            flyer_dest != enemy_target.position
+                            or abs(
+                                self.get_terrain_height(unit.position)
+                                - self.get_terrain_height(flyer_dest)
+                            )
+                            > 4.0
+                        ):
+                            maneuver.add(
+                                PathUnitToTarget(
+                                    unit=unit,
+                                    grid=clean_grid,
+                                    target=flyer_dest,
+                                )
+                            )
+                            maneuver.add(AMove(unit=unit, target=flyer_dest))
+                        else:
+                            maneuver.add(
+                                StutterUnitForward(
+                                    unit=unit, target=enemy_target
+                                )
+                            )
                     elif not in_range_unit and (
                         abs(
                             self.get_terrain_height(unit.position)
