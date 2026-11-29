@@ -634,6 +634,7 @@ class PhoenixBot(AresBot):
         even hit air) vs the kas muta/ultra army while the Ultralisks that
         actually needed immortals went unanswered. Stalkers cover air."""
         armored = light = 0.0
+        queens = 0
         for units in self.mediator.get_enemy_army_dict.values():
             for u in units:
                 if (
@@ -645,6 +646,9 @@ class PhoenixBot(AresBot):
                 if u.type_id in (UnitID.LOCUSTMP, UnitID.LOCUSTMPFLYING):
                     light += 0.5
                     continue
+                if u.type_id in (UnitID.QUEEN, UnitID.QUEENBURROWED):
+                    queens += 1
+                    continue
                 sup = self.calculate_supply_cost(u.type_id)
                 if u.type_id in (
                     UnitID.SWARMHOSTMP,
@@ -655,14 +659,39 @@ class PhoenixBot(AresBot):
                     armored += sup
                 elif u.is_light:
                     light += sup
+                elif u.type_id in (
+                    UnitID.RAVAGER,
+                    UnitID.RAVAGERBURROWED,
+                    UnitID.ARCHON,
+                ):
+                    armored += sup
+                elif u.type_id in (
+                    UnitID.BANELING,
+                    UnitID.BANELINGBURROWED,
+                    UnitID.GHOST,
+                ):
+                    light += sup
+        if self.time >= 300.0 and queens > 4:
+            light += 2.0 * (queens - 4)
+        if self.time >= 300.0:
+            ground_def_count = self.enemy_structures.of_type(
+                {
+                    UnitID.SPINECRAWLER,
+                    UnitID.SPINECRAWLERUPROOTED,
+                    UnitID.BUNKER,
+                    UnitID.PLANETARYFORTRESS,
+                    UnitID.PHOTONCANNON,
+                }
+            ).amount
+            if ground_def_count >= 4:
+                armored += 2.0 * ground_def_count
         return armored, light
 
     def _enemy_air_supply(self) -> float:
         """Scouted enemy FLYING combat army supply that threatens ground or
         air-dominance (excludes overlords, non-combat support flyers like
-        Medivacs/Ravens/Warp Prisms, and pure anti-air VikingFighters which
-        cannot shoot ground units and are already answered by Stalkers in
-        our mixed Robo comps)."""
+        Medivacs/Ravens/Warp Prisms, and pure air-to-air VikingFighters /
+        Corruptors which cannot shoot ground units)."""
         air = 0.0
         for units in self.mediator.get_enemy_army_dict.values():
             for u in units:
@@ -670,7 +699,8 @@ class PhoenixBot(AresBot):
                     u.is_flying
                     and u.type_id not in WORKER_TYPES
                     and u.type_id not in SUPPORT_AIR_TYPES
-                    and u.type_id != UnitID.VIKINGFIGHTER
+                    and u.type_id
+                    not in (UnitID.VIKINGFIGHTER, UnitID.CORRUPTOR)
                     and not u.is_hallucination
                 ):
                     air += self.calculate_supply_cost(u.type_id)
@@ -1961,8 +1991,7 @@ class PhoenixBot(AresBot):
     def _desired_bases(self, army_supply: float) -> int:
         """Healthy target Nexus count based on game clock, worker saturation,
         and army safety (Rule 4: Expand). Used to reserve 400 minerals ahead
-        of SpawnController so WarpGates don't starve expansions forever
-        (Terranosaur 1-base 12.5m, Lissy/sharpy 2-base 15-16m losses)."""
+        of SpawnController so WarpGates don't starve expansions forever."""
         target = 1
         if self.time >= 160.0 or self.supply_workers >= 18:
             target = 2
@@ -1971,47 +2000,60 @@ class PhoenixBot(AresBot):
             + self.structures(UnitID.WARPGATE).amount
             + self.already_pending(UnitID.GATEWAY)
         )
-        if (
-            gates_total >= 3
-            and (
-                (
-                    self.time >= 315.0
-                    and self.supply_workers >= 30
-                    and army_supply >= 16.0
-                )
-                or (
-                    self.time >= 360.0
-                    and self.supply_workers >= 36
-                    and army_supply >= 12.0
-                )
+        if gates_total >= 3 and (
+            (
+                self.time >= 285.0
+                and self.supply_workers >= 34
+                and army_supply >= 14.0
+            )
+            or (
+                self.time >= 330.0
+                and self.supply_workers >= 38
+                and army_supply >= 10.0
             )
         ):
             target = 3
         if (
-            self.time >= 540.0
-            and self.supply_workers >= 54
-            and army_supply >= 34.0
+            self.time >= 450.0
+            and self.supply_workers >= 52
+            and army_supply >= 22.0
+        ) or (
+            self.time >= 510.0
+            and self.supply_workers >= 58
+            and army_supply >= 16.0
         ):
             target = 4
         if (
-            self.time >= 690.0
-            and self.supply_workers >= 68
-            and army_supply >= 44.0
+            self.time >= 600.0
+            and self.supply_workers >= 66
+            and army_supply >= 28.0
         ):
             target = 5
+        # Replace mined-out bases (< 4 mineral patches left) once saturated so
+        # 3-base games never stall at 44 active mining spots past 09:00.
+        if (
+            self.time >= 480.0
+            and self.supply_workers >= 54
+            and army_supply >= 20.0
+        ):
+            healthy_ths = sum(
+                1
+                for th in self.townhalls.ready
+                if self.mineral_field.closer_than(10.0, th).amount >= 4
+            )
+            if healthy_ths < 3:
+                target = max(target, min(6, len(self.townhalls) + 1))
         return target
 
-    def _train_observers(self, urgent_only: bool = False) -> bool:
+    def _train_observers(self, urgent_only: bool = False) -> tuple[int, int]:
         """Train Observers from ready idle Robotics Facilities.
 
-        With urgent_only=True, only ensures our first Observer (obs_total == 0)
-        so replacing a 2nd Observer doesn't starve Colossi/Immortals from a
-        single Robotics Facility. Returns True when urgently saving for
-        Observer #1 so SpawnController doesn't steal its 75 gas.
+        Returns exact `(reserve_m, reserve_g)` needed for Observer #1 (`(25, 75)`)
+        when urgent_only=True so unified macro budgeting protects its gas.
         """
         robos = self.structures(UnitID.ROBOTICSFACILITY).ready
         if not robos:
-            return False
+            return (0, 0)
         army_supply = self.supply_used - self.supply_workers
         if self._need_detection:
             want_obs = 3 if (len(robos) >= 2 and army_supply >= 28.0) else 2
@@ -2020,38 +2062,33 @@ class PhoenixBot(AresBot):
         if urgent_only:
             want_obs = min(want_obs, 2 if self._need_detection else 1)
         if want_obs == 0:
-            return False
+            return (0, 0)
         obs_total = self.units(UnitID.OBSERVER).amount + self.already_pending(
             UnitID.OBSERVER
         )
         if obs_total >= want_obs:
-            return False
+            return (0, 0)
         idle_robos = robos.idle
         if not idle_robos:
-            return False
+            return (0, 0)
         if self.can_afford(UnitID.OBSERVER) and self.supply_left >= 1:
             idle_robos.first.train(UnitID.OBSERVER)
-            return False
-        return (
+            return (0, 0)
+        if (
             self.supply_left >= 1
             and obs_total == 0
             and (self._need_detection or self.vespene >= 35)
-        )
+        ):
+            return (25, 75)
+        return (0, 0)
 
-    def _train_robo_units(self, comp: dict[UnitID, dict]) -> bool:
+    def _train_robo_units(self, comp: dict[UnitID, dict]) -> tuple[int, int]:
         """Train Colossi / Immortals directly from idle Robotics Facilities
-        ahead of SpawnController so continuous 125m Stalker warp-ins never
-        pin minerals below 275-300 (fixes 0-Colossus losses vs 43-Marine Bio
-        in BioBot2.0 / Terranosaur / Mulebot, and avoids ares SpawnController's
-        can_afford-before-proportion blocking quirk).
-
-        Returns True only when a ready idle Robo genuinely needs a Colossus or
-        Immortal (below target proportion, gas available) so SpawnController
-        pauses briefly (~3-5s) to fund it.
-        """
+        ahead of SpawnController, returning exact `(reserve_m, reserve_g)`
+        when briefly holding resources for the next Robo unit."""
         idle_robos = self.structures(UnitID.ROBOTICSFACILITY).ready.idle
         if not idle_robos:
-            return False
+            return (0, 0)
 
         stalkers = self.units(UnitID.STALKER).amount + self.already_pending(
             UnitID.STALKER
@@ -2062,22 +2099,19 @@ class PhoenixBot(AresBot):
         want_colossus = UnitID.COLOSSUS in comp
         want_immortal = UnitID.IMMORTAL in comp
         if not (want_colossus or want_immortal):
-            # When locked to ARMY_COMP by enemy air (e.g. Banshees or
-            # Liberators), never build extra Robos, but don't leave our Robo
-            # sitting idle if enemy ground also has Siege Tanks / Cyclones /
-            # Marauders and we already have >=8 Stalkers. Briefly save for up
-            # to 4 Immortals when enemy armored ground is heavy (>=8 supply).
             armored_ground = self._enemy_armored_light_supply()[0]
+            air_sup = self._enemy_air_supply()
+            max_fallback_imm = 4 if armored_ground >= 12.0 else 2
             if (
-                stalkers >= 8
-                and immortals < (4 if armored_ground >= 12.0 else 2)
-                and armored_ground >= 6.0
+                stalkers >= 6
+                and immortals < max_fallback_imm
+                and (armored_ground >= 6.0 or air_sup < 8.0)
                 and self.supply_left >= 4
             ):
                 if self.can_afford(UnitID.IMMORTAL):
                     idle_robos.first.train(UnitID.IMMORTAL)
                     self._robo_save_since = 0.0
-                    return False
+                    return (0, 0)
                 if (
                     armored_ground >= 8.0
                     and self.vespene >= 100
@@ -2088,10 +2122,10 @@ class PhoenixBot(AresBot):
                     elif self.time - self._robo_save_since > 6.0:
                         self._robo_save_since = 0.0
                         self._robo_save_cooldown_until = self.time + 12.0
-                        return False
-                    return True
+                        return (0, 0)
+                    return (275, 100)
             self._robo_save_since = 0.0
-            return False
+            return (0, 0)
 
         zealots = self.units(UnitID.ZEALOT).amount + self.already_pending(
             UnitID.ZEALOT
@@ -2115,9 +2149,6 @@ class PhoenixBot(AresBot):
             and immortals / total < comp[UnitID.IMMORTAL]["proportion"]
         )
         if need_col and need_imm:
-            # Interleave Immortals and Colossi in mixed comps (fixes 0-Immortal
-            # losses vs 129 Roaches in JimmyBotZ and 9 Tanks + 22 Marauders in
-            # ANI_dev where Colossus always won the if/elif branch).
             if light_sup >= 8.0 and colossi == 0:
                 target_unit = UnitID.COLOSSUS
             elif (
@@ -2130,7 +2161,10 @@ class PhoenixBot(AresBot):
                 imm_def = comp[UnitID.IMMORTAL]["proportion"] - immortals / total
                 target_unit = (
                     UnitID.IMMORTAL
-                    if (imm_def > col_def or (imm_def == col_def and armored_sup >= light_sup))
+                    if (
+                        imm_def > col_def
+                        or (imm_def == col_def and armored_sup >= light_sup)
+                    )
                     else UnitID.COLOSSUS
                 )
         elif need_col:
@@ -2148,47 +2182,48 @@ class PhoenixBot(AresBot):
 
         if target_unit is None:
             self._robo_save_since = 0.0
-            return False
+            return (0, 0)
 
         supply_need = self.calculate_supply_cost(target_unit)
         if self.can_afford(target_unit) and self.supply_left >= supply_need:
             idle_robos.first.train(target_unit)
             self._robo_save_since = 0.0
-            return False
+            return (0, 0)
 
-        # Only pause Gateway warp-ins if we already have a real Stalker screen
-        # and enough gas on hand, capped at 8s max (with 12s cooldown) so
-        # WarpGates can never freeze for 90s while saving for a Colossus.
         army_supply = self.supply_used - self.supply_workers
         min_gas = 120 if target_unit == UnitID.COLOSSUS else 50
         want_save = (
-            army_supply >= 14.0
-            and (stalkers + zealots) >= 6
+            army_supply >= 12.0
+            and (stalkers + zealots) >= 5
             and self.vespene >= min_gas
             and self.supply_left >= supply_need
             and self.time >= self._robo_save_cooldown_until
         )
         if not want_save:
             self._robo_save_since = 0.0
-            return False
+            return (0, 0)
         if self._robo_save_since == 0.0:
             self._robo_save_since = self.time
         elif self.time - self._robo_save_since > 8.0:
             self._robo_save_since = 0.0
-            self._robo_save_cooldown_until = self.time + 12.0
-            return False
-        return True
+            self._robo_save_cooldown_until = self.time + 10.0
+            return (0, 0)
+        return (
+            (300, 200)
+            if target_unit == UnitID.COLOSSUS
+            else (275, 100)
+        )
 
-    def _train_stargate_units(self, comp: dict[UnitID, dict]) -> bool:
+    def _train_stargate_units(self, comp: dict[UnitID, dict]) -> tuple[int, int]:
         """Train Tempests (once Fleet Beacon is ready vs Capital Air) or Void
         Rays directly from idle Stargates when CAPITAL_AIR_COMP is active."""
         if UnitID.VOIDRAY not in comp:
             self._stargate_save_since = 0.0
-            return False
+            return (0, 0)
         idle_sgs = self.structures(UnitID.STARGATE).ready.idle
         if not idle_sgs:
             self._stargate_save_since = 0.0
-            return False
+            return (0, 0)
         want_tempest = self._seen_capital_air and bool(
             self.structures(UnitID.FLEETBEACON).ready
         )
@@ -2197,7 +2232,7 @@ class PhoenixBot(AresBot):
         if self.can_afford(sg_unit) and self.supply_left >= supply_need:
             idle_sgs.first.train(sg_unit)
             self._stargate_save_since = 0.0
-            return False
+            return (0, 0)
         army_supply = self.supply_used - self.supply_workers
         stalkers = self.units(UnitID.STALKER).amount + self.already_pending(
             UnitID.STALKER
@@ -2217,7 +2252,7 @@ class PhoenixBot(AresBot):
         )
         if not want_save:
             self._stargate_save_since = 0.0
-            return False
+            return (0, 0)
         max_wait = 16.0 if (sg_count < 6 or self.vespene >= 250) else 8.0
         if self._stargate_save_since == 0.0:
             self._stargate_save_since = self.time
@@ -2226,8 +2261,8 @@ class PhoenixBot(AresBot):
             self._stargate_save_cooldown_until = self.time + (
                 4.0 if self.vespene >= 250 else 8.0
             )
-            return False
-        return True
+            return (0, 0)
+        return (250, 175) if want_tempest else (250, 150)
 
     def _micro_observers(self, forces: Units) -> None:
         """Keep Observers covering cloaked/burrowed threats, periodically
@@ -2541,9 +2576,18 @@ class PhoenixBot(AresBot):
         # macro-freeze losses where we floated 9-12k minerals stuck at ~45
         # supply. Emergency already force-completes on rushes; this covers
         # the non-rush stalls (macro opponents that contest our expansion).
+        defense_cyber_stalled = (
+            self._defense_opening
+            and self.time >= 95.0
+            and bool(self.structures(UnitID.GATEWAY).ready)
+            and not self.structures(UnitID.CYBERNETICSCORE)
+            and not self.already_pending(UnitID.CYBERNETICSCORE)
+            and self.minerals >= 175
+        )
         if not self.build_order_runner.build_completed and (
             self.time > BUILD_ORDER_DEADLINE
             or self.supply_used >= BUILD_ORDER_SUPPLY_CAP
+            or defense_cyber_stalled
         ):
             logger.warning(
                 f"{self.time_formatted} build-order watchdog: forcing "
@@ -2571,7 +2615,7 @@ class PhoenixBot(AresBot):
         prod_base: Point2 = self._production_base()
         self._repair_unpowered_building_targets(prod_base)
         macro_plan: MacroPlan = MacroPlan()
-        saving_for_robo_unit = False
+        robo_u_g = 0
         if self.build_order_runner.build_completed:
             if self._emergency:
                 # rush defense: gateway units + batteries, plus Immortals once
@@ -2764,30 +2808,27 @@ class PhoenixBot(AresBot):
                     )
                 )
 
-            # Train Observer #1 first when detection is needed, then Robo power
-            # units (Colossi/Immortals) ahead of Observer #2 so a single Robo
-            # doesn't spend 2 minutes replacing secondary Observers instead of
-            # building Colossi (MicroMachine 0 Colossi with 936 gas).
-            saving_for_observer = self._train_observers(urgent_only=True)
-            saving_for_robo_unit = (
-                False if saving_for_observer else self._train_robo_units(comp)
+            # Unified priority budget allocator: compute exact (reserve_m, reserve_g)
+            # across Detection -> Power Units -> Expansion -> Core Tech -> Gateways
+            # instead of 9 overlapping saving_for_* flags stalling Probes/Nexuses/Robos.
+            obs_m, obs_g = self._train_observers(urgent_only=True)
+            robo_u_m, robo_u_g = (
+                (0, 0) if obs_m else self._train_robo_units(comp)
             )
-            saving_for_stargate_unit = (
-                False
-                if (saving_for_observer or saving_for_robo_unit)
+            sg_u_m, sg_u_g = (
+                (0, 0)
+                if (obs_m or robo_u_m)
                 else self._train_stargate_units(comp)
             )
-            if (
-                not saving_for_observer
-                and not saving_for_robo_unit
-                and not saving_for_stargate_unit
-            ):
+            if not (obs_m or robo_u_m or sg_u_m):
                 self._train_observers(urgent_only=False)
 
-            # Rebuild CyberneticsCore immediately at a live base if lost or if
-            # an early emergency aborted SafeExpand before CyberCore started
-            # (Mulebot delayed CyberCore 01:19 -> 02:31).
-            saving_for_cyber = False
+            reserve_m = max(obs_m, robo_u_m, sg_u_m)
+            reserve_g = max(obs_g, robo_u_g, sg_u_g)
+
+            # Tier 1a: Rebuild CyberneticsCore immediately at a live base if lost
+            # or if an early emergency aborted SafeExpand before CyberCore started.
+            hold_cyber_m = False
             if need_cyber_rebuild:
                 macro_plan.add(
                     BuildStructure(
@@ -2797,18 +2838,16 @@ class PhoenixBot(AresBot):
                         production=has_prod_3x3,
                     )
                 )
-                saving_for_cyber = self.minerals < 175 and not (
+                hold_cyber_m = not (
                     self._emergency
                     and (self.supply_used - self.supply_workers) < 6.0
                     and bool(self.structures(UnitID.GATEWAY).ready.idle)
                 )
+                if hold_cyber_m:
+                    reserve_m = max(reserve_m, 150)
 
-            # Build a Robotics Facility immediately when cloak/burrow is
-            # scouted and we don't have one yet (Hestia Banshees, Lissy Lurkers,
-            # who ProxyDarkShrine). Keep saving_for_robo True while the builder
-            # walks to the site too (SC2 deducts 150m/100g on placement, not on
-            # dispatch), so SpawnController can't steal the builder's minerals.
-            saving_for_robo = False
+            # Tier 1b: Build Robotics Facility immediately when cloak/burrow is
+            # scouted (include walking builder margin since SC2 deducts on placement).
             if need_detection_robo:
                 macro_plan.add(
                     BuildStructure(
@@ -2818,15 +2857,9 @@ class PhoenixBot(AresBot):
                         production=has_prod_3x3,
                     )
                 )
-                saving_for_robo = self.minerals < 275 or self.vespene < 150
+                reserve_m = max(reserve_m, 175)
+                reserve_g = max(reserve_g, 100)
 
-            # post-hold conversion: once the all-in hold is clearly won, take
-            # the natural. Merely adding an ExpansionController is NOT enough -
-            # it has no mineral reservation, and SpawnController's continuous
-            # spend pins the bank under ~105 (verified in the grind repro), so
-            # the nexus never gets funded. While converting, the plan is ONLY
-            # supply + expansion - army production pauses the ~40s it takes to
-            # bank 400 (we are >=1.5x ahead by definition, so that is safe).
             home_threat_pos = self._home_threat()
             home_threat_supply = (
                 sum(
@@ -2874,11 +2907,6 @@ class PhoenixBot(AresBot):
                     and (self.supply_used - self.supply_workers) < 12.0
                     and self.minerals < 225
                 )
-                # 1-base ramp Shield Battery: ProtossStaticDefence places its
-                # battery next to the Nexus (~12 range behind the ramp), so it
-                # healed 0 shields during the Thssprtssbt ramp siege. Place one
-                # right behind main_base_ramp.top_center first (also when our
-                # natural Nexus is still under construction).
                 ramp_top = self.main_base_ramp.top_center
                 has_ramp_battery = any(
                     s.distance_to(ramp_top) < 9.0
@@ -2902,8 +2930,6 @@ class PhoenixBot(AresBot):
                             production=False,
                         )
                     )
-                # Break prolonged 1-base standoffs or armored rushes with a Robo
-                # (gives Immortals vs Stalker/Marauder/Roach + an Observer).
                 if (
                     need_emergency_robo
                     and not need_detection_robo
@@ -2918,26 +2944,28 @@ class PhoenixBot(AresBot):
                         )
                     )
                     if not self._home_threat():
-                        saving_for_robo = (
-                            self.minerals < 275 or self.vespene < 150
-                        )
-                # units and production only - no expansions, no upgrades,
-                # no worker overinvestment until the rush is dead
-                if not (
-                    saving_for_cyber
-                    or saving_for_observer
-                    or saving_for_robo
-                    or saving_for_robo_unit
+                        reserve_m = max(reserve_m, 175)
+                        reserve_g = max(reserve_g, 100)
+
+                free_m = self.minerals - reserve_m
+                free_g = self.vespene - reserve_g
+                if (reserve_m == 0 and reserve_g == 0) or (
+                    free_m >= 125 and free_g >= 50
                 ):
                     macro_plan.add(SpawnController(comp))
-                # Pause Probe production while urgently saving for CyberCore or
-                # our first detection Robo/Observer, OR while actively defending
-                # our base with a tiny army (<12 supply) and >=16 working Probes.
+                elif free_m >= 250 and UnitID.ZEALOT in comp:
+                    macro_plan.add(
+                        SpawnController(
+                            {UnitID.ZEALOT: {"proportion": 1.0, "priority": 0}}
+                        )
+                    )
+
                 pause_emerg_probes = (
-                    (saving_for_cyber and self.workers.amount >= 14)
+                    (hold_cyber_m and self.minerals < 175 and self.workers.amount >= 14)
                     or (
                         self._need_detection
-                        and (saving_for_robo or saving_for_observer)
+                        and (need_detection_robo or obs_m > 0)
+                        and (self.minerals < 200 or self.vespene < 100)
                         and self.workers.amount >= 8
                     )
                     or (
@@ -2962,10 +2990,7 @@ class PhoenixBot(AresBot):
                             )
                         )
                     )
-                if not saving_for_robo and not saving_for_cyber:
-                    # Cap emergency Assimilators at 2 while gas is banked or
-                    # workers < 32 so we never pull 6 mineral probes onto gas #3-4
-                    # while starving Stalkers during an early rush (MicroMachine).
+                if free_m >= 75:
                     if self.structures(UnitID.CYBERNETICSCORE).amount > 0:
                         emerg_gas = (
                             1
@@ -2997,7 +3022,8 @@ class PhoenixBot(AresBot):
                         and gates_now >= 3
                     )
                     if (
-                        not early_gate_priority
+                        free_m >= 150
+                        and not early_gate_priority
                         and self.supply_left >= 2
                         and not early_1base_cap
                     ):
@@ -3008,11 +3034,6 @@ class PhoenixBot(AresBot):
                                 add_production_at_bank=(275, 0),
                             )
                         )
-                # Bank-driven emergency Gateways: never float 1k+ minerals on 2
-                # gates during an emergency hold (Thssprtssbt / VeTerran /
-                # Mulebot), and on 2+ bases scale to 4 gates at 200m, while
-                # never building Gateways #4-5 on 1 base while supply-blocked
-                # or while idle Gateways need Zealots (12PoolBot).
                 gates_emerg_total = (
                     self.structures(UnitID.GATEWAY).amount
                     + self.structures(UnitID.WARPGATE).amount
@@ -3024,8 +3045,7 @@ class PhoenixBot(AresBot):
                     else 300
                 )
                 if (
-                    self.minerals >= emerg_gate_min_m
-                    and not saving_for_robo
+                    free_m >= emerg_gate_min_m
                     and not early_gate_priority
                     and self.supply_left >= 2
                 ):
@@ -3047,10 +3067,9 @@ class PhoenixBot(AresBot):
                                 production=has_prod_3x3,
                             )
                         )
-                # Battery at ready expansions once not starving idle Gateways
-                # or dropping unfinished Batteries directly under enemy fire.
                 if (
                     len(self.townhalls.ready) >= 2
+                    and free_m >= 100
                     and not early_gate_priority
                     and not self._home_threat()
                 ):
@@ -3063,23 +3082,24 @@ class PhoenixBot(AresBot):
                     )
             else:
                 army_supply = self.supply_used - self.supply_workers
-                # mineral income was the true constraint in the Hestia loss
-                # (all minerals spent, army capped) - saturate up to 5 bases,
-                # but pause probe cuts while defending an active attack on our
-                # bases once we already have 36+ probes (MicroMachine built 16
-                # probes while our army dropped to 2 Stalkers).
+                # Rule 1: Never stop producing workers during Robo/Stargate unit
+                # saves; pre-build 6 transfer Probes on 3+ bases past 07:00 so
+                # Base #4 saturates immediately on completion (fixes mini-puck 66-cap).
                 if not (
-                    (self._serious_home_threat() and self.supply_workers >= 36)
-                    or saving_for_robo_unit
-                    or saving_for_stargate_unit
+                    self._serious_home_threat() and self.supply_workers >= 36
                 ):
-                    macro_plan.add(
-                        BuildWorkers(to_count=min(80, 22 * len(self.townhalls)))
+                    worker_target = min(
+                        80,
+                        22 * len(self.townhalls)
+                        + (
+                            6
+                            if (len(self.townhalls) >= 3 and self.time >= 420.0)
+                            else 0
+                        ),
                     )
-                # Scheduled expansion reservation: when current bases are
-                # saturated and home is safe, place ExpansionController AHEAD
-                # of SpawnController so WarpGates don't pin minerals < 125
-                # forever (Terranosaur 1-base 12.5m; Lissy/sharpy 2-base 15m).
+                    macro_plan.add(BuildWorkers(to_count=worker_target))
+
+                # Tier 3: Scheduled expansion reservation ahead of Gateways.
                 desired_bases = self._desired_bases(army_supply)
                 need_expand = (
                     not self._all_in_read
@@ -3094,11 +3114,6 @@ class PhoenixBot(AresBot):
                         )
                     )
 
-                # Reactive Robo / RoboBay tech reservation AHEAD of
-                # SpawnController: previously SpawnController pinned minerals
-                # < 125 on Stalker warp-ins so RoboticsBay never got funded
-                # (0 Colossi vs 43 Marines in BioBot2.0 / Terranosaur / Mulebot).
-                saving_for_tech = False
                 can_pause_for_tech = (
                     not self._serious_home_threat() or army_supply >= 20.0
                 )
@@ -3133,6 +3148,10 @@ class PhoenixBot(AresBot):
                     and self.vespene >= 250
                     and len(self.townhalls) >= 2
                 )
+                if need_expand and not (urgent_first_robo or urgent_robo_bay):
+                    reserve_m = max(reserve_m, 400)
+
+                # Tier 4: Core tech structures & critical upgrades.
                 if (
                     (not need_expand or urgent_first_robo or urgent_robo_bay)
                     and not self._all_in_read
@@ -3159,11 +3178,9 @@ class PhoenixBot(AresBot):
                                 production=has_prod_3x3,
                             )
                         )
-                        saving_for_tech = (
-                            can_pause_for_tech
-                            and self.vespene >= 50
-                            and self.minerals < 275
-                        )
+                        if can_pause_for_tech and self.vespene >= 50:
+                            reserve_m = max(reserve_m, 175)
+                            reserve_g = max(reserve_g, 100)
                     elif (
                         UnitID.COLOSSUS in comp
                         and self.structures(UnitID.ROBOTICSFACILITY).ready
@@ -3177,11 +3194,9 @@ class PhoenixBot(AresBot):
                                 production=has_prod_3x3,
                             )
                         )
-                        saving_for_tech = (
-                            can_pause_for_tech
-                            and self.vespene >= 75
-                            and self.minerals < 275
-                        )
+                        if can_pause_for_tech and self.vespene >= 75:
+                            reserve_m = max(reserve_m, 175)
+                            reserve_g = max(reserve_g, 150)
                     elif (
                         UnitID.COLOSSUS in comp
                         and can_pause_for_tech
@@ -3193,9 +3208,8 @@ class PhoenixBot(AresBot):
                         )
                         and self.vespene >= 100
                     ):
-                        saving_for_tech = not self.can_afford(
-                            UpgradeId.EXTENDEDTHERMALLANCE
-                        )
+                        reserve_m = max(reserve_m, 150)
+                        reserve_g = max(reserve_g, 150)
                     elif (
                         UnitID.VOIDRAY in comp
                         and not self.structures(UnitID.STARGATE)
@@ -3212,11 +3226,9 @@ class PhoenixBot(AresBot):
                                 production=has_prod_3x3,
                             )
                         )
-                        saving_for_tech = (
-                            can_pause_for_tech
-                            and self.vespene >= 75
-                            and self.minerals < 200
-                        )
+                        if can_pause_for_tech and self.vespene >= 75:
+                            reserve_m = max(reserve_m, 175)
+                            reserve_g = max(reserve_g, 150)
                     elif (
                         self._seen_capital_air
                         and bool(self.structures(UnitID.STARGATE).ready)
@@ -3235,11 +3247,9 @@ class PhoenixBot(AresBot):
                                 production=False,
                             )
                         )
-                        saving_for_tech = (
-                            can_pause_for_tech
-                            and self.vespene >= 150
-                            and self.minerals < 325
-                        )
+                        if can_pause_for_tech and self.vespene >= 150:
+                            reserve_m = max(reserve_m, 300)
+                            reserve_g = max(reserve_g, 200)
                     elif (
                         self.time >= 300.0
                         and len(self.townhalls.ready) >= 2
@@ -3252,7 +3262,7 @@ class PhoenixBot(AresBot):
                         and not self._serious_home_threat()
                         and army_supply >= 12.0
                         and self.vespene >= 150
-                        and self.minerals >= 150
+                        and self.minerals - reserve_m >= 150
                     ):
                         macro_plan.add(
                             BuildStructure(
@@ -3264,46 +3274,46 @@ class PhoenixBot(AresBot):
                         )
 
                 idle_twi = self.structures(UnitID.TWILIGHTCOUNCIL).ready.idle
-                need_twi_upg = bool(idle_twi) and (
-                    (
-                        UpgradeId.BLINKTECH not in self.state.upgrades
-                        and not self.already_pending_upgrade(
-                            UpgradeId.BLINKTECH
-                        )
-                    )
-                    or (
-                        UpgradeId.BLINKTECH in self.state.upgrades
-                        and UpgradeId.CHARGE not in self.state.upgrades
-                        and not self.already_pending_upgrade(UpgradeId.CHARGE)
-                        and len(self.townhalls) >= 2
-                        and (
-                            self._enemy_air_supply() < 16.0
-                            or self._enemy_armored_light_supply()[0] >= 12.0
-                        )
+                need_blink = (
+                    UpgradeId.BLINKTECH not in self.state.upgrades
+                    and not self.already_pending_upgrade(UpgradeId.BLINKTECH)
+                )
+                need_charge = (
+                    UpgradeId.BLINKTECH in self.state.upgrades
+                    and UpgradeId.CHARGE not in self.state.upgrades
+                    and not self.already_pending_upgrade(UpgradeId.CHARGE)
+                    and len(self.townhalls) >= 2
+                    and (
+                        self._enemy_air_supply() < 16.0
+                        or self._enemy_armored_light_supply()[0] >= 12.0
                     )
                 )
-                saving_for_twilight_upg = (
-                    need_twi_upg
-                    and self.vespene >= 150
-                    and self.minerals < 160
+                if (
+                    reserve_m == 0
+                    and bool(idle_twi)
+                    and (need_blink or need_charge)
+                    and self.vespene >= 125
                     and army_supply >= 10.0
                     and not self._serious_home_threat()
-                )
+                ):
+                    twi_cost = 150 if need_blink else 100
+                    reserve_m = max(reserve_m, twi_cost)
+                    reserve_g = max(reserve_g, twi_cost)
 
-                saving_minerals = (
-                    saving_for_observer
-                    or saving_for_robo
-                    or saving_for_robo_unit
-                    or saving_for_stargate_unit
-                    or saving_for_tech
-                    or saving_for_twilight_upg
-                    or (need_expand and self.minerals < 425)
+                tracker = self.mediator.get_building_tracker_dict
+                fresh_upgrade_bldg = any(
+                    info.get(ID) in (UnitID.FORGE, UnitID.TWILIGHTCOUNCIL)
+                    and self.time - info.get(TIME_ORDER_COMMENCED, 0.0) < 15.0
+                    for info in tracker.values()
                 )
+                if (
+                    reserve_m == 0
+                    and fresh_upgrade_bldg
+                    and not self._serious_home_threat()
+                ):
+                    reserve_m = max(reserve_m, 150)
 
-                # Saturation-driven Gateway floor (Rule 6): in MicroMachine v5,
-                # ProductionController's (300, 300) bank gate never fired while
-                # Probes + Forge + Twilight + Nexus #3 kept minerals < 300,
-                # stranding PhoenixBot on 2 Gateways for 10:40 on 3 bases.
+                # Tier 5: Saturation-driven Gateway floor (Rule 6).
                 cur_gates = (
                     self.structures(UnitID.GATEWAY).amount
                     + self.structures(UnitID.WARPGATE).amount
@@ -3331,15 +3341,15 @@ class PhoenixBot(AresBot):
                         min_gates = 4
                     elif self.supply_workers >= 24:
                         min_gates = 3
+                need_floor_gate = (
+                    cur_gates + pend_gates < min_gates and pend_gates == 0
+                )
                 if (
-                    cur_gates + pend_gates < min_gates
-                    and pend_gates == 0
+                    need_floor_gate
                     and not self.not_started_but_in_building_tracker(
                         UnitID.GATEWAY
                     )
-                    and not need_expand
-                    and not saving_minerals
-                    and self.minerals >= 150
+                    and self.minerals - reserve_m >= 150
                 ):
                     macro_plan.add(
                         BuildStructure(
@@ -3348,28 +3358,19 @@ class PhoenixBot(AresBot):
                             production=has_prod_3x3,
                         )
                     )
-                saving_for_gate = (
-                    cur_gates + pend_gates < min_gates
-                    and pend_gates == 0
-                    and not need_expand
-                    and not saving_minerals
+                if (
+                    need_floor_gate
+                    and reserve_m == 0
                     and not self._serious_home_threat()
                     and army_supply >= 8.0
-                    and (
-                        self.minerals < 160
-                        or (
-                            self.not_started_but_in_building_tracker(
-                                UnitID.GATEWAY
-                            )
-                            and self.minerals < 175
-                        )
-                    )
-                )
+                ):
+                    reserve_m = 150
 
-                # Upgrades ahead of SpawnController once stable: previously
-                # WarpGates pinned minerals < 125 so +2/+2 and +3/+3 stalled
-                # until minute 21 (DemsTossV2 4v11, BioBot2.0 4v9, Lissy 5v14).
-                # Add a 2nd Forge on 3+ bases to cut +3/+3 time in half.
+                free_m = self.minerals - reserve_m
+                free_g = self.vespene - reserve_g
+
+                # Upgrades ahead of SpawnController once higher-priority
+                # reservations are satisfied.
                 if (
                     self.time > UPGRADES_AFTER
                     and army_supply >= 16
@@ -3379,19 +3380,16 @@ class PhoenixBot(AresBot):
                     )
                     and not self._all_in_read
                     and (not self._home_threat() or army_supply >= 28.0)
-                    and not need_expand
-                    and not saving_for_gate
-                    and not saving_for_robo_unit
+                    and reserve_m == 0
                 ):
                     macro_plan.add(
                         UpgradeController(
                             upgrade_list=list(DESIRED_UPGRADES),
                             base_location=prod_base,
                             prioritize=(
-                                self.vespene >= 100
+                                free_g >= 100
                                 and army_supply >= 22.0
                                 and not self._serious_home_threat()
-                                and not saving_minerals
                             ),
                         )
                     )
@@ -3401,13 +3399,12 @@ class PhoenixBot(AresBot):
                         and self.time > 360.0
                         and army_supply >= 24.0
                         and not self._serious_home_threat()
-                        and not saving_minerals
                         and self.structures(UnitID.FORGE).amount == 1
                         and not self.already_pending(UnitID.FORGE)
                         and not self.not_started_but_in_building_tracker(
                             UnitID.FORGE
                         )
-                        and self.minerals >= 200
+                        and free_m >= 200
                     ):
                         macro_plan.add(
                             BuildStructure(
@@ -3417,65 +3414,57 @@ class PhoenixBot(AresBot):
                             )
                         )
 
-                tracker = self.mediator.get_building_tracker_dict
-                fresh_upgrade_bldg = any(
-                    info.get(ID) in (UnitID.FORGE, UnitID.TWILIGHTCOUNCIL)
-                    and self.time - info.get(TIME_ORDER_COMMENCED, 0.0) < 15.0
-                    for info in tracker.values()
-                )
-                saving_for_upgrade_bldg = (
-                    fresh_upgrade_bldg
-                    and self.minerals < 175
-                    and not self._serious_home_threat()
-                )
-                if not (
-                    saving_minerals
-                    or saving_for_upgrade_bldg
-                    or saving_for_gate
-                ):
-                    # Robo units (Colossi/Immortals) are trained directly by
-                    # _train_robo_units() so SpawnController never steals an
-                    # idle Robo for 4-supply Immortals while saving 6 supply /
-                    # 300m/200g for our first Colossi (VeTerran 0-Colossus fix).
-                    gw_only = {
-                        k: v
-                        for k, v in comp.items()
-                        if k
-                        not in (
-                            UnitID.IMMORTAL,
-                            UnitID.COLOSSUS,
-                            UnitID.VOIDRAY,
-                        )
-                    }
-                    gw_sum = sum(v["proportion"] for v in gw_only.values())
-                    if gw_only and gw_sum > 0:
-                        spawn_comp = {
-                            k: {
-                                "proportion": v["proportion"] / gw_sum,
-                                "priority": v["priority"],
-                            }
-                            for k, v in gw_only.items()
+                # Gateway warp-ins: spend surplus minerals/gas above (reserve_m, reserve_g),
+                # and allow mineral-only Chargelot warp-ins whenever free_m >= 100 even
+                # while holding gas for Colossi/Immortals/Upgrades.
+                gw_only = {
+                    k: v
+                    for k, v in comp.items()
+                    if k
+                    not in (
+                        UnitID.IMMORTAL,
+                        UnitID.COLOSSUS,
+                        UnitID.VOIDRAY,
+                    )
+                }
+                gw_sum = sum(v["proportion"] for v in gw_only.values())
+                if gw_only and gw_sum > 0:
+                    spawn_comp = {
+                        k: {
+                            "proportion": v["proportion"] / gw_sum,
+                            "priority": v["priority"],
                         }
-                    else:
-                        spawn_comp = comp
+                        for k, v in gw_only.items()
+                    }
+                else:
+                    spawn_comp = comp
+
+                if (reserve_m == 0 and reserve_g == 0) or (
+                    free_m >= 125 and free_g >= 50
+                ):
                     macro_plan.add(SpawnController(spawn_comp))
-                # Pause competing mineral-draining buildings during short
-                # Robo/tech/expand reservations so reservations complete in
-                # 2-4s instead of freezing WarpGates for 60-96s (VeTerran).
-                if not saving_minerals:
+                elif (
+                    free_m >= 275
+                    and UnitID.ZEALOT in spawn_comp
+                    and (
+                        free_m >= 600
+                        or self.units(UnitID.ZEALOT).amount
+                        <= self.units(UnitID.STALKER).amount
+                    )
+                ):
+                    macro_plan.add(
+                        SpawnController(
+                            {UnitID.ZEALOT: {"proportion": 1.0, "priority": 0}}
+                        )
+                    )
+
+                if reserve_m == 0 or free_m >= 150:
                     macro_plan.add(
                         ProductionController(comp, base_location=prod_base)
                     )
-                # Bank-driven production drain (Rule 3 & Rule 6): ares'
-                # ProductionController caps gateways/robos by current gas rate,
-                # which left 3.4k minerals / 1.1k gas unspent at 10:00 on 5
-                # bases once gas throttling kicked in. Add Gateways/Robos
-                # whenever we're floating so our bank turns into max supply.
-                if (
-                    self.minerals >= 350
-                    and not need_expand
-                    and not saving_minerals
-                ):
+
+                # Bank-driven Gateway / Robo / Stargate scaling on free resources.
+                if free_m >= 350:
                     gates = (
                         self.structures(UnitID.GATEWAY).amount
                         + self.structures(UnitID.WARPGATE).amount
@@ -3496,26 +3485,27 @@ class PhoenixBot(AresBot):
                             )
                         )
                 if (
-                    self.minerals >= 225
-                    and self.vespene >= 175
-                    and not need_expand
-                    and not saving_minerals
+                    free_m >= 175
+                    and free_g >= 125
                     and (UnitID.IMMORTAL in comp or UnitID.COLOSSUS in comp)
                     and self.structures(UnitID.CYBERNETICSCORE).ready
+                    and not self.not_started_but_in_building_tracker(
+                        UnitID.ROBOTICSFACILITY
+                    )
                 ):
                     robos = self.structures(UnitID.ROBOTICSFACILITY).amount
                     pending_robos = self.already_pending(UnitID.ROBOTICSFACILITY)
-                    target_robos = min(3, max(1, len(self.townhalls) - 1))
+                    target_robos = 1
                     if (
                         len(self.townhalls) >= 2
-                        and self.time >= 390.0
-                        and army_supply >= 24.0
+                        and (self.time >= 345.0 or len(self.townhalls) >= 3)
+                        and (army_supply >= 18.0 or self.vespene >= 300)
                     ):
-                        target_robos = max(target_robos, 2)
-                    if army_supply < 24.0:
-                        target_robos = 1
-                    elif army_supply < 50.0:
-                        target_robos = min(target_robos, 2)
+                        target_robos = 2
+                    if len(self.townhalls) >= 3 and (
+                        army_supply >= 44.0 or self.vespene >= 500
+                    ):
+                        target_robos = 3
                     if robos + pending_robos < target_robos and pending_robos == 0:
                         macro_plan.add(
                             BuildStructure(
@@ -3525,10 +3515,8 @@ class PhoenixBot(AresBot):
                             )
                         )
                 if (
-                    self.minerals >= 200
-                    and self.vespene >= 175
-                    and not need_expand
-                    and not saving_minerals
+                    free_m >= 175
+                    and free_g >= 150
                     and UnitID.VOIDRAY in comp
                     and self.structures(UnitID.CYBERNETICSCORE).ready
                 ):
@@ -3543,10 +3531,7 @@ class PhoenixBot(AresBot):
                                 production=has_prod_3x3,
                             )
                         )
-                # shield battery at each base (auto-techs its prerequisites);
-                # cannons skipped to avoid an early forge detour. Don't steal
-                # 100m from idle early Gateways, active mineral reservations,
-                # or drop unfinished Batteries directly under enemy fire.
+
                 early_gate_priority = (
                     bool(self.structures(UnitID.GATEWAY).ready.idle)
                     and army_supply < 12.0
@@ -3554,7 +3539,7 @@ class PhoenixBot(AresBot):
                 )
                 if (
                     not early_gate_priority
-                    and not saving_minerals
+                    and free_m >= 100
                     and not self._home_threat()
                 ):
                     enemy_dict = self.mediator.get_enemy_army_dict
@@ -3578,29 +3563,23 @@ class PhoenixBot(AresBot):
                             shield_batteries_per_base=1,
                         )
                     )
-                # Respect desired_bases so we don't drop an unprotected 4th
-                # Nexus at 08:00 with only 24 army supply (MicroMachine); allow
-                # expanding 1 ahead only when banking >=700m with a real army.
                 if (
                     not self._all_in_read
                     and not need_expand
-                    and not saving_minerals
+                    and free_m >= 400
                     and not self._home_threat()
                 ):
                     extra_expand = (
                         1
-                        if (self.minerals >= 700 and army_supply >= 36.0)
+                        if (free_m >= 700 and army_supply >= 32.0)
                         else 0
                     )
                     macro_plan.add(
                         ExpansionController(
-                            to_count=min(5, desired_bases + extra_expand),
+                            to_count=min(6, desired_bases + extra_expand),
                             max_pending=1,
                         )
                     )
-                # full gas geysers available once saturated; hold off taking
-                # natural gas #3-4 before 30 probes when gas is already banked
-                # so early mineral income funds Stalkers and Gateways.
                 gas_cap = (
                     2
                     if (self.supply_workers < 30 and self.vespene >= 100)
@@ -3608,7 +3587,7 @@ class PhoenixBot(AresBot):
                 )
                 if (
                     (not early_gate_priority or self.gas_buildings.amount < 2)
-                    and (not saving_minerals or self.vespene < 150)
+                    and (free_m >= 75 or self.vespene < 150)
                     and self.vespene < 500
                 ):
                     macro_plan.add(GasBuildingController(to_count=gas_cap))
@@ -3616,7 +3595,7 @@ class PhoenixBot(AresBot):
             macro_plan.add(SpawnController(ARMY_COMP))
         self._research_warpgate()
         self._research_thermal_lance()
-        if not saving_for_robo_unit:
+        if robo_u_g == 0 or self.vespene - robo_u_g >= 150:
             self._research_forge_and_twilight()
         self.register_behavior(macro_plan)
         self._chrono_production()
