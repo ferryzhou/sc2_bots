@@ -45,6 +45,42 @@
   "active": true
  },
  {
+  "name": "Mulebot",
+  "id": 718,
+  "type": "python",
+  "race": "T",
+  "elo": 1673,
+  "division": 4,
+  "active": true
+ },
+ {
+  "name": "norman",
+  "id": 518,
+  "type": "nodejs",
+  "race": "P",
+  "elo": 1644,
+  "division": 5,
+  "active": true
+ },
+ {
+  "name": "Thssprtssbt",
+  "id": 1178,
+  "type": "python",
+  "race": "P",
+  "elo": 1637,
+  "division": 5,
+  "active": true
+ },
+ {
+  "name": "sludgement2-revived",
+  "id": 1253,
+  "type": "cpplinux",
+  "race": "Z",
+  "elo": 1621,
+  "division": 6,
+  "active": true
+ },
+ {
   "name": "Krillin",
   "id": 51,
   "type": "python",
@@ -52,6 +88,15 @@
   "elo": 1600,
   "division": 3,
   "active": false
+ },
+ {
+  "name": "mini-puck",
+  "id": 1421,
+  "type": "cpplinux",
+  "race": "P",
+  "elo": 1590,
+  "division": 7,
+  "active": true
  },
  {
   "name": "Stockfish",

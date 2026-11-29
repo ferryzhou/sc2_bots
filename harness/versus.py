@@ -133,7 +133,9 @@ def opponent_command(bot_dir: Path, bot_name: str) -> tuple[list[str], Path]:
     after the bot, possibly nested one directory deep.
     """
     candidates = [bot_dir / "ladderbots.json",
-                  *sorted(bot_dir.glob("*/ladderbots.json"))]
+                  bot_dir / "LadderBots.json",
+                  *sorted(bot_dir.glob("*/ladderbots.json")),
+                  *sorted(bot_dir.glob("*/LadderBots.json"))]
     for meta_path in candidates:
         if not meta_path.is_file():
             continue
@@ -144,6 +146,8 @@ def opponent_command(bot_dir: Path, bot_name: str) -> tuple[list[str], Path]:
         bot_type = info["Type"].lower()
         if "python" in bot_type:
             return [PY312, file_name], root
+        if "node" in bot_type:
+            return ["node", file_name], root
         if "cpp" in bot_type or "binary" in bot_type:
             binary = root / file_name
             binary.chmod(0o755)
