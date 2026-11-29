@@ -2024,7 +2024,11 @@ class PhoenixBot(AresBot):
                     t.distance_to(s) < 11.0 for s in aa_structures
                 )
                 near_aa = any(t.distance_to(u) < 12.0 for u in aa_threats)
-                hover = 8.5 if (obs.is_revealed or near_turret or near_aa) else 2.5
+                hover = (
+                    8.5
+                    if (obs.is_revealed or near_turret)
+                    else (4.5 if near_aa else 2.5)
+                )
                 dest = t.position.towards(self.start_location, hover)
             elif army_hidden and (
                 obs.tag != home_obs_tag or len(observers) == 1
@@ -2034,7 +2038,11 @@ class PhoenixBot(AresBot):
                     t.distance_to(s) < 11.0 for s in aa_structures
                 )
                 near_aa = any(t.distance_to(u) < 12.0 for u in aa_threats)
-                hover = 8.5 if (obs.is_revealed or near_turret or near_aa) else 2.5
+                hover = (
+                    8.5
+                    if (obs.is_revealed or near_turret)
+                    else (4.5 if near_aa else 2.5)
+                )
                 dest = t.position.towards(self.start_location, hover)
             elif (
                 home_hidden
@@ -3340,7 +3348,7 @@ class PhoenixBot(AresBot):
             enemy_army = self.mediator.get_enemy_army_dict
             heavy_anti_armored_ground = (
                 len(self.townhalls) >= 2
-                and self._enemy_air_supply() < 6.0
+                and self._enemy_air_supply() < 9.0
                 and (
                     len(enemy_army[UnitID.MARAUDER]) >= 4
                     or (
@@ -3558,6 +3566,30 @@ class PhoenixBot(AresBot):
                         for u in in_attack_range
                         if u.type_id in CAPITAL_AIR_TYPES
                     ]
+                    siege_in_range = (
+                        [
+                            u
+                            for u in in_attack_range
+                            if u.type_id
+                            in (
+                                UnitID.LURKERMPBURROWED,
+                                UnitID.SIEGETANKSIEGED,
+                                UnitID.LIBERATORAG,
+                                UnitID.WIDOWMINEBURROWED,
+                            )
+                        ]
+                        if (
+                            not caps_in_range
+                            and unit.type_id
+                            in (
+                                UnitID.IMMORTAL,
+                                UnitID.STALKER,
+                                UnitID.VOIDRAY,
+                                UnitID.TEMPEST,
+                            )
+                        )
+                        else []
+                    )
                     key_air_support = (
                         [
                             u
@@ -3571,12 +3603,32 @@ class PhoenixBot(AresBot):
                                 UnitID.MEDIVAC,
                             )
                         ]
-                        if (not caps_in_range and unit.type_id == UnitID.STALKER)
+                        if (
+                            not caps_in_range
+                            and not siege_in_range
+                            and unit.type_id == UnitID.STALKER
+                        )
+                        else []
+                    )
+                    imm_armored = (
+                        [u for u in in_attack_range if u.is_armored]
+                        if (
+                            not caps_in_range
+                            and not siege_in_range
+                            and unit.type_id == UnitID.IMMORTAL
+                        )
                         else []
                     )
                     if caps_in_range:
                         shoot_targets = [
                             min(caps_in_range, key=lambda u: u.health + u.shield)
+                        ]
+                    elif siege_in_range:
+                        shoot_targets = [
+                            min(
+                                siege_in_range,
+                                key=lambda u: u.health + u.shield,
+                            )
                         ]
                     elif key_air_support:
                         shoot_targets = [
@@ -3591,6 +3643,8 @@ class PhoenixBot(AresBot):
                                 ),
                             )
                         ]
+                    elif imm_armored:
+                        shoot_targets = imm_armored
                     else:
                         shoot_targets = in_attack_range
                     if (
