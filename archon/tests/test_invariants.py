@@ -116,6 +116,184 @@ class StrategyInvariantTests(unittest.TestCase):
         self.assertNotIn(UnitID.VOIDRAY, plan.composition)
         self.assertIn(UnitID.COLOSSUS, plan.composition)
 
+    def test_greater_spire_or_broodlord_triggers_fleet_beacon_and_skytoss(self):
+        """Lesson L006 (Snow): Greater Spire / Brood Lord immediately triggers Fleet Beacon + SkyToss; Lurkers keep 2 Observers."""
+        snap = _snap(time=660.0, bases=3, robos=1, stargates=1, has_robo_bay=True, minerals=400, vespene=500, fleet_beacons=1)
+        intel = EnemyRead(
+            race="Zerg",
+            seen_bases=4,
+            seen_greater_spire_or_broodlord=True,
+            seen_lurker=True,
+            seen_mass_air=False,
+            enemy_ground_value=2400.0,
+            enemy_air_value=600.0,
+        )
+        plan = compute_plan(snap, intel)
+        self.assertTrue(plan.want_fleet_beacon)
+        self.assertFalse(plan.want_robo_bay)
+        self.assertGreaterEqual(plan.target_stargates, 3)
+        self.assertGreaterEqual(plan.want_observers, 2)
+        self.assertIn(UnitID.TEMPEST, plan.composition)
+        self.assertIn(UnitID.VOIDRAY, plan.composition)
+        self.assertIn(UnitID.CARRIER, plan.composition)
+        self.assertNotIn(UnitID.COLOSSUS, plan.composition)
+        self.assertNotIn(UnitID.IMMORTAL, plan.composition)
+
+        # Also verify 2-base case ramps >= 2 Stargates
+        snap_2b = _snap(time=540.0, bases=2, robos=1, stargates=0, minerals=400, vespene=400)
+        plan_2b = compute_plan(snap_2b, intel)
+        self.assertTrue(plan_2b.want_fleet_beacon)
+        self.assertGreaterEqual(plan_2b.target_stargates, 2)
+
+    def test_mass_roach_builds_two_robos_on_two_bases_skips_robo_bay_and_throttles_observers(self):
+        """Lesson L007 (JimmyBotZ): Mass Roach -> 2 Robos even on 2 bases, no RoboBay, Immortal >= 0.45, 1 Observer, fast 3rd."""
+        snap = _snap(
+            time=420.0,
+            bases=2,
+            pending_bases=0,
+            workers=36,
+            robos=1,
+            minerals=450,
+            vespene=250,
+            has_robo_bay=False,
+        )
+        intel = EnemyRead(
+            race="Zerg",
+            seen_bases=3,
+            seen_mass_roach=True,
+            seen_cloak_or_burrow=False,
+            seen_lurker=False,
+            lethal_home_threat=False,
+        )
+        plan = compute_plan(snap, intel)
+        self.assertFalse(plan.want_robo_bay)
+        self.assertGreaterEqual(plan.target_robos, 2)
+        self.assertGreaterEqual(plan.composition.get(UnitID.IMMORTAL, 0.0), 0.45)
+        self.assertNotIn(UnitID.COLOSSUS, plan.composition)
+        self.assertEqual(plan.want_observers, 1)
+        self.assertGreaterEqual(plan.target_bases, 3)
+        self.assertTrue(plan.allow_expand)
+
+        # Edge case: Mass Roach + Lurkers must still keep >= 2 Observers
+        intel_lurker = EnemyRead(race="Zerg", seen_bases=3, seen_mass_roach=True, seen_lurker=True)
+        plan_lurker = compute_plan(snap, intel_lurker)
+        self.assertGreaterEqual(plan_lurker.want_observers, 2)
+
+    def test_one_base_allin_freezes_gas_and_tech_and_builds_gates_and_batteries(self):
+        """Lesson L008 (ZeratulsRevenge / zig-spudde): 1-base all-in freezes gas/tech, builds >= 4 Gates & >= 2 Batteries."""
+        snap = _snap(
+            time=210.0,
+            bases=2,
+            pending_bases=0,
+            workers=26,
+            gateways=2,
+            robos=0,
+            stargates=0,
+            minerals=300,
+            vespene=100,
+            opening_complete=True,
+        )
+        intel = EnemyRead(
+            race="Protoss",
+            seen_bases=1,
+            seen_one_base_allin=True,
+            seen_cloak_or_burrow=False,
+            seen_mass_air=False,
+        )
+        plan = compute_plan(snap, intel)
+        self.assertTrue(plan.freeze_gas_and_tech)
+        self.assertFalse(plan.want_twilight)
+        self.assertFalse(plan.want_robo_bay)
+        self.assertEqual(plan.target_forges, 0)
+        self.assertEqual(plan.target_stargates, 0)
+        self.assertGreaterEqual(plan.target_gateways, 4)
+        self.assertGreaterEqual(plan.shield_batteries_target, 2)
+        self.assertEqual(plan.want_observers, 0)
+        self.assertEqual(plan.posture, Posture.HOLD)
+
+        # 1-base variant still demands >= 3 Gates and >= 2 Shield Batteries
+        snap_1b = _snap(time=170.0, bases=1, pending_bases=0, workers=20, gateways=1, robos=0, opening_complete=False)
+        plan_1b = compute_plan(snap_1b, intel)
+        self.assertTrue(plan_1b.freeze_gas_and_tech)
+        self.assertGreaterEqual(plan_1b.target_gateways, 3)
+        self.assertGreaterEqual(plan_1b.shield_batteries_target, 2)
+
+    def test_intel_detects_l006_l007_l008_triggers(self):
+        """Verify IntelTracker triggers L006 (Greater Spire/Brood Lord/Lurker), L007 (Mass Roach), L008 (1-base all-in)."""
+        from types import SimpleNamespace
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+
+        class _FakeUnits(list):
+            def closest_distance_to(self, u):
+                return min((x.position.distance_to(u.position) for x in self), default=999.0)
+
+        def _u(utype, pos=(50.0, 50.0), cloaked=False, burrowed=False):
+            return SimpleNamespace(type_id=utype, position=Point2(pos), is_cloaked=cloaked, is_burrowed=burrowed)
+
+        def _bot(race, t, enemies, structs):
+            return SimpleNamespace(
+                enemy_race=SimpleNamespace(name=race),
+                time=t,
+                enemy_units=enemies,
+                enemy_structures=structs,
+                townhalls=_FakeUnits([_u(UnitID.NEXUS, (10.0, 10.0))]),
+                calculate_unit_value=lambda _t: SimpleNamespace(minerals=100, vespene=50),
+            )
+
+        # L006: Single Greater Spire + Lurkers triggers immediately despite high ground value
+        tr6 = IntelTracker()
+        r6 = tr6.update(
+            _bot(
+                "Zerg",
+                600.0,
+                [_u(UnitID.LURKERMP, (80.0, 80.0)) for _ in range(10)],
+                [_u(UnitID.HATCHERY, (90.0, 90.0)), _u(UnitID.GREATERSPIRE, (92.0, 92.0))],
+            )
+        )
+        self.assertTrue(r6.seen_greater_spire_or_broodlord)
+        self.assertTrue(r6.seen_lurker)
+
+        # L007: 9 Roaches with 2 Zerglings triggers seen_mass_roach
+        tr7 = IntelTracker()
+        r7 = tr7.update(
+            _bot(
+                "Zerg",
+                360.0,
+                [_u(UnitID.ROACH, (80.0, 80.0)) for _ in range(9)] + [_u(UnitID.ZERGLING, (80.0, 80.0)) for _ in range(2)],
+                [_u(UnitID.HATCHERY, (90.0, 90.0)), _u(UnitID.HATCHERY, (75.0, 75.0))],
+            )
+        )
+        self.assertTrue(r7.seen_mass_roach)
+
+        # L008a: 1-base 3+ Gateways before 5:30 triggers seen_one_base_allin
+        tr8a = IntelTracker()
+        r8a = tr8a.update(
+            _bot(
+                "Protoss",
+                180.0,
+                [],
+                [_u(UnitID.NEXUS, (90.0, 90.0))] + [_u(UnitID.GATEWAY, (88.0, 88.0)) for _ in range(3)],
+            )
+        )
+        self.assertTrue(r8a.seen_one_base_allin)
+
+        # L008b: 1-base Factory + Starport before 5:30 triggers seen_one_base_allin
+        tr8b = IntelTracker()
+        r8b = tr8b.update(
+            _bot(
+                "Terran",
+                240.0,
+                [],
+                [
+                    _u(UnitID.COMMANDCENTER, (90.0, 90.0)),
+                    _u(UnitID.FACTORY, (88.0, 88.0)),
+                    _u(UnitID.STARPORT, (86.0, 86.0)),
+                ],
+            )
+        )
+        self.assertTrue(r8b.seen_one_base_allin)
+
     def test_composition_always_sums_to_one(self):
         """ares SpawnController asserts math.isclose(sum(proportions), 1.0)."""
         import math
@@ -128,6 +306,140 @@ class StrategyInvariantTests(unittest.TestCase):
                         EnemyRead(race=race, seen_air_combat=True, seen_mass_air=mass_air),
                     )
                     self.assertTrue(math.isclose(sum(plan.composition.values()), 1.0))
+
+        # Verify L006, L007, L008 compositions also sum to 1.0 across bank regimes
+        for intel in (
+            EnemyRead(race="Zerg", seen_greater_spire_or_broodlord=True, seen_lurker=True),
+            EnemyRead(race="Zerg", seen_mass_roach=True),
+            EnemyRead(race="Protoss", seen_one_base_allin=True),
+        ):
+            for minerals, gas in ((200, 100), (200, 600), (700, 50)):
+                plan = compute_plan(
+                    _snap(time=250.0, bases=2, minerals=minerals, vespene=gas, stargates=2, fleet_beacons=1),
+                    intel,
+                )
+                self.assertTrue(math.isclose(sum(plan.composition.values()), 1.0))
+
+    def test_mass_roach_does_not_false_trigger_on_fog_of_war_and_triggers_on_roach_warren(self):
+        """Regression (Wave 1 Challenge 2 & Finding 2): Roach+Hydra -> fog keeps seen_mass_roach False; RoachWarren + 3 Roaches triggers True."""
+        from types import SimpleNamespace
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+
+        class _FakeUnits(list):
+            def closest_distance_to(self, u):
+                return min((x.position.distance_to(u.position) for x in self), default=999.0)
+
+        def _u(utype, pos=(80.0, 80.0)):
+            return SimpleNamespace(type_id=utype, position=Point2(pos), is_cloaked=False, is_burrowed=False)
+
+        def _bot(t, enemies, structs):
+            return SimpleNamespace(
+                enemy_race=SimpleNamespace(name="Zerg"),
+                time=t,
+                enemy_units=enemies,
+                enemy_structures=structs,
+                townhalls=_FakeUnits([_u(UnitID.NEXUS, (10.0, 10.0))]),
+                calculate_unit_value=lambda _t: SimpleNamespace(minerals=75, vespene=25),
+            )
+
+        tr = IntelTracker()
+        r1 = tr.update(
+            _bot(
+                420.0,
+                [_u(UnitID.ROACH) for _ in range(10)] + [_u(UnitID.HYDRALISK) for _ in range(50)],
+                [_u(UnitID.HATCHERY, (90.0, 90.0))],
+            )
+        )
+        self.assertFalse(r1.seen_mass_roach)
+        # Empty-vision fog tick MUST NOT latch seen_mass_roach
+        r2 = tr.update(_bot(425.0, [], []))
+        self.assertFalse(r2.seen_mass_roach)
+
+        # Roach Warren + 3 Roaches (no light swarm) triggers early mass-Roach response
+        tr_rw = IntelTracker()
+        r_rw = tr_rw.update(
+            _bot(
+                240.0,
+                [_u(UnitID.ROACH) for _ in range(3)],
+                [_u(UnitID.HATCHERY, (90.0, 90.0)), _u(UnitID.ROACHWARREN, (88.0, 88.0))],
+            )
+        )
+        self.assertTrue(r_rw.seen_mass_roach)
+
+    def test_one_base_allin_does_not_false_trigger_on_six_zerglings_or_five_marines(self):
+        """Regression (Wave 1 Finding 2 / Challenge 4): 6 Zerglings or 5 Marines before 3:30 with unscouted natural must NOT trigger seen_one_base_allin."""
+        from types import SimpleNamespace
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+
+        costs = {
+            UnitID.ZERGLING: (25, 0),
+            UnitID.MARINE: (50, 0),
+            UnitID.ZEALOT: (100, 0),
+        }
+
+        class _FakeUnits(list):
+            def closest_distance_to(self, u):
+                return min((x.position.distance_to(u.position) for x in self), default=999.0)
+
+        def _u(utype, pos=(60.0, 60.0)):
+            return SimpleNamespace(type_id=utype, position=Point2(pos), is_cloaked=False, is_burrowed=False)
+
+        def _bot(race, t, enemies):
+            return SimpleNamespace(
+                enemy_race=SimpleNamespace(name=race),
+                time=t,
+                enemy_units=enemies,
+                enemy_structures=[],
+                townhalls=_FakeUnits([_u(UnitID.NEXUS, (10.0, 10.0))]),
+                calculate_unit_value=lambda ut: SimpleNamespace(minerals=costs[ut][0], vespene=costs[ut][1]),
+            )
+
+        r_z = IntelTracker().update(_bot("Zerg", 180.0, [_u(UnitID.ZERGLING) for _ in range(6)]))
+        self.assertFalse(r_z.seen_one_base_allin)
+
+        r_t = IntelTracker().update(_bot("Terran", 190.0, [_u(UnitID.MARINE) for _ in range(5)]))
+        self.assertFalse(r_t.seen_one_base_allin)
+
+        # 5 Zealots = 500 army value >= 450 DOES trigger 1-base all-in defense
+        r_p = IntelTracker().update(_bot("Protoss", 180.0, [_u(UnitID.ZEALOT) for _ in range(5)]))
+        self.assertTrue(r_p.seen_one_base_allin)
+
+    def test_no_forge_upgrades_emitted_when_target_forges_is_zero(self):
+        """Regression (Wave 1 Finding 2): prevent ares UpgradeController from building a 02:16 Forge when target_forges == 0."""
+        forge_upgrades = {
+            UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1,
+            UpgradeId.PROTOSSGROUNDWEAPONSLEVEL2,
+            UpgradeId.PROTOSSGROUNDWEAPONSLEVEL3,
+            UpgradeId.PROTOSSGROUNDARMORSLEVEL1,
+            UpgradeId.PROTOSSGROUNDARMORSLEVEL2,
+            UpgradeId.PROTOSSGROUNDARMORSLEVEL3,
+            UpgradeId.PROTOSSSHIELDSLEVEL1,
+        }
+        for intel in (
+            EnemyRead(race="Zerg"),
+            EnemyRead(race="Zerg", seen_mass_roach=True),
+            EnemyRead(race="Protoss", seen_mass_air=True),
+        ):
+            snap = _snap(time=140.0, bases=2, forges=0, robos=1)
+            plan = compute_plan(snap, intel)
+            self.assertEqual(plan.target_forges, 0)
+            self.assertTrue(forge_upgrades.isdisjoint(plan.upgrades), f"Unexpected forge upgrades: {plan.upgrades}")
+
+    def test_early_pvz_two_base_does_not_prematurely_rush_robo_bay(self):
+        """Regression (Wave 1 Finding 2): early 2-base PvZ without light swarm/splash must not rush RoboticsBay or ExtendedThermalLance."""
+        early_snap = _snap(time=260.0, bases=2, robos=1, has_robo_bay=False)
+        early_intel = EnemyRead(race="Zerg", seen_bases=2, seen_mass_roach=False, seen_splash=False)
+        early_plan = compute_plan(early_snap, early_intel)
+        self.assertFalse(early_plan.want_robo_bay)
+        self.assertNotIn(UpgradeId.EXTENDEDTHERMALLANCE, early_plan.upgrades)
+
+        # Late game PvZ (>= 420s) without mass_roach unlocks RoboticsBay + ExtendedThermalLance
+        late_snap = _snap(time=430.0, bases=2, robos=1, has_robo_bay=False)
+        late_plan = compute_plan(late_snap, early_intel)
+        self.assertTrue(late_plan.want_robo_bay)
+        self.assertIn(UpgradeId.EXTENDEDTHERMALLANCE, late_plan.upgrades)
 
 
 class SkillIsolationTests(unittest.TestCase):

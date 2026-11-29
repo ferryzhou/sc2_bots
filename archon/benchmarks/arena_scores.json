@@ -1,0 +1,94 @@
+{
+  "updated_at": "2026-11-29T03:00:50.653238+00:00",
+  "since": "2026-11-29T02:15:30",
+  "opponents": [
+    "monsterbot",
+    "Stockfish",
+    "GenesisLotus",
+    "Creepy_strategies",
+    "12PoolBot",
+    "CryptBotRevival",
+    "who",
+    "mini-puck"
+  ],
+  "by_opponent": {
+    "monsterbot": {
+      "race": "Z",
+      "elo": 1122,
+      "wins": 1,
+      "losses": 0,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "Stockfish": {
+      "race": "T",
+      "elo": null,
+      "wins": 1,
+      "losses": 0,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "GenesisLotus": {
+      "race": "P",
+      "elo": 1539,
+      "wins": 0,
+      "losses": 0,
+      "ties": 0,
+      "errors": 1,
+      "total": 1
+    },
+    "Creepy_strategies": {
+      "race": "P",
+      "elo": 1718,
+      "wins": 0,
+      "losses": 0,
+      "ties": 0,
+      "errors": 1,
+      "total": 1
+    },
+    "12PoolBot": {
+      "race": "Z",
+      "elo": null,
+      "wins": 0,
+      "losses": 1,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "CryptBotRevival": {
+      "race": "P",
+      "elo": 1441,
+      "wins": 1,
+      "losses": 0,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "who": {
+      "race": "R",
+      "elo": 1760,
+      "wins": 0,
+      "losses": 1,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    },
+    "mini-puck": {
+      "race": "P",
+      "elo": 1596,
+      "wins": 0,
+      "losses": 1,
+      "ties": 0,
+      "errors": 0,
+      "total": 1
+    }
+  },
+  "wins": 3,
+  "losses": 3,
+  "ties": 0,
+  "errors": 2,
+  "decisive": 6,
+  "total": 8
+}

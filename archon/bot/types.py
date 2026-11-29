@@ -42,6 +42,10 @@ class EnemyRead:
     enemy_ground_value: float = 0.0
     home_threat_value: float = 0.0
     lethal_home_threat: bool = False
+    seen_greater_spire_or_broodlord: bool = False
+    seen_lurker: bool = False
+    seen_mass_roach: bool = False
+    seen_one_base_allin: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,7 @@ class MacroSnapshot:
     army_supply: float
     opening_complete: bool
     unit_counts: dict[UnitID, int] = field(default_factory=dict)
+    fleet_beacons: int = 0
 
 
 @dataclass(frozen=True)
@@ -90,6 +95,9 @@ class Plan:
     upgrades: tuple[UpgradeId, ...]
     attack_supply: int
     want_shield_battery_at_nat: bool = False
+    want_fleet_beacon: bool = False
+    shield_batteries_target: int = 0
+    freeze_gas_and_tech: bool = False
 
 
 @dataclass(frozen=True)

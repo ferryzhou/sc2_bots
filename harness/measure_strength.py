@@ -29,8 +29,9 @@ from os import environ
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+BOTS_DIR = Path(environ.get("ARENA_BOTS_DIR", str(Path.home() / "arena_bots")))
 MANIFEST = REPO / "results" / "opponents.json"
-PY312 = environ.get("LADDER_PYTHON", "/root/venv312/bin/python")
+PY312 = environ.get("LADDER_PYTHON", sys.executable)
 
 W, L, T = "Victory", "Defeat", "Tie"
 
@@ -153,6 +154,8 @@ def main() -> None:
     args = p.parse_args()
 
     opponents = json.loads(MANIFEST.read_text())
+    if not args.report_only:
+        opponents = [o for o in opponents if (BOTS_DIR / o["name"]).is_dir()]
     if args.opponents:
         wanted = set(args.opponents.split(","))
         unknown = wanted - {o["name"] for o in opponents}

@@ -25,16 +25,16 @@ from os import environ
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-BOTS_DIR = Path(environ.get("ARENA_BOTS_DIR", "/root/arena_bots"))
+BOTS_DIR = Path(environ.get("ARENA_BOTS_DIR", str(Path.home() / "arena_bots")))
 MANIFEST = REPO_ROOT / "results" / "opponents.json"
 MAP_POOL_FILE = REPO_ROOT / "harness" / "map_pool.txt"
 
-PY312 = environ.get("LADDER_PYTHON", "/root/venv312/bin/python")
+PY312 = environ.get("LADDER_PYTHON", sys.executable)
 
 # repo bots with a ladder-capable run.py: dir name -> ladder id
 BOT_REGISTRY = {"phoenix": "PhoenixBot", "griffin": "GriffinBot",
                 "athena": "AthenaBot", "hydra": "HydraBot",
-                "sparring": "SparringBot"}
+                "archon": "ArchonBot", "sparring": "SparringBot"}
 # overridden from --bot in main()
 BOT_KEY = "phoenix"
 BOT_DIR = REPO_ROOT / BOT_KEY

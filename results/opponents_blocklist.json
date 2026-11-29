@@ -415,6 +415,11 @@
   "at": "2026-07-24T04:50:59"
  },
  {
+  "name": "sludgement2-revived",
+  "reason": "exited rc=1 in 1s: ModuleNotFoundError: No module named 'async_timeout'",
+  "at": "2026-11-28T21:13:38"
+ },
+ {
   "name": "titania",
   "reason": "passed launch probe but no real game ever completed; sweep: opponent exited at launch (rc=None): ts=2026-07-24T04:25:02.960865229Z level=info target=faerie message=\"joining remote game\"",
   "at": "2026-07-24T04:50:59"
