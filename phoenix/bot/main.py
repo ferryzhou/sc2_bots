@@ -151,6 +151,28 @@ CHARGELOT_LATE_COMP: dict[UnitID, dict] = {
     UnitID.STALKER: {"proportion": 0.35, "priority": 2},
     UnitID.ZEALOT: {"proportion": 0.20, "priority": 3},
 }
+# Low-air ground-focused Chargelot-Immortal-Colossus variants (active ONLY
+# after Charge completes AND enemy combat air < 6 supply). Against pure ground
+# armies (Marauder/Marine, Roach/Hydra/Lurker, Tank/Bio), 0-gas Chargelots
+# soak anti-armored damage and free all gas for 2-3 Robo Immortals + Colossi
+# instead of pouring 50g/unit into Armored Stalkers (NegativeCreep 160
+# Marauders, JimmyBotZ 110 Roaches, Snow Lurker/Hydra).
+CHARGELOT_GROUND_IMMORTAL_COMP: dict[UnitID, dict] = {
+    UnitID.ZEALOT: {"proportion": 0.45, "priority": 0},
+    UnitID.IMMORTAL: {"proportion": 0.35, "priority": 1},
+    UnitID.STALKER: {"proportion": 0.20, "priority": 2},
+}
+CHARGELOT_GROUND_COLOSSUS_COMP: dict[UnitID, dict] = {
+    UnitID.ZEALOT: {"proportion": 0.45, "priority": 0},
+    UnitID.COLOSSUS: {"proportion": 0.25, "priority": 1},
+    UnitID.STALKER: {"proportion": 0.30, "priority": 2},
+}
+CHARGELOT_GROUND_MIXED_COMP: dict[UnitID, dict] = {
+    UnitID.ZEALOT: {"proportion": 0.40, "priority": 0},
+    UnitID.IMMORTAL: {"proportion": 0.22, "priority": 1},
+    UnitID.COLOSSUS: {"proportion": 0.18, "priority": 2},
+    UnitID.STALKER: {"proportion": 0.20, "priority": 3},
+}
 # vs Capital Air (Battlecruisers, Carriers, Tempests, Brood Lords) ->
 # Stargate Void Rays (44.8 DPS with Prismatic Alignment vs Armored) + Stalkers.
 CAPITAL_AIR_COMP: dict[UnitID, dict] = {
@@ -758,14 +780,33 @@ class PhoenixBot(AresBot):
             )
         # mixed armored + light army (e.g. Terran bio/tank or Zerg roach/ling/
         # hydra): build BOTH immortals and colossus splash instead of 0 splash
+        low_air = air < 6.0
         if armored >= ARMORED_TRIGGER and light >= LIGHT_TRIGGER:
-            return CHARGELOT_MIXED_COMP if has_charge else MIXED_ROBO_COMP
+            if has_charge:
+                return (
+                    CHARGELOT_GROUND_MIXED_COMP
+                    if low_air
+                    else CHARGELOT_MIXED_COMP
+                )
+            return MIXED_ROBO_COMP
         # armored takes precedence (immortals also beat the light-vs-colossus
         # case acceptably, and armored is the deadlier miss for stalkers)
         if armored >= ARMORED_TRIGGER and armored >= light:
-            return CHARGELOT_IMMORTAL_COMP if has_charge else IMMORTAL_COMP
+            if has_charge:
+                return (
+                    CHARGELOT_GROUND_IMMORTAL_COMP
+                    if low_air
+                    else CHARGELOT_IMMORTAL_COMP
+                )
+            return IMMORTAL_COMP
         if light >= LIGHT_TRIGGER and light > armored:
-            return CHARGELOT_COLOSSUS_COMP if has_charge else COLOSSUS_COMP
+            if has_charge:
+                return (
+                    CHARGELOT_GROUND_COLOSSUS_COMP
+                    if low_air
+                    else CHARGELOT_COLOSSUS_COMP
+                )
+            return COLOSSUS_COMP
         # no clear read yet: drain floating gas mid-game once established on
         # 2+ bases (36+ probes), else keep pumping Stalkers to punish post-hold
         if (
@@ -1847,7 +1888,7 @@ class PhoenixBot(AresBot):
         min_gas = 120 if target_unit == UnitID.COLOSSUS else 50
         want_save = (
             army_supply >= 14.0
-            and stalkers >= 6
+            and (stalkers + zealots) >= 6
             and self.vespene >= min_gas
             and self.supply_left >= supply_need
             and self.time >= self._robo_save_cooldown_until
