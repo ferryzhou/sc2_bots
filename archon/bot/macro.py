@@ -67,12 +67,80 @@ class MacroExecutor:
             max_gas = min(bot.townhalls.amount * 2, 8)
             macro.add(GasBuildingController(to_count=max_gas, max_pending=2))
 
-        # 5. Core tech structures (Cyber -> Robo / Twilight / Stargate / FleetBeacon / RoboBay / Forges)
+        # 5. Essential defense & core unlock (CyberCore + Shield Batteries)
         base_loc = bot.start_location
         if not bot.structures(UnitID.CYBERNETICSCORE) and not bot.already_pending(UnitID.CYBERNETICSCORE):
             if bot.structures({UnitID.GATEWAY, UnitID.WARPGATE}).ready:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.CYBERNETICSCORE))
 
+        battery_target = max(
+            plan.shield_batteries_target,
+            1 if (plan.want_shield_battery_at_nat and bot.townhalls.amount >= 2) else 0,
+        )
+        if battery_target > 0 and bot.structures(UnitID.CYBERNETICSCORE).ready:
+            battery_loc = bot.mediator.get_own_nat if bot.townhalls.amount >= 2 else None
+            if battery_loc is None:
+                battery_loc = bot.main_base_ramp.top_center.towards(bot.start_location, 3.0)
+            # L013: Count ALL Shield Batteries globally (ready + building + pending) so shifting
+            # battery_loc never causes 9-11 battery spam.
+            existing_batteries = (
+                bot.structures(UnitID.SHIELDBATTERY).amount
+                + int(bot.already_pending(UnitID.SHIELDBATTERY))
+            )
+            if existing_batteries < min(3, battery_target):
+                macro.add(
+                    BuildStructure(
+                        base_location=battery_loc,
+                        structure_id=UnitID.SHIELDBATTERY,
+                        closest_to=battery_loc,
+                    )
+                )
+
+        # 6. Direct observer training + core army spawning FIRST so production never starves
+        # behind optional tech/upgrades (L010 / L013).
+        self._train_observers(bot, plan)
+
+        saving_for_nat = plan.allow_expand and bot.townhalls.amount < 2 and bot.minerals < 420
+        if not saving_for_nat and plan.composition:
+            spawn_comp = {
+                u: {"proportion": w, "priority": i}
+                for i, (u, w) in enumerate(plan.composition.items())
+            }
+            macro.add(
+                SpawnController(
+                    army_composition_dict=spawn_comp,
+                    freeflow_mode=bot.minerals >= 800,
+                )
+            )
+
+        # 7. Production scaling (Robo, Stargate, Gateways) — L013 fix:
+        # Only pause Gateway construction while saving for the natural (<2 bases); never deadlock
+        # on 2 Gateways when 3rd/4th expansion is desired or while actively spending minerals.
+        if plan.target_robos > 0:
+            robos = bot.structures(UnitID.ROBOTICSFACILITY).amount + int(bot.already_pending(UnitID.ROBOTICSFACILITY))
+            if robos < plan.target_robos and bot.structures(UnitID.CYBERNETICSCORE).ready:
+                macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.ROBOTICSFACILITY))
+
+        if plan.target_stargates > 0:
+            sgs = bot.structures(UnitID.STARGATE).amount + int(bot.already_pending(UnitID.STARGATE))
+            if sgs < plan.target_stargates and bot.structures(UnitID.CYBERNETICSCORE).ready:
+                macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.STARGATE))
+
+        gates = (
+            bot.structures({UnitID.GATEWAY, UnitID.WARPGATE}).amount
+            + int(bot.already_pending(UnitID.GATEWAY))
+        )
+        pending_gates = int(bot.already_pending(UnitID.GATEWAY))
+        if gates < plan.target_gateways and not saving_for_nat and pending_gates < 2:
+            if bot.minerals >= 150 and (
+                bot.townhalls.amount >= 2
+                or plan.freeze_gas_and_tech
+                or bot.vespene >= 300
+                or bot.minerals >= 250
+            ):
+                macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.GATEWAY))
+
+        # 8. Secondary tech & upgrades (only after army & core production are funded)
         if (
             plan.want_twilight
             and not plan.freeze_gas_and_tech
@@ -82,11 +150,6 @@ class MacroExecutor:
             if bot.structures(UnitID.CYBERNETICSCORE).ready:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.TWILIGHTCOUNCIL))
 
-        if plan.target_robos > 0:
-            robos = bot.structures(UnitID.ROBOTICSFACILITY).amount + bot.already_pending(UnitID.ROBOTICSFACILITY)
-            if robos < plan.target_robos and bot.structures(UnitID.CYBERNETICSCORE).ready:
-                macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.ROBOTICSFACILITY))
-
         if (
             plan.want_robo_bay
             and not plan.freeze_gas_and_tech
@@ -95,11 +158,6 @@ class MacroExecutor:
         ):
             if bot.structures(UnitID.ROBOTICSFACILITY).ready:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.ROBOTICSBAY))
-
-        if plan.target_stargates > 0:
-            sgs = bot.structures(UnitID.STARGATE).amount + bot.already_pending(UnitID.STARGATE)
-            if sgs < plan.target_stargates and bot.structures(UnitID.CYBERNETICSCORE).ready:
-                macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.STARGATE))
 
         if (
             plan.want_fleet_beacon
@@ -111,67 +169,16 @@ class MacroExecutor:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.FLEETBEACON))
 
         if plan.target_forges > 0 and not plan.freeze_gas_and_tech:
-            forges = bot.structures(UnitID.FORGE).amount + bot.already_pending(UnitID.FORGE)
+            forges = bot.structures(UnitID.FORGE).amount + int(bot.already_pending(UnitID.FORGE))
             if forges < plan.target_forges:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.FORGE))
 
-        battery_target = max(
-            plan.shield_batteries_target,
-            1 if (plan.want_shield_battery_at_nat and bot.townhalls.amount >= 2) else 0,
-        )
-        if battery_target > 0 and bot.structures(UnitID.CYBERNETICSCORE).ready:
-            battery_loc = bot.mediator.get_own_nat if bot.townhalls.amount >= 2 else None
-            if battery_loc is None:
-                battery_loc = bot.main_base_ramp.top_center.towards(bot.start_location, 3.0)
-            existing_batteries = (
-                bot.structures(UnitID.SHIELDBATTERY).ready.closer_than(14.0, battery_loc).amount
-                + int(bot.already_pending(UnitID.SHIELDBATTERY))
-            )
-            if existing_batteries < battery_target:
-                macro.add(
-                    BuildStructure(
-                        base_location=battery_loc,
-                        structure_id=UnitID.SHIELDBATTERY,
-                        closest_to=battery_loc,
-                    )
-                )
-
-        # 6. Upgrades
         if plan.upgrades:
-            macro.add(UpgradeController(list(plan.upgrades), base_location=base_loc))
-
-        # 7. Production scaling (Gateways)
-        gates = (
-            bot.structures({UnitID.GATEWAY, UnitID.WARPGATE}).amount
-            + bot.already_pending(UnitID.GATEWAY)
-        )
-        if gates < plan.target_gateways and not (plan.allow_expand and bot.minerals < 450):
-            prod_bank = (150, 0) if plan.freeze_gas_and_tech else (350, 0)
             macro.add(
-                ProductionController(
-                    army_composition_dict={
-                        u: {"proportion": w, "priority": i}
-                        for i, (u, w) in enumerate(plan.composition.items())
-                    },
+                UpgradeController(
+                    list(plan.upgrades),
                     base_location=base_loc,
-                    add_production_at_bank=prod_bank,
-                )
-            )
-
-        # 8. Direct observer & high-tech Robo/Stargate training so tech buildings never sit idle
-        self._train_observers(bot, plan)
-
-        # 9. Unit spawning from Plan.composition (only pause briefly when saving for expansion)
-        saving_for_nat = plan.allow_expand and bot.townhalls.amount < 2 and bot.minerals < 400
-        if not saving_for_nat and plan.composition:
-            spawn_comp = {
-                u: {"proportion": w, "priority": i}
-                for i, (u, w) in enumerate(plan.composition.items())
-            }
-            macro.add(
-                SpawnController(
-                    army_composition_dict=spawn_comp,
-                    freeflow_mode=bot.minerals >= 800,
+                    auto_tech_up_enabled=False,
                 )
             )
 

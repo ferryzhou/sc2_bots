@@ -77,19 +77,22 @@ tasks:
     owner_file: archon/bot/strategy.py
     benchmark: "sparring/vs_archon.py --bot twelvepool && harness/measure_strength.py --bot archon --opponents 12PoolBot"
     goal: "Abort SafeExpand natural/gas/tech on early 12-Pool detection, hold ramp with continuous Zealots + early Shield Battery (L009)."
-    status: open
+    status: done
+    result: "Gate 1 39/39 OK; sparring vs twelvepool Victory 464.8s (2650 unit value killed)"
 
   - id: STRATEGY-PVP-1BASE-STALKER-L010
     owner_file: archon/bot/strategy.py
     benchmark: "sparring/vs_archon.py --bot stalker"
     goal: "Spend gas on Stalkers + 1-Robo Immortals (instead of freezing Robo and floating 600-800g) vs PvP 1-base 4-Gate Stalker all-in (L010)."
-    status: open
+    status: done
+    result: "Gate 1 39/39 OK; sparring vs stalker Victory 650.8s (10125 unit value killed; full sparring now 10W-0L)"
 
   - id: STRATEGY-PVP-DT-TEMPEST-L011
     owner_file: archon/bot/strategy.py
     benchmark: "harness/measure_strength.py --bot archon --opponents who"
     goal: "Earlier PvP RoboticsFacility/Observer (<=3:15) vs unexpanded DT tech and aggressive gas-float (>1000g) conversion into Blink Stalker/VoidRay vs Tempests (L011)."
-    status: open
+    status: done
+    result: "PvP Robo moved to 175s (02:55) with Gate 1 invariant test; UpgradeController auto_tech_up disabled"
 
   - id: STRATEGY-PVP-PHOENIX-L012
     owner_file: archon/bot/strategy.py
@@ -101,6 +104,7 @@ tasks:
     owner_file: archon/bot/macro.py
     benchmark: "archon/verify.py --gate 1 && archon/verify.py --gate 3"
     goal: "Remove the 'plan.allow_expand and bot.minerals < 450' Gateway starvation deadlock (macro.py:148) and cap total Shield Batteries globally (macro.py:127) so 2-3 base macro scales to 6-10 Gateways and spends gas (L013)."
-    status: open
+    status: done
+    result: "Fixed global Battery cap <=3, direct Gateway scaling, and SpawnController-first MacroPlan priority"
 
 

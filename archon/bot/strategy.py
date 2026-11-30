@@ -70,7 +70,11 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     # 3. Tech & counter-composition (L003, L004, L006, L007, L008)
     freeze_gas_and_tech = one_base_defense
     want_fleet_beacon = skytoss_needed and not one_base_defense
-    want_twilight = (not one_base_defense) and snap.has_cyber and (t >= 260.0 or total_bases >= 2)
+    want_twilight = (
+        (not one_base_defense)
+        and snap.has_cyber
+        and (t >= 260.0 or (total_bases >= 2 and snap.gateways >= 4))
+    )
     # Never waste RoboticsBay vs mass air (L003), Brood Lords (L006), pure Mass Roach (L007), or 1-base all-ins (L008).
     # In PvZ, do not rush RoboticsBay before seeing light swarm/splash or late game (t >= 420s) so pure Roach gets 2-Robo Immortals first.
     pvz_wants_robo_bay = intel.race == "Zerg" and (t >= 420.0 or intel.seen_splash)
@@ -86,7 +90,15 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     )
 
     if one_base_defense:
-        target_robos = 1 if (intel.seen_cloak_or_burrow or intel.seen_lurker or snap.robos >= 1) else 0
+        # L010: If we already have >=200 gas banked in PvP 1-base defense (e.g. vs 1-base Stalkers),
+        # build 1 Robo for Immortals instead of floating 600-900 gas.
+        want_defensive_robo = (
+            intel.seen_cloak_or_burrow
+            or intel.seen_lurker
+            or snap.robos >= 1
+            or (intel.race == "Protoss" and snap.vespene >= 200 and snap.gateways >= 3)
+        )
+        target_robos = 1 if want_defensive_robo else 0
         target_stargates = 1 if mass_air else 0
     elif skytoss_needed:
         target_robos = 1 if (intel.seen_lurker or intel.seen_cloak_or_burrow or snap.robos >= 1) else 0
@@ -101,7 +113,9 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         target_robos = 2 if total_bases >= 2 else 1
         target_stargates = 1 if (intel.seen_air_combat and total_bases >= 2) else 0
     else:
-        target_robos = 1 if (total_bases >= 2 or t >= 220.0 or intel.seen_cloak_or_burrow) else 0
+        # L011: In PvP start Robo by 2:55 (175s) so Observer is ready before 4:00 DT warp-ins.
+        robo_time = 175.0 if intel.race == "Protoss" else 220.0
+        target_robos = 1 if (total_bases >= 2 or t >= robo_time or intel.seen_cloak_or_burrow) else 0
         if total_bases >= 3 and (want_robo_bay or snap.vespene >= 400):
             target_robos = 2
         # Never build Stargate/VoidRays into Terran bio+Medivac+Viking (Lesson L004)

@@ -16,7 +16,7 @@ from bot.combat import CombatCoordinator
 from bot.intel import NON_COMBAT, IntelTracker, unit_value
 from bot.macro import MacroExecutor
 from bot.strategy import compute_plan
-from bot.types import MacroSnapshot
+from bot.types import MacroSnapshot, Posture
 
 
 class ArchonBot(AresBot):
@@ -42,8 +42,16 @@ class ArchonBot(AresBot):
         # 3. Compute declarative strategic Plan (pure function)
         plan = compute_plan(snap, enemy_read)
 
+        # L009: If Strategy switches to HOLD/DEFEND during opening (e.g. 12-Pool or proxy rush),
+        # abort the ares build runner so it does not spend 400m on an exposed natural Nexus.
+        if (
+            not self.build_order_runner.build_completed
+            and plan.posture in (Posture.HOLD, Posture.DEFEND)
+        ):
+            self.build_order_runner.set_build_completed()
+
         # 4. Execute macro strictly from Plan
-        await self.macro.step(self, plan, opening_complete=snap.opening_complete)
+        await self.macro.step(self, plan, opening_complete=snap.opening_complete or self.build_order_runner.build_completed)
 
         # 5. Execute combat by dispatching each unit type to its isolated UnitSkill
         self.combat.step(self, plan, enemy_read)
