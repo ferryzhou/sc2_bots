@@ -106,19 +106,21 @@ lessons:
     symptom: "Lost to 12-Pool Zergling rush (50-56 Lings): SafeExpand still built 2:07 natural Nexus, 2:13 2nd Assimilator, and 2:56 TwilightCouncil/Robo while banking 820m and producing only 2-3 Zealots + 2 Stalkers."
     root_cause: "Opening build order runner did not abort SafeExpand natural/gas/tech on early SpawningPool (<1:30) or ares enemy ling rush detection (02:20), and Shield Batteries started too late (>3:15)."
     safeguards:
-      - "sparring/twelve_pool_bot.py (Gate 3 sparring benchmark)"
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_l009_early_spawning_pool_triggers_one_base_defense"
+      - "sparring/twelve_pool_bot.py (verified Victory 464.8s on PylonAIE_v4, 2650 unit value killed)"
       - "harness/measure_strength.py::12PoolBot (Gate 3 arena benchmark)"
-    status: open
+    status: codified
 
   - id: L010
     date: "2026-11-29"
     source: "Local M5 benchmark vs sparring stalker (OneBaseStalkerBot, Defeat 501.1s on PylonAIE_v4); corroborated online Comp 38 vs DannySnickers (#5160489, P, 08:11 loss on MagannathaAIE_v2)"
     layer: strategy+macro
     symptom: "Lost at 08:21 to 1-base 4-Gate Stalkers (37 enemy Stalkers, 4725 army value vs 0-200 ArchonBot army value) while floating 520-830m / 600-806g and spamming 4 Shield Batteries with only 3 Gateways and 0 Robos; same pattern online vs DannySnickers (#5160489: stayed on 2 Gateways, built 4 Shield Batteries, floated 643-917g, warped only 4 Stalkers + 2 Zealots vs 1-base 3-Gate Robo Stalker+Prism)."
-    root_cause: "one_base_defense froze tech/Robo against PvP 1-base Stalkers and failed to scale Gateway/Stalker+Immortal production, leaving 600+ gas unspent while ares tech_up looped on Gateway placement."
+    root_cause: "one_base_defense froze tech/Robo against PvP 1-base Stalkers and MacroPlan ran UpgradeController/tech ahead of SpawnController/Gateways, starving early army production."
     safeguards:
-      - "sparring/one_base_stalker_bot.py (Gate 3 sparring benchmark)"
-    status: open
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_l010_pvp_one_base_stalker_defense_builds_robo_when_gas_banked"
+      - "sparring/one_base_stalker_bot.py (verified Victory 650.8s on PylonAIE_v4, 10125 unit value killed)"
+    status: codified
 
   - id: L011
     date: "2026-11-29"
@@ -127,8 +129,9 @@ lessons:
     symptom: "Lost 18 probes at 04:00-05:35 to 4-DT warp-in (Robo started late at 03:58), then floated 1830-2266 vespene gas at 07:00-08:30 while enemy scaled to 13 Tempests."
     root_cause: "PvP Robo/Observer timing was too late against unexpanded DT tech, and mid-game gas-float (>1000g) did not force rapid Blink Stalker / Stargate anti-Tempest production."
     safeguards:
+      - "archon/tests/test_invariants.py::StrategyInvariantTests::test_l011_pvp_starts_robo_before_three_minutes_for_dt_safety"
       - "harness/measure_strength.py::who (Gate 3 arena benchmark)"
-    status: open
+    status: codified
 
   - id: L012
     date: "2026-11-29"
@@ -145,9 +148,10 @@ lessons:
     source: "Online Comp 38 batch 2W-4L (#5160486 Win vs Zummok [T], #5160491 Win vs Paya [P]; Losses: #5160487 vs Creepy_Benshee [T, 18:50], #5160488 vs Slenderina [P, 12:32], #5160490 vs Vesper [P, 11:39])"
     layer: macro
     symptom: "Starved on 2 Gateways until 09:50-10:44 (3-7 total Gateways vs enemy 10-11) while spamming 9-11 Shield Batteries (~1 every 50s) and floating 1562-4561 vespene gas with <270 minerals, getting overwhelmed in mid-game army value (1225 vs 3600 vs Slenderina; 200 vs 7375 vs Vesper)."
-    root_cause: "archon/bot/macro.py:148 gates Gateway construction behind 'not (plan.allow_expand and bot.minerals < 450)', which almost always blocks Gateways during active probe/tech/battery spending; meanwhile archon/bot/macro.py:127 counts only ready Shield Batteries within 14.0 of shifting battery_loc, spamming 9-11 batteries."
+    root_cause: "archon/bot/macro.py gated Gateway construction behind 'not (plan.allow_expand and bot.minerals < 450)' and ran Upgrades/Tech ahead of SpawnController; meanwhile Shield Batteries counted only ready batteries within 14.0 of shifting battery_loc."
     safeguards:
-      - "archon/BACKLOG.yml::MACRO-GATEWAY-BATTERY-L013 (open follow-up task)"
-    status: open
+      - "archon/bot/macro.py (direct Gateway scaling + global Shield Battery cap <=3 + SpawnController-first ordering)"
+      - "sparring/one_base_stalker_bot.py (verified Victory 650.8s)"
+    status: codified
 
 

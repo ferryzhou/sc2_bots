@@ -256,16 +256,26 @@ class IntelTracker:
         ):
             self._seen_mass_roach = True
 
+        # Early Spawning Pool detection (12-Pool / 13-12, Lesson L009)
+        early_pool = any(
+            s.type_id == UnitID.SPAWNINGPOOL and getattr(s, "build_progress", 1.0) >= 0.75
+            for s in enemy_structs
+        ) and bot.time < 115.0
+
         # Early aggression: meaningful enemy combat force near our side before 4:30
-        if bot.time < 270.0 and home_threat_val >= 350.0:
+        # (or early Zergling wave arriving at our base before 3:00 — L009)
+        if (bot.time < 270.0 and home_threat_val >= 350.0) or (
+            bot.time < 180.0 and home_threat_val >= 150.0 and ling_hydra_now >= 4
+        ) or early_pool:
             self._seen_early_aggression = True
 
         seen_bases = max(1, len(self._seen_base_positions))
 
-        # Proactive 1-base all-in detection (Lesson L008)
+        # Proactive 1-base all-in detection (Lesson L008 / L009)
         if bot.time < 330.0 and seen_bases <= 1:
             if (
                 self._seen_early_aggression
+                or early_pool
                 or enemy_gates >= 3
                 or (enemy_factories >= 1 and enemy_starports >= 1)
                 or enemy_barracks >= 3
@@ -274,7 +284,9 @@ class IntelTracker:
                 self._seen_one_base_allin = True
 
         # Lethal home threat: enemy force actively threatening bases right now
-        lethal = home_threat_val >= 450.0 or (bot.time < 300.0 and home_threat_val >= 250.0)
+        lethal = home_threat_val >= 450.0 or (bot.time < 300.0 and home_threat_val >= 250.0) or (
+            bot.time < 180.0 and home_threat_val >= 150.0 and ling_hydra_now >= 4
+        )
 
         return EnemyRead(
             race=bot.enemy_race.name,

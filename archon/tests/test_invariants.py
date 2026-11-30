@@ -441,6 +441,45 @@ class StrategyInvariantTests(unittest.TestCase):
         self.assertTrue(late_plan.want_robo_bay)
         self.assertIn(UpgradeId.EXTENDEDTHERMALLANCE, late_plan.upgrades)
 
+    def test_l009_early_spawning_pool_triggers_one_base_defense(self):
+        """Lesson L009 (twelvepool / 12PoolBot / Crawler): early Spawning Pool triggers HOLD + 1-base defense."""
+        from types import SimpleNamespace
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+
+        pool = SimpleNamespace(type_id=UnitID.SPAWNINGPOOL, position=Point2((120.0, 120.0)), build_progress=0.9)
+        bot = SimpleNamespace(
+            time=85.0,
+            enemy_race=SimpleNamespace(name="Zerg"),
+            enemy_units=[],
+            enemy_structures=[pool],
+            townhalls=[],
+            calculate_unit_value=lambda _ut: SimpleNamespace(minerals=200, vespene=0),
+        )
+        read = IntelTracker().update(bot)
+        self.assertTrue(read.seen_early_aggression)
+        self.assertTrue(read.seen_one_base_allin)
+        plan = compute_plan(_snap(time=85.0, bases=1, pending_bases=0, opening_complete=False), read)
+        self.assertEqual(plan.posture, Posture.HOLD)
+        self.assertFalse(plan.allow_expand)
+
+    def test_l010_pvp_one_base_stalker_defense_builds_robo_when_gas_banked(self):
+        """Lesson L010 (OneBaseStalkerBot / DannySnickers): spend >=200 gas on 1 Robo Immortal vs 1-base Stalkers."""
+        plan = compute_plan(
+            _snap(time=280.0, bases=1, pending_bases=0, gateways=3, vespene=260, robos=0),
+            EnemyRead(race="Protoss", seen_one_base_allin=True),
+        )
+        self.assertEqual(plan.target_robos, 1)
+
+    def test_l011_pvp_starts_robo_before_three_minutes_for_dt_safety(self):
+        """Lesson L011 (who): PvP starts RoboticsFacility by 02:55 (175s) for pre-04:00 DT detection."""
+        plan = compute_plan(
+            _snap(time=180.0, bases=1, pending_bases=1, robos=0, opening_complete=True),
+            EnemyRead(race="Protoss", seen_bases=1),
+        )
+        self.assertGreaterEqual(plan.target_robos, 1)
+        self.assertGreaterEqual(plan.want_observers, 1)
+
 
 class SkillIsolationTests(unittest.TestCase):
     def test_all_core_skills_registered_and_isolated(self):
