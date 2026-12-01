@@ -115,14 +115,36 @@ class MacroExecutor:
 
         saving_for_nat = plan.allow_expand and bot.townhalls.amount < 2 and bot.minerals < 420
         if not saving_for_nat and plan.composition:
+            # L022: SpawnController breaks out of its loop on the first unaffordable unit!
+            # Always use deterministic priority (HT last) and demote currently-unaffordable
+            # units when we have >=150 minerals so idle Warp Gates never deadlock waiting on gas.
+            base_order = (
+                UnitID.COLOSSUS,
+                UnitID.IMMORTAL,
+                UnitID.TEMPEST,
+                UnitID.CARRIER,
+                UnitID.VOIDRAY,
+                UnitID.STALKER,
+                UnitID.ZEALOT,
+                UnitID.HIGHTEMPLAR,
+            )
+
+            def _spawn_sort_key(u: UnitID) -> tuple[int, int]:
+                idx = base_order.index(u) if u in base_order else len(base_order)
+                can_aff = bot.can_afford(u)
+                # Demote unaffordable units when we have minerals to spend on Warp Gates
+                demote = 1 if (not can_aff and bot.minerals >= 150) else 0
+                return (demote, idx)
+
+            ordered_units = sorted(plan.composition.keys(), key=_spawn_sort_key)
             spawn_comp = {
-                u: {"proportion": w, "priority": i}
-                for i, (u, w) in enumerate(plan.composition.items())
+                u: {"proportion": plan.composition[u], "priority": i}
+                for i, u in enumerate(ordered_units)
             }
             macro.add(
                 SpawnController(
                     army_composition_dict=spawn_comp,
-                    freeflow_mode=bot.minerals >= 800,
+                    freeflow_mode=bot.minerals >= 600,
                 )
             )
 

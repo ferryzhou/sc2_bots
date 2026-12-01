@@ -81,6 +81,25 @@ def score_unit_vs_threat(unit_id: UnitID, threat: ThreatProfile) -> float:
     )
 
 
+UNIT_PRIORITY_ORDER: tuple[UnitID, ...] = (
+    UnitID.COLOSSUS,
+    UnitID.IMMORTAL,
+    UnitID.TEMPEST,
+    UnitID.CARRIER,
+    UnitID.VOIDRAY,
+    UnitID.STALKER,
+    UnitID.ZEALOT,
+    UnitID.HIGHTEMPLAR,
+)
+
+
+def _priority_key(u: UnitID) -> int:
+    try:
+        return UNIT_PRIORITY_ORDER.index(u)
+    except ValueError:
+        return len(UNIT_PRIORITY_ORDER)
+
+
 def blend_counter_weights(
     base_weights: dict[UnitID, float],
     threat: ThreatProfile,
@@ -88,32 +107,35 @@ def blend_counter_weights(
     intel: EnemyRead,
     *,
     want_robo_bay: bool,
+    allow_ht: bool = True,
     blend_strength: float = 0.45,
 ) -> dict[UnitID, float]:
     """Smoothly blend base composition weights with ThreatProfile x COUNTER_MATRIX.
 
     Respects unlocked tech (RoboBay for Colossus, TemplarArchive for HighTemplar/Archon,
-    Stargate for VoidRay) and preserves non-zero anti-air / splash responsiveness.
+    Stargate for VoidRay) and outputs keys in deterministic priority order (L022).
     """
     if threat_signal(threat) <= 0.05:
-        return dict(base_weights)
+        return {u: base_weights[u] for u in sorted(base_weights.keys(), key=_priority_key)}
 
     candidates = set(base_weights.keys()) | {UnitID.ZEALOT, UnitID.STALKER, UnitID.IMMORTAL}
     if want_robo_bay and snap.has_robo_bay:
         candidates.add(UnitID.COLOSSUS)
-    if snap.has_templar:
+    if allow_ht and snap.has_templar:
         candidates.add(UnitID.HIGHTEMPLAR)
+    else:
+        candidates.discard(UnitID.HIGHTEMPLAR)
     if snap.stargates > 0 and not (intel.race == "Terran" and intel.seen_bio and not intel.seen_mass_air):
         candidates.add(UnitID.VOIDRAY)
 
     raw_scores: dict[UnitID, float] = {}
-    for u in candidates:
+    for u in sorted(candidates, key=_priority_key):
         s = score_unit_vs_threat(u, threat)
         if s > 0.05:
             raw_scores[u] = s
 
     if not raw_scores:
-        return dict(base_weights)
+        return {u: base_weights[u] for u in sorted(base_weights.keys(), key=_priority_key)}
 
     score_sum = sum(raw_scores.values()) or 1.0
     counter_dist = {u: s / score_sum for u, s in raw_scores.items()}
@@ -122,7 +144,9 @@ def blend_counter_weights(
     base_dist = {u: w / base_sum for u, w in base_weights.items()}
 
     merged: dict[UnitID, float] = {}
-    for u in set(base_dist.keys()) | set(counter_dist.keys()):
+    for u in sorted(set(base_dist.keys()) | set(counter_dist.keys()), key=_priority_key):
+        if u == UnitID.HIGHTEMPLAR and not allow_ht:
+            continue
         b = base_dist.get(u, 0.0)
         c = counter_dist.get(u, 0.0)
         val = (1.0 - blend_strength) * b + blend_strength * c
@@ -132,4 +156,4 @@ def blend_counter_weights(
         if val > 0.01:
             merged[u] = val
 
-    return merged or dict(base_weights)
+    return merged or {u: base_weights[u] for u in sorted(base_weights.keys(), key=_priority_key)}

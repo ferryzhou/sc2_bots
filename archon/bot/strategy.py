@@ -399,10 +399,25 @@ def _choose_composition(
                 UnitID.ZEALOT: 0.20,
             }
 
-    # L014 / L019: When Templar Archive is ready, warp High Templar -> auto-morph Archons (100m/300g)
-    # to convert mid-game gas surplus into dominant Archon splash frontline.
-    if snap.has_templar and not one_base_defense and not skytoss_needed and not intel.seen_tempest:
-        ht_weight = 0.28 if (intel.race == "Protoss" or snap.vespene >= 450) else 0.16
+    # L014 / L019 / L022: When Templar Archive is ready, warp High Templar -> auto-morph Archons.
+    # Because morphed Archons reset living HIGHTEMPLAR count to 0, cap HT demand by live Archon count
+    # and require vespene >= 150 (or an odd lone HT waiting for its partner) so SpawnController
+    # never deadlocks waiting for 150g while Warp Gates and Robos sit idle.
+    archon_count = snap.unit_counts.get(UnitID.ARCHON, 0)
+    ht_count = snap.unit_counts.get(UnitID.HIGHTEMPLAR, 0)
+    target_archons = max(2, int(snap.army_supply / 18.0))
+    need_archons = archon_count < target_archons or snap.vespene >= 450
+    can_warp_ht = snap.vespene >= 150 or (ht_count % 2 == 1)
+    allow_ht = (
+        snap.has_templar
+        and not one_base_defense
+        and not skytoss_needed
+        and not intel.seen_tempest
+        and need_archons
+        and can_warp_ht
+    )
+    if allow_ht:
+        ht_weight = 0.24 if (intel.race == "Protoss" or snap.vespene >= 450) else 0.14
         weights[UnitID.HIGHTEMPLAR] = weights.get(UnitID.HIGHTEMPLAR, 0.0) + ht_weight
 
     if intel.seen_air_combat and not intel.seen_mass_air and not skytoss_needed and not one_base_defense:
@@ -419,6 +434,7 @@ def _choose_composition(
             snap,
             intel,
             want_robo_bay=want_robo_bay,
+            allow_ht=allow_ht,
             blend_strength=0.45,
         )
 
@@ -426,7 +442,7 @@ def _choose_composition(
     if snap.vespene >= 450 and snap.minerals < 450:
         weights[UnitID.ZEALOT] = min(weights.get(UnitID.ZEALOT, 0.0), 0.05)
         weights[UnitID.STALKER] = weights.get(UnitID.STALKER, 0.0) + 0.15
-        if snap.has_templar:
+        if allow_ht:
             weights[UnitID.HIGHTEMPLAR] = weights.get(UnitID.HIGHTEMPLAR, 0.0) + 0.25
         elif skytoss_needed and snap.stargates > 0:
             air_unit = UnitID.TEMPEST if snap.fleet_beacons > 0 else UnitID.VOIDRAY
