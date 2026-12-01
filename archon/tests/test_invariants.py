@@ -731,6 +731,29 @@ class PropertyMatrixTests(unittest.TestCase):
         self.assertGreaterEqual(plan.target_stargates, 2)
         self.assertGreater(plan.composition.get(UnitID.STALKER, 0.0) + plan.composition.get(UnitID.VOIDRAY, 0.0) + plan.composition.get(UnitID.HIGHTEMPLAR, 0.0), 0.65)
 
+    def test_l022_hightemplar_omitted_when_gas_low_or_archons_capped(self):
+        """Lesson L022 (LoveBuzz / yenniku / LFUX): omit HighTemplar when vespene < 150 or Archons capped so SpawnController never deadlocks."""
+        # Low gas (<150) with even HTs: must NOT ask SpawnController for HighTemplar
+        plan_low_gas = compute_plan(
+            _snap(time=480.0, bases=3, minerals=300, vespene=90, has_templar=True, has_robo_bay=True, unit_counts={UnitID.ARCHON: 1}),
+            EnemyRead(race="Terran", seen_bio=True, threat=ThreatProfile(light_ground=0.70, armored_ground=0.30)),
+        )
+        self.assertNotIn(UnitID.HIGHTEMPLAR, plan_low_gas.composition)
+
+        # Already at Archon cap with moderate gas (<450): omit HighTemplar so Robo/Gate units get gas
+        plan_capped = compute_plan(
+            _snap(time=480.0, bases=3, minerals=300, vespene=250, army_supply=40.0, has_templar=True, has_robo_bay=True, unit_counts={UnitID.ARCHON: 3}),
+            EnemyRead(race="Terran", seen_bio=True, threat=ThreatProfile(light_ground=0.70, armored_ground=0.30)),
+        )
+        self.assertNotIn(UnitID.HIGHTEMPLAR, plan_capped.composition)
+
+        # Floating gas (>=450): HighTemplar re-enabled even above Archon cap as gas sink
+        plan_float = compute_plan(
+            _snap(time=480.0, bases=3, minerals=200, vespene=600, army_supply=40.0, has_templar=True, has_robo_bay=True, unit_counts={UnitID.ARCHON: 3}),
+            EnemyRead(race="Terran", seen_bio=True, threat=ThreatProfile(light_ground=0.70, armored_ground=0.30)),
+        )
+        self.assertIn(UnitID.HIGHTEMPLAR, plan_float.composition)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

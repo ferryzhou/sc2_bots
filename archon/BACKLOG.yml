@@ -133,7 +133,14 @@ tasks:
     benchmark: "archon/verify.py --gate 1 && sparring/vs_archon.py --bot twelvepool && sparring/vs_archon.py --bot macroprotoss"
     goal: "Replace brittle boolean composition lock-outs with rolling EMA ThreatProfile x COUNTER_MATRIX continuous adaptation (fixes L021 Enyo Roach->Ling/Hydra pivot + generic L012 Phoenix+Immortal) and add 216-scenario PropertyMatrixTests in Gate 1."
     status: done
-    result: "Gate 1 47/47 OK (incl. 216-state PropertyMatrixTests in 0.10s); Gate 3 twelvepool Victory 561.9s + macroprotoss Victory 601.5s (fastest yet)"
+    result: "Gate 1 47/47 OK (incl. 216-state PropertyMatrixTests in 0.10s); Gate 3 twelvepool Victory 561.9s + macroprotoss Victory 601.5s; promoted to Div 4 (Elo 1652, 29W-14L)"
+
+  - id: MACRO-SPAWN-DEADLOCK-L022
+    owner_file: archon/bot/macro.py
+    benchmark: "archon/verify.py --gate 1 && sparring/vs_archon.py --bot macroterran"
+    goal: "Fix ares.SpawnController break deadlock caused by randomized set ordering + permanent 0-count morphed HighTemplar deficit (L022)."
+    status: done
+    result: "Gate 1 48/48 OK; macroterran Victory 608.2s (4 Nexus, 13 Gates, 2 Robos, 21 Zealots, 16 Stalkers, 5 Colossi, 3 Immortals, 5 Archons — 5x army vs Sprint 6)"
 
 
 

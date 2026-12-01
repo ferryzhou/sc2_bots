@@ -238,6 +238,20 @@ lessons:
       - "archon/tests/test_invariants.py::PropertyMatrixTests (200+ scenario anti-regression property matrix)"
     status: codified
 
+  - id: L022
+    date: "2026-12-01"
+    source: "Online Comp 38 Div 4 losses (#5166284 LoveBuzz, #5166037 yenniku, #5165974 LFUX, #5165560 MicroMachineEvo)"
+    layer: macro
+    symptom: "Only 9-24 total combat units produced in 10-13m games despite 7-11 Gateways and 2 Robos (e.g. LFUX: 2 Zealots, 3 Stalkers, 1 Immortal, 1 Colossus vs 7 HighTemplar)."
+    root_cause: "ares.SpawnController breaks out of its loop on the first unaffordable unit; randomized Python set ordering in counters.py put HIGHTEMPLAR (always 0 living units after morphing to Archon -> permanent 100% deficit) at priority 0, deadlocking all Warp Gate and Robo production whenever vespene < 150."
+    safeguards:
+      - "archon/bot/counters.py (deterministic UNIT_PRIORITY_ORDER with HIGHTEMPLAR last)"
+      - "archon/bot/strategy.py (cap HighTemplar by live Archon count and require vespene >= 150 or odd HT)"
+      - "archon/bot/macro.py (demote unaffordable units behind affordable units when minerals >= 150)"
+      - "archon/tests/test_invariants.py::test_l022_hightemplar_omitted_when_gas_low_or_archons_capped"
+    status: codified
+
+
 
 
 
