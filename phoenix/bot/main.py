@@ -180,18 +180,19 @@ CAPITAL_AIR_COMP: dict[UnitID, dict] = {
     UnitID.VOIDRAY: {"proportion": 0.45, "priority": 1},
 }
 CHARGELOT_CAPITAL_AIR_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 0.40, "priority": 0},
-    UnitID.VOIDRAY: {"proportion": 0.40, "priority": 1},
-    UnitID.ZEALOT: {"proportion": 0.20, "priority": 2},
+    UnitID.STALKER: {"proportion": 0.35, "priority": 0},
+    UnitID.VOIDRAY: {"proportion": 0.35, "priority": 1},
+    UnitID.ZEALOT: {"proportion": 0.30, "priority": 2},
 }
 CHARGELOT_AA_COMP: dict[UnitID, dict] = {
     UnitID.STALKER: {"proportion": 0.75, "priority": 0},
     UnitID.ZEALOT: {"proportion": 0.25, "priority": 1},
 }
 # supply of scouted enemy armored / light army value that triggers the switch
-# (a real presence, not one stray unit) - keeps the opening on pure stalkers
+# (a real presence, not 2-3 Adepts or 5 Marines) - keeps mid-game gas on
+# Immortals + Blink/Charge unless a real Light swarm (>=10 supply) is scouted.
 ARMORED_TRIGGER: float = 8.0
-LIGHT_TRIGGER: float = 5.0
+LIGHT_TRIGGER: float = 10.0
 # enemy FLYING combat army supply past this (and outweighing their ground)
 # locks the comp to pure stalker - immortal/colossus can't shoot up (Arpy Void
 # Rays, who Tempests, Mulebot BCs). Support flyers (Medivac/Raven/WarpPrism)
@@ -582,12 +583,49 @@ class PhoenixBot(AresBot):
             key=lambda th: enemy_combat.closest_distance_to(th.position),
         ).position
 
+    def _fortified_static_supply(
+        self, ref_pos: Point2, radius: float
+    ) -> float:
+        """Effective combat supply of ready enemy static defenses (Photon
+        Cannons, Bunkers, Spine Crawlers, Planetary Fortresses) plus nearby
+        supporting Shield Batteries within `radius` of `ref_pos`."""
+        static_weights = {
+            UnitID.PHOTONCANNON: 3.0,
+            UnitID.BUNKER: 4.0,
+            UnitID.SPINECRAWLER: 2.5,
+            UnitID.PLANETARYFORTRESS: 10.0,
+        }
+        shooters = [
+            s
+            for s in self.enemy_structures
+            if s.build_progress >= 0.85
+            and s.type_id in static_weights
+            and s.distance_to(ref_pos) <= radius
+        ]
+        sup = sum(static_weights[s.type_id] for s in shooters)
+        if shooters or self.enemy_units:
+            batteries = [
+                b
+                for b in self.enemy_structures(UnitID.SHIELDBATTERY)
+                if b.build_progress >= 0.85
+                and b.distance_to(ref_pos) <= radius
+                and (
+                    any(b.distance_to(s) <= 8.5 for s in shooters)
+                    or any(
+                        not u.is_memory
+                        and u.type_id not in WORKER_TYPES
+                        and b.distance_to(u) <= 8.5
+                        for u in self.enemy_units
+                    )
+                )
+            ]
+            sup += min(10.0, 2.0 * len(batteries))
+        return sup
+
     @property
     def _enemy_all_in(self) -> bool:
         """One-base all-in read: past the rush window but the enemy still
-        hasn't expanded and shows a real army. The 4 midgame ladder losses
-        (Klakinn/Montka/OneBaseStalkerBot/PiG_Bot) all died to this at
-        8-11min: their army value was 2-6x ours while we teched/expanded."""
+        hasn't expanded and shows a real army or proxy contain."""
         if not (210.0 < self.time < 660.0):
             return False
         if self._enemy_has_expanded or self.mediator.get_enemy_expanded:
@@ -619,8 +657,28 @@ class PhoenixBot(AresBot):
                 and u.type_id not in COMMON_UNIT_IGNORE_TYPES
             )
         )
+        proxy_contain = (
+            self._fortified_static_supply(self.start_location, 45.0) >= 5.0
+            or sum(
+                1
+                for s in self.enemy_structures
+                if s.distance_to(self.start_location) < 48.0
+                and s.type_id
+                in (
+                    UnitID.STARGATE,
+                    UnitID.ROBOTICSFACILITY,
+                    UnitID.GATEWAY,
+                    UnitID.WARPGATE,
+                    UnitID.BARRACKS,
+                    UnitID.FACTORY,
+                    UnitID.STARPORT,
+                )
+            )
+            >= 2
+        )
         return (
             enemy_army_supply >= 10.0
+            or proxy_contain
             or self.mediator.get_enemy_went_four_gate
             or self.mediator.get_enemy_went_marine_rush
         )
@@ -708,11 +766,9 @@ class PhoenixBot(AresBot):
 
     def _won_the_hold(self) -> bool:
         """The all-in is weathered and we're clearly ahead - convert the won
-        defense into ECONOMY. The 08-18 OneBaseStalkerBot ladder loss: Phoenix
-        held, led 2450v1050 at 10:00, yet sat on ONE base for 19 minutes, mined
-        out and collapsed 0v3500. Reproduced in sparring (17.5-min grind, Nexus
-        x1 the whole game). Ahead = past the all-in's peak window, holding a
-        real army, and at least 1.5x the scouted enemy army supply."""
+        defense into ECONOMY. Accounts for proxy static defenses (Cannons,
+        Bunkers, Batteries) outside our main so we don't declare victory into
+        a fortified contain."""
         if self.time < 390.0:
             return False
         own = self.supply_used - self.supply_workers
@@ -723,8 +779,9 @@ class PhoenixBot(AresBot):
             if u.type_id not in WORKER_TYPES
             and u.type_id not in COMMON_UNIT_IGNORE_TYPES
         )
-        enemy = 0.0
-        enemy_val = 0.0
+        static_home = self._fortified_static_supply(self.start_location, 46.0)
+        enemy = static_home
+        enemy_val = 110.0 * static_home
         for units in self.mediator.get_enemy_army_dict.values():
             for u in units:
                 if u.type_id not in WORKER_TYPES and not u.is_hallucination:
@@ -740,9 +797,10 @@ class PhoenixBot(AresBot):
                 )
                 and not self._home_threat()
             )
+        ratio = 1.65 if static_home >= 6.0 else 1.5
         return own >= 18.0 and (
-            own >= 1.5 * max(enemy, 1.0)
-            or own_val >= 1.5 * max(enemy_val, 1.0)
+            own >= ratio * max(enemy, 1.0)
+            or own_val >= ratio * max(enemy_val, 1.0)
         )
 
     def _choose_army_comp(self) -> dict[UnitID, dict]:
@@ -817,8 +875,12 @@ class PhoenixBot(AresBot):
                 else ARMY_COMP
             )
         # mixed armored + light army (e.g. Terran bio/tank or Zerg roach/ling/
-        # hydra): build BOTH immortals and colossus splash instead of 0 splash
-        low_air = air < 6.0
+        # hydra): build BOTH immortals and colossus splash instead of 0 splash.
+        # Never run 45%-Zealot ground comps into 2+ enemy Colossi (DemsToss).
+        enemy_colossi = len(
+            self.mediator.get_enemy_army_dict[UnitID.COLOSSUS]
+        )
+        low_air = air < 6.0 and enemy_colossi < 2
         if armored >= ARMORED_TRIGGER and light >= LIGHT_TRIGGER:
             if has_charge:
                 return (
@@ -845,28 +907,65 @@ class PhoenixBot(AresBot):
                     else CHARGELOT_COLOSSUS_COMP
                 )
             return COLOSSUS_COMP
-        # no clear read yet: drain floating gas mid-game once established on
-        # 2+ bases (36+ probes), else keep pumping Stalkers to punish post-hold
+        # no clear read yet: drain floating gas into Immortals first once
+        # established on 2+ bases (avoids blind 300m/300g RoboticsBay/Lance at
+        # 06:00 before Blink/Charge/Immortals vs Slenderina/MicroMachine), only
+        # adding blind Colossi on 3+ bases past 07:30 with 3+ Immortals.
         if (
-            self.time > LATE_COMP_AFTER
+            self.time > 300.0
             and len(self.townhalls) >= 2
             and self.supply_workers >= 32
-            and self.vespene > 350
+            and self.vespene > 275
         ):
-            return CHARGELOT_LATE_COMP if has_charge else LATE_COMP
+            if (
+                self.time >= 450.0
+                and len(self.townhalls) >= 3
+                and self.units(UnitID.IMMORTAL).amount >= 3
+                and self.vespene > 400
+            ):
+                return CHARGELOT_LATE_COMP if has_charge else LATE_COMP
+            return CHARGELOT_IMMORTAL_COMP if has_charge else IMMORTAL_COMP
         return ARMY_COMP
 
     def _counter_proxy_structures(self) -> None:
-        """Cannon-rush / proxy-bunker response: pull nearby probes onto lethal
-        or production proxy structures while they're building (cannons finished
-        = too late). Ignore non-lethal Terran Supply Depots / Engineering Bays
-        (Mulebot pulled 8 probes onto a SupplyDepot, crashing income to 307/m)."""
+        """Cannon-rush / proxy-bunker response: pull nearby probes onto
+        UNFINISHED lethal proxy structures ONLY when not covered by a finished
+        Photon Cannon / Bunker / Spine Crawler and no enemy combat squad is
+        already fighting in our base (prevents 25-Probe conga lines into ready
+        Cannons vs PerilousProtossBot and Probe starvation vs teancum)."""
+        if (
+            self.time > 300.0
+            or self.workers.amount <= 14
+            or self.units(UnitID.STALKER).amount >= 2
+        ):
+            return
+        enemy_combat_home = [
+            u
+            for u in self.enemy_units
+            if not u.is_memory
+            and u.type_id not in WORKER_TYPES
+            and u.type_id not in COMMON_UNIT_IGNORE_TYPES
+            and u.distance_to(self.start_location) < 24.0
+        ]
+        if len(enemy_combat_home) >= 2:
+            return
+        ready_static = [
+            s
+            for s in self.enemy_structures
+            if s.build_progress >= 1.0
+            and s.type_id
+            in (
+                UnitID.PHOTONCANNON,
+                UnitID.BUNKER,
+                UnitID.SPINECRAWLER,
+                UnitID.PLANETARYFORTRESS,
+            )
+        ]
         lethal_proxies = {
             UnitID.PHOTONCANNON,
             UnitID.PYLON,
             UnitID.BUNKER,
             UnitID.SPINECRAWLER,
-            UnitID.SPORECRAWLER,
             UnitID.HATCHERY,
             UnitID.GATEWAY,
             UnitID.BARRACKS,
@@ -875,28 +974,40 @@ class PhoenixBot(AresBot):
             s
             for s in self.enemy_structures
             if s.type_id in lethal_proxies
-            and any(s.distance_to(th) < 30.0 for th in self.townhalls)
+            and any(s.distance_to(th) < 28.0 for th in self.townhalls)
+            and (
+                s.build_progress < 0.95
+                or s.type_id
+                not in (
+                    UnitID.PHOTONCANNON,
+                    UnitID.BUNKER,
+                    UnitID.SPINECRAWLER,
+                )
+            )
+            and all(s.distance_to(rs) > 8.2 for rs in ready_static)
         ]
-        if not proxies or self.time > 420.0:
+        if not proxies:
             return
-        # prioritise unfinished cannons/bunkers, then pylons/production
         proxies.sort(
             key=lambda s: (
                 s.build_progress >= 1.0,
                 s.type_id not in (UnitID.PHOTONCANNON, UnitID.BUNKER),
+                s.build_progress,
             )
         )
         target = proxies[0]
         max_pull = (
-            8
+            6
             if (
                 target.type_id in (UnitID.PHOTONCANNON, UnitID.BUNKER)
-                or target.distance_to(self.start_location) < 22.0
+                and target.build_progress < 0.95
             )
             else 4
         )
         pullers = self.workers.sorted_by_distance_to(target)[:max_pull]
         for probe in pullers:
+            if probe.shield_percentage < 0.25 and probe.health_percentage < 0.6:
+                continue
             if not probe.orders or probe.orders[0].ability.id not in (
                 AbilityId.ATTACK,
                 AbilityId.ATTACK_ATTACK,
@@ -1099,9 +1210,11 @@ class PhoenixBot(AresBot):
         self._macro()
         await self._fallback_build_robo()
 
-        forces: Units = self.mediator.get_units_from_role(role=UnitRole.ATTACKING)
+        all_forces: Units = self.mediator.get_units_from_role(
+            role=UnitRole.ATTACKING
+        )
+        forces: Units = all_forces
         forces_supply: float = self.get_total_supply(forces)
-        self._micro_observers(forces)
 
         if threat := self._home_threat():
             # Split defense vs minor harass: never recall a 60-supply attacking
@@ -1128,12 +1241,19 @@ class PhoenixBot(AresBot):
             if (
                 self._commenced_attack
                 and not self._emergency
-                and forces_supply >= 38.0
+                and forces_supply >= 36.0
                 and local_home_supply <= max(8.0, 0.22 * forces_supply)
             ):
                 need_aa = any(u.is_flying for u in local_home)
+                all_flying_home = bool(local_home) and all(
+                    u.is_flying for u in local_home
+                )
                 candidates = sorted(
-                    forces,
+                    [
+                        u
+                        for u in forces
+                        if not all_flying_home or u.can_attack_air
+                    ],
                     key=lambda u: (
                         0 if (not need_aa or u.can_attack_air) else 1,
                         u.distance_to(threat),
@@ -1146,7 +1266,7 @@ class PhoenixBot(AresBot):
                     u_sup = self.calculate_supply_cost(u.type_id)
                     if (
                         def_supply < def_need
-                        and forces_supply - (def_supply + u_sup) >= 24.0
+                        and forces_supply - (def_supply + u_sup) >= 22.0
                     ):
                         def_tags.add(u.tag)
                         def_supply += u_sup
@@ -1171,8 +1291,13 @@ class PhoenixBot(AresBot):
                 # instead of marching 100% of our army back and forth.
                 ready_ths = self.townhalls.ready
                 observers = self.units(UnitID.OBSERVER)
-                obs_incoming = bool(observers) or bool(
-                    self.already_pending(UnitID.OBSERVER)
+                obs_incoming = (
+                    bool(observers)
+                    or bool(self.already_pending(UnitID.OBSERVER))
+                    or (
+                        self._need_detection
+                        and bool(self.structures(UnitID.ROBOTICSFACILITY))
+                    )
                 )
                 threat_by_th: dict[int, list[Unit]] = {}
                 if len(ready_ths) >= 2 and len(forces) >= 4:
@@ -1285,6 +1410,7 @@ class PhoenixBot(AresBot):
                             target=grp_target,
                             hold_pos=grp_hold,
                         )
+                    self._micro_observers(all_forces)
                     return
 
                 # Single-front full defense: never stand underneath unrevealed
@@ -1387,28 +1513,42 @@ class PhoenixBot(AresBot):
                         any(u.distance_to(s) < 14.5 for s in self.structures)
                         for u in local_enemy
                     )
-                    air_harassing_base = bool(local_enemy) and (
-                        all(u.is_flying for u in local_enemy)
-                        or any(
-                            u.is_flying
-                            and any(u.distance_to(th) < 20.0 for th in self.townhalls)
-                            for u in local_enemy
+                    air_harassing_base = any(
+                        u.is_flying
+                        and (
+                            any(u.distance_to(th) < 19.0 for th in self.townhalls)
+                            or any(
+                                u.distance_to(s) < 12.0
+                                for s in self.structures.ready
+                            )
                         )
+                        for u in local_enemy
+                    )
+                    static_near_threat = (
+                        self._fortified_static_supply(threat.position, 12.0)
+                        if not shelling_structures
+                        else 0.0
                     )
                     ratio_gate = 1.5 if self._emergency else 1.35
                     if (
                         not shelling_structures
                         and not air_harassing_base
                         and forces_supply
-                        < ratio_gate * max(local_enemy_supply, 4.0)
+                        < ratio_gate
+                        * max(local_enemy_supply + static_near_threat, 4.0)
                     ):
                         if (
                             self._emergency
                             and len(ready_ths) <= 1
                             and threat.distance_to(self.start_location) > 18.0
                         ):
-                            target = self.main_base_ramp.top_center
-                            hold_pos = self.main_base_ramp.top_center
+                            ramp_anchor = self.main_base_ramp.top_center.towards(
+                                self.start_location, 2.5
+                            )
+                            if not self.in_pathing_grid(ramp_anchor):
+                                ramp_anchor = self.main_base_ramp.top_center
+                            target = ramp_anchor
+                            hold_pos = ramp_anchor
                         elif (
                             ready_ths
                             and ready_ths.closest_distance_to(threat) > 11.5
@@ -1421,6 +1561,7 @@ class PhoenixBot(AresBot):
                                 target = anchor
                                 hold_pos = anchor
                 self._micro(forces, target=target, hold_pos=hold_pos)
+                self._micro_observers(all_forces)
                 return
 
         # engagement gating: simulate the fight against visible + remembered
@@ -1529,6 +1670,24 @@ class PhoenixBot(AresBot):
             and not has_tank_breakers
             and forces_supply < self._pressure_valve_supply
         )
+        atk_pos = self.attack_target
+        target_static_sup = self._fortified_static_supply(atk_pos, 18.0)
+        bypass_static = (
+            forces_supply >= self._pressure_valve_supply
+            or self.supply_used >= 180
+            or forces(UnitID.TEMPEST).amount >= 2
+        )
+        fortified_hold = (
+            target_static_sup >= 5.0
+            and not bypass_static
+            and forces_supply
+            < 1.35 * (max(sim_enemy_supply, vis_enemy_supply) + target_static_sup)
+        )
+        fortified_abort = (
+            target_static_sup >= 6.0
+            and not bypass_static
+            and forces_supply < 0.95 * (vis_enemy_supply + target_static_sup)
+        )
 
         # Lanchester deathball scaling: attacking at 23 supply is right on 2
         # bases, but streaming 25-35 supply waves on 3-4 bases into entrenched
@@ -1539,12 +1698,15 @@ class PhoenixBot(AresBot):
         effective_attack_supply = self._attack_at_supply
         effective_regroup_supply = self._regroup_below_supply
         if self._enemy_has_expanded and self.supply_used < 180:
-            if self.time >= 690.0 and len(self.townhalls) >= 4:
+            if self.time >= 660.0 and len(self.townhalls) >= 4:
                 effective_attack_supply = max(effective_attack_supply, 68.0)
                 effective_regroup_supply = max(effective_regroup_supply, 34.0)
-            elif self.time >= 510.0 and len(self.townhalls) >= 3:
-                effective_attack_supply = max(effective_attack_supply, 44.0)
-                effective_regroup_supply = max(effective_regroup_supply, 24.0)
+            elif self.time >= 480.0 and len(self.townhalls) >= 3:
+                effective_attack_supply = max(effective_attack_supply, 46.0)
+                effective_regroup_supply = max(effective_regroup_supply, 22.0)
+            elif self.time >= 390.0 and len(self.townhalls) >= 3:
+                effective_attack_supply = max(effective_attack_supply, 38.0)
+                effective_regroup_supply = max(effective_regroup_supply, 18.0)
 
         if self._commenced_attack:
             if (
@@ -1553,12 +1715,14 @@ class PhoenixBot(AresBot):
                 or shredded_retreat
                 or (blind_to_cloak and forces_supply < self._pressure_valve_supply)
                 or (siege_tank_hold and bool(enemy_army))
+                or fortified_abort
             ):
                 self._commenced_attack = False
         elif (
             not shredded_retreat
             and not blind_to_cloak
             and not siege_tank_hold
+            and not fortified_hold
             and (
                 forces_supply >= effective_attack_supply
                 or self.supply_used >= 180
@@ -1581,12 +1745,15 @@ class PhoenixBot(AresBot):
             if not self._all_in_read or self._won_the_hold():
                 self._commenced_attack = True
 
+        self._micro_observers(all_forces)
         if self._commenced_attack:
-            self._micro(forces, target=self.attack_target)
+            self._micro(forces, target=atk_pos)
         else:
             # Stage the army at our front-most ready expansion (when on 2+
             # bases outside emergency) so we guard expansions and attack
             # sooner instead of retreating all the way to the main ramp.
+            # On 1 base, rally INSIDE the high-ground plateau (towards
+            # start_location, not down the ramp towards map_center!).
             ready_th = self.townhalls.ready
             if len(ready_th) >= 2 and not self._emergency:
                 front_th = min(
@@ -1597,8 +1764,23 @@ class PhoenixBot(AresBot):
                     self.game_info.map_center, 6.0
                 )
             else:
-                rally = self.main_base_ramp.top_center.towards(
-                    self.game_info.map_center, 4.0
+                ramp_back = (
+                    4.5
+                    if self._fortified_static_supply(
+                        self.main_base_ramp.bottom_center, 22.0
+                    )
+                    >= 3.0
+                    else 2.5
+                )
+                cand_rally = self.main_base_ramp.top_center.towards(
+                    self.start_location, ramp_back
+                )
+                rally = (
+                    cand_rally
+                    if self.in_pathing_grid(cand_rally)
+                    else self.start_location.towards(
+                        self.main_base_ramp.top_center, 6.0
+                    )
                 )
             grid: np.ndarray = self.mediator.get_ground_grid
             air_grid: np.ndarray = self.mediator.get_air_grid
@@ -1935,19 +2117,27 @@ class PhoenixBot(AresBot):
         # DemsTossV2-style grinds: we sat on 28 workers making zealots while
         # they macroed to 80 probes and teched immortals.
         army_supply = self.supply_used - self.supply_workers
-        scouted_enemy = sum(
-            self.calculate_supply_cost(u.type_id)
-            for units in self.mediator.get_enemy_army_dict.values()
-            for u in units
-            if u.type_id not in WORKER_TYPES and not u.is_hallucination
+        scouted_enemy = (
+            sum(
+                self.calculate_supply_cost(u.type_id)
+                for units in self.mediator.get_enemy_army_dict.values()
+                for u in units
+                if u.type_id not in WORKER_TYPES and not u.is_hallucination
+            )
+            + self._fortified_static_supply(self.start_location, 46.0)
         )
         if self._won_the_hold() or (
             self.time >= 300.0
-            and (self._enemy_has_expanded or self.time >= 360.0)
             and len(self.townhalls.ready) >= 2
             and army_supply >= 16.0
             and army_supply >= 1.8 * max(scouted_enemy, 1.0)
-            and not self._serious_home_threat()
+            and (
+                not self._home_threat()
+                or (
+                    (self._enemy_has_expanded or self.time >= 360.0)
+                    and not self._serious_home_threat()
+                )
+            )
         ) or (
             self.time >= 240.0
             and len(self.townhalls.ready) >= 2
@@ -2060,7 +2250,19 @@ class PhoenixBot(AresBot):
         else:
             want_obs = 1 if (self.time >= 195.0 or self._emergency) else 0
         if urgent_only:
-            want_obs = min(want_obs, 2 if self._need_detection else 1)
+            imm_now = self.units(UnitID.IMMORTAL).amount + self.already_pending(
+                UnitID.IMMORTAL
+            )
+            armored_now = self._enemy_armored_light_supply()[0]
+            urgent_cap = (
+                2
+                if (
+                    self._need_detection
+                    and (imm_now >= 1 or armored_now < 8.0)
+                )
+                else 1
+            )
+            want_obs = min(want_obs, urgent_cap)
         if want_obs == 0:
             return (0, 0)
         obs_total = self.units(UnitID.OBSERVER).amount + self.already_pending(
@@ -2101,11 +2303,30 @@ class PhoenixBot(AresBot):
         if not (want_colossus or want_immortal):
             armored_ground = self._enemy_armored_light_supply()[0]
             air_sup = self._enemy_air_supply()
-            max_fallback_imm = 4 if armored_ground >= 12.0 else 2
+            emerg_stargate = (
+                self._emergency
+                and stalkers < 8
+                and any(
+                    s.type_id in (UnitID.STARGATE, UnitID.FLEETBEACON)
+                    for s in self.enemy_structures
+                )
+            )
+            max_fallback_imm = (
+                6
+                if armored_ground >= 12.0
+                else (
+                    4
+                    if armored_ground >= 6.0
+                    else (2 if (air_sup < 8.0 and not emerg_stargate) else 0)
+                )
+            )
+            sg_waiting = UnitID.VOIDRAY in comp and bool(
+                self.structures(UnitID.STARGATE).ready.idle
+            )
             if (
                 stalkers >= 6
                 and immortals < max_fallback_imm
-                and (armored_ground >= 6.0 or air_sup < 8.0)
+                and not sg_waiting
                 and self.supply_left >= 4
             ):
                 if self.can_afford(UnitID.IMMORTAL):
@@ -2113,7 +2334,7 @@ class PhoenixBot(AresBot):
                     self._robo_save_since = 0.0
                     return (0, 0)
                 if (
-                    armored_ground >= 8.0
+                    (armored_ground >= 6.0 or self.vespene >= 125)
                     and self.vespene >= 100
                     and self.time >= self._robo_save_cooldown_until
                 ):
@@ -2149,7 +2370,7 @@ class PhoenixBot(AresBot):
             and immortals / total < comp[UnitID.IMMORTAL]["proportion"]
         )
         if need_col and need_imm:
-            if light_sup >= 8.0 and colossi == 0:
+            if light_sup >= LIGHT_TRIGGER and colossi == 0:
                 target_unit = UnitID.COLOSSUS
             elif (
                 armored_sup >= 1.5 * max(light_sup, 1.0)
@@ -2174,7 +2395,7 @@ class PhoenixBot(AresBot):
             and self.structures(UnitID.ROBOTICSBAY).ready
             and immortals >= 2
             and colossi < 2
-            and light_sup >= 3.0
+            and light_sup >= LIGHT_TRIGGER
         ):
             target_unit = UnitID.COLOSSUS
         elif need_imm:
@@ -2300,16 +2521,32 @@ class PhoenixBot(AresBot):
             self._obs_nat_check_active = True
             self._last_obs_nat_check = self.time
 
-        # Anchor escort Observer to the attacking spearhead (closest unit to
-        # attack_target) rather than forces.center -- freshly warped
-        # reinforcements at home otherwise pull forces.center to the middle of
-        # the map, leaving our front line blind to DTs/Lurkers/Mines.
+        # Anchor escort Observer to the supported attacking spearhead rather than
+        # a single suicidal straggler or forces.center, and cover retreating
+        # Immortals/Colossi when cloaked/burrowed units pursue (MicroMachine 08:35).
         if forces and self._commenced_attack:
-            army_center: Point2 = cy_closest_to(
-                self.attack_target, forces
-            ).position
+            supported = [
+                f
+                for f in forces
+                if sum(1 for a in forces if a.distance_to(f) < 9.0) >= 3
+            ]
+            pool = Units(supported, self) if supported else forces
+            army_center: Point2 = cy_closest_to(self.attack_target, pool).position
         elif forces:
-            army_center = forces.center
+            robo_f = forces.of_type({UnitID.IMMORTAL, UnitID.COLOSSUS})
+            exposed_robo = (
+                max(robo_f, key=lambda r: r.distance_to(self.start_location))
+                if robo_f
+                else None
+            )
+            if (
+                exposed_robo is not None
+                and exposed_robo.distance_to(self.start_location) > 22.0
+                and any(u.distance_to(exposed_robo) < 18.0 for u in hidden)
+            ):
+                army_center = exposed_robo.position
+            else:
+                army_center = forces.center
         else:
             army_center = self.main_base_ramp.top_center
 
@@ -2324,6 +2561,17 @@ class PhoenixBot(AresBot):
                     UnitID.WIDOWMINEBURROWED,
                     UnitID.AUTOTURRET,
                 )
+            )
+        )
+        mobile_detectors = self.enemy_units.filter(
+            lambda u: not u.is_memory
+            and u.type_id
+            in (
+                UnitID.RAVEN,
+                UnitID.OBSERVER,
+                UnitID.OBSERVERSIEGEMODE,
+                UnitID.OVERSEER,
+                UnitID.OVERSEERSIEGEMODE,
             )
         )
         aa_structures = self.enemy_structures.filter(
@@ -2372,11 +2620,14 @@ class PhoenixBot(AresBot):
 
         def _hover_dest(obs: Unit, t: Unit, home_mode: bool) -> Point2:
             near_turret = any(t.distance_to(s) < 11.0 for s in aa_structures)
+            near_detector = any(
+                t.distance_to(d) < 13.0 for d in mobile_detectors
+            )
             near_aa = any(t.distance_to(u) < 12.0 for u in aa_threats)
             hover = (
-                8.5
-                if (obs.is_revealed or near_turret)
-                else (4.5 if near_aa else 2.5)
+                9.0
+                if (obs.is_revealed or near_turret or near_detector)
+                else (8.0 if near_aa else 2.5)
             )
             anchor = (
                 self.townhalls.closest_to(t).position
@@ -2392,18 +2643,32 @@ class PhoenixBot(AresBot):
             return raw
 
         for idx, obs in enumerate(observers):
+            if obs.has_buff(BuffId.LOCKON):
+                cyclones = aa_threats.of_type(UnitID.CYCLONE)
+                away = (
+                    obs.position.towards(
+                        cyclones.closest_to(obs).position, -10.0
+                    )
+                    if cyclones
+                    else self.start_location
+                )
+                obs.move(away)
+                continue
             mine_danger = any(obs.distance_to(m) < 6.2 for m in widow_mines)
             turret_danger = any(
                 obs.distance_to(s) < max(s.air_range, 7.0) + 1.5
                 for s in aa_structures
             )
-            revealed_aa_danger = obs.is_revealed and any(
+            near_mob_det = any(
+                obs.distance_to(d) < 12.5 for d in mobile_detectors
+            )
+            revealed_aa_danger = (obs.is_revealed or near_mob_det) and any(
                 obs.distance_to(u)
                 < max(
                     u.air_range,
                     7.0 if u.type_id == UnitID.CYCLONE else 5.0,
                 )
-                + 1.2
+                + 1.5
                 for u in aa_threats
             )
             if (
@@ -2576,18 +2841,39 @@ class PhoenixBot(AresBot):
         # macro-freeze losses where we floated 9-12k minerals stuck at ~45
         # supply. Emergency already force-completes on rushes; this covers
         # the non-rush stalls (macro opponents that contest our expansion).
-        defense_cyber_stalled = (
-            self._defense_opening
-            and self.time >= 95.0
+        cyber_stalled = (
+            self.time >= 90.0
             and bool(self.structures(UnitID.GATEWAY).ready)
-            and not self.structures(UnitID.CYBERNETICSCORE)
-            and not self.already_pending(UnitID.CYBERNETICSCORE)
-            and self.minerals >= 175
+            and not self.structure_present_or_pending(UnitID.CYBERNETICSCORE)
+            and (self.minerals >= 150 or self._emergency)
+        )
+        in_main_breach = any(
+            s.distance_to(self.start_location) < 26.0
+            and s.type_id
+            in (UnitID.PHOTONCANNON, UnitID.BUNKER, UnitID.PYLON)
+            for s in self.enemy_structures
+        ) or (
+            sum(
+                1
+                for u in self.enemy_units
+                if not u.is_memory
+                and u.type_id not in WORKER_TYPES
+                and u.type_id not in COMMON_UNIT_IGNORE_TYPES
+                and u.distance_to(self.start_location) < 24.0
+            )
+            >= 2
+        )
+        emergency_handoff = (
+            self._emergency
+            and not self._defense_opening
+            and in_main_breach
+            and bool(self.structure_present_or_pending(UnitID.CYBERNETICSCORE))
         )
         if not self.build_order_runner.build_completed and (
             self.time > BUILD_ORDER_DEADLINE
             or self.supply_used >= BUILD_ORDER_SUPPLY_CAP
-            or defense_cyber_stalled
+            or cyber_stalled
+            or emergency_handoff
         ):
             logger.warning(
                 f"{self.time_formatted} build-order watchdog: forcing "
@@ -2602,7 +2888,9 @@ class PhoenixBot(AresBot):
         # starves the gas-heavy immortal/colossus comp. Disable vespene_boost
         # (broken in ares for Assimilators when workers_per_gas == 2) and
         # tighten flee thresholds so Probes pull out before Banshee 2-shots.
-        workers_per_gas = 2 if self.vespene > 800 else 3
+        workers_per_gas = (
+            1 if self.vespene > 1100 else (2 if self.vespene > 650 else 3)
+        )
         self.register_behavior(
             Mining(
                 workers_per_gas=workers_per_gas,
@@ -2616,12 +2904,18 @@ class PhoenixBot(AresBot):
         self._repair_unpowered_building_targets(prod_base)
         macro_plan: MacroPlan = MacroPlan()
         robo_u_g = 0
+        enemy_cannons_near_home = any(
+            s.type_id == UnitID.PHOTONCANNON
+            and s.distance_to(self.start_location) < 42.0
+            for s in self.enemy_structures
+        )
         if self.build_order_runner.build_completed:
             if self._emergency:
                 # rush defense: gateway units + batteries, plus Immortals once
                 # an emergency Robo completes vs armored 1-base armies
-                # (Stalkers, Marauders, Roaches, Tanks). Never build Zealots
-                # vs flyers (kas 22-Mutalisk loss built 16 Zealots in emergency).
+                # (Stalkers, Marauders, Roaches, Tanks) or Cannon contains.
+                # Never build Zealots vs flyers or Photon Cannons once CyberCore
+                # is ready.
                 emerg_air = self._enemy_air_supply()
                 emerg_armored = self._enemy_armored_light_supply()[0]
                 emerg_stalkers = (
@@ -2634,21 +2928,20 @@ class PhoenixBot(AresBot):
                 enemy_marauders = len(
                     self.mediator.get_enemy_army_dict[UnitID.MARAUDER]
                 )
-                if emerg_air >= 4.0 and (
-                    emerg_air >= emerg_armored or emerg_stalkers < 6
-                ):
+                enemy_has_stargate = any(
+                    s.type_id in (UnitID.STARGATE, UnitID.FLEETBEACON)
+                    for s in self.enemy_structures
+                )
+                if (
+                    emerg_air >= 4.0
+                    or (enemy_has_stargate and emerg_armored < 8.0)
+                ) and (emerg_air >= emerg_armored or emerg_stalkers < 8):
                     comp = ARMY_COMP
-                elif (
-                    self.structures(UnitID.ROBOTICSFACILITY).ready
-                    and emerg_armored >= 6.0
+                elif self.structures(UnitID.ROBOTICSFACILITY).ready and (
+                    emerg_armored >= 6.0 or enemy_cannons_near_home
                 ):
                     comp = IMMORTAL_COMP
                 else:
-                    # Uncharged Zealots get kited by Terran Marines/Reapers/
-                    # Hellions, vaporized by Widow Mines, and trade 1:1 into
-                    # proxy Zealot rushes — EXCEPT against Marauder rushes
-                    # (>=2 Marauders), where Armored Stalkers get 3-shot and
-                    # gas-starved while Light 0-gas Zealots tank and shred them.
                     comp = (
                         ARMY_COMP
                         if (
@@ -2658,12 +2951,15 @@ class PhoenixBot(AresBot):
                                 and enemy_marauders < 2
                             )
                             or (
-                                self.enemy_race == Race.Protoss
-                                and self.structures(
-                                    UnitID.CYBERNETICSCORE
-                                ).ready
-                                and enemy_zealots >= 4
-                                and self.time < 300.0
+                                self.structures(UnitID.CYBERNETICSCORE).ready
+                                and (
+                                    enemy_cannons_near_home
+                                    or (
+                                        self.enemy_race == Race.Protoss
+                                        and enemy_zealots >= 2
+                                        and self.time < 300.0
+                                    )
+                                )
                             )
                         )
                         else self._emergency_comp
@@ -2748,12 +3044,21 @@ class PhoenixBot(AresBot):
                         and self._enemy_armored_light_supply()[0] >= 4.0
                     )
                     or (
+                        enemy_cannons_near_home
+                        and gates_total >= 2
+                        and emerg_army_supply >= 4.0
+                        and self.vespene >= 100
+                    )
+                    or (
                         self.time >= 195.0
                         and len(self.townhalls) >= 2
                         and emerg_army_supply >= 4.0
                         and self.enemy_race
                         in (Race.Terran, Race.Protoss, Race.Random)
-                        and not self._serious_home_threat()
+                        and (
+                            not self._serious_home_threat()
+                            or (gates_total >= 2 and self.vespene >= 175)
+                        )
                     )
                 )
             )
@@ -2812,14 +3117,20 @@ class PhoenixBot(AresBot):
             # across Detection -> Power Units -> Expansion -> Core Tech -> Gateways
             # instead of 9 overlapping saving_for_* flags stalling Probes/Nexuses/Robos.
             obs_m, obs_g = self._train_observers(urgent_only=True)
-            robo_u_m, robo_u_g = (
-                (0, 0) if obs_m else self._train_robo_units(comp)
-            )
-            sg_u_m, sg_u_g = (
-                (0, 0)
-                if (obs_m or robo_u_m)
-                else self._train_stargate_units(comp)
-            )
+            if UnitID.VOIDRAY in comp:
+                sg_u_m, sg_u_g = (
+                    (0, 0) if obs_m else self._train_stargate_units(comp)
+                )
+                robo_u_m, robo_u_g = (
+                    (0, 0)
+                    if (obs_m or sg_u_m)
+                    else self._train_robo_units(comp)
+                )
+            else:
+                robo_u_m, robo_u_g = (
+                    (0, 0) if obs_m else self._train_robo_units(comp)
+                )
+                sg_u_m, sg_u_g = (0, 0)
             if not (obs_m or robo_u_m or sg_u_m):
                 self._train_observers(urgent_only=False)
 
@@ -2861,28 +3172,37 @@ class PhoenixBot(AresBot):
                 reserve_g = max(reserve_g, 100)
 
             home_threat_pos = self._home_threat()
+            static_contain_sup = self._fortified_static_supply(
+                self.start_location, 42.0
+            )
             home_threat_supply = (
-                sum(
-                    self.calculate_supply_cost(u.type_id)
-                    for u in self.enemy_units
-                    if not u.is_memory
-                    and not u.is_hallucination
-                    and u.type_id not in WORKER_TYPES
-                    and u.type_id not in COMMON_UNIT_IGNORE_TYPES
-                    and any(u.distance_to(th) < 22.0 for th in self.townhalls)
+                (
+                    sum(
+                        self.calculate_supply_cost(u.type_id)
+                        for u in self.enemy_units
+                        if not u.is_memory
+                        and not u.is_hallucination
+                        and u.type_id not in WORKER_TYPES
+                        and u.type_id not in COMMON_UNIT_IGNORE_TYPES
+                        and any(
+                            u.distance_to(th) < 22.0 for th in self.townhalls
+                        )
+                    )
+                    if home_threat_pos is not None
+                    else 0.0
                 )
-                if home_threat_pos is not None
-                else 0.0
+                + static_contain_sup
             )
             posthold_expand = (
                 (self._emergency or self._all_in_read)
+                and static_contain_sup < 6.0
                 and (
                     self._won_the_hold()
                     or (
                         self.time >= 360.0
                         and emerg_army_supply >= 14.0
                         and (
-                            home_threat_pos is None
+                            (home_threat_pos is None and static_contain_sup == 0.0)
                             or (
                                 emerg_army_supply >= 16.0
                                 and home_threat_supply < 0.35 * emerg_army_supply
@@ -2908,15 +3228,27 @@ class PhoenixBot(AresBot):
                     and self.minerals < 225
                 )
                 ramp_top = self.main_base_ramp.top_center
-                has_ramp_battery = any(
-                    s.distance_to(ramp_top) < 9.0
-                    or s.distance_to(self.start_location) < 16.0
+                ramp_batteries = sum(
+                    1
                     for s in self.structures(UnitID.SHIELDBATTERY)
+                    if s.distance_to(ramp_top) < 10.0
+                    or s.distance_to(self.start_location) < 17.0
+                )
+                want_ramp_batteries = (
+                    2
+                    if (
+                        (
+                            enemy_cannons_near_home
+                            or self._enemy_air_supply() >= 4.0
+                        )
+                        and emerg_army_supply >= 6.0
+                    )
+                    else 1
                 )
                 if (
                     len(self.townhalls.ready) <= 1
                     and self.structures(UnitID.CYBERNETICSCORE).ready
-                    and not has_ramp_battery
+                    and ramp_batteries < want_ramp_batteries
                     and not self.already_pending(UnitID.SHIELDBATTERY)
                     and not self.not_started_but_in_building_tracker(
                         UnitID.SHIELDBATTERY
@@ -2943,9 +3275,35 @@ class PhoenixBot(AresBot):
                             production=has_prod_3x3,
                         )
                     )
-                    if not self._home_threat():
+                    if not self._home_threat() or (
+                        emerg_army_supply >= 4.0
+                        and gates_total >= 2
+                        and self.vespene >= 175
+                    ):
                         reserve_m = max(reserve_m, 175)
                         reserve_g = max(reserve_g, 100)
+                elif (
+                    self.time >= 260.0
+                    and gates_total >= 3
+                    and emerg_army_supply >= 14.0
+                    and bool(self.structures(UnitID.ROBOTICSFACILITY))
+                    and not self.structure_present_or_pending(
+                        UnitID.TWILIGHTCOUNCIL
+                    )
+                    and not self.not_started_but_in_building_tracker(
+                        UnitID.TWILIGHTCOUNCIL
+                    )
+                    and self.minerals - reserve_m >= 150
+                    and self.vespene - reserve_g >= 100
+                ):
+                    macro_plan.add(
+                        BuildStructure(
+                            base_location=prod_base,
+                            structure_id=UnitID.TWILIGHTCOUNCIL,
+                            to_count=1,
+                            production=has_prod_3x3,
+                        )
+                    )
 
                 free_m = self.minerals - reserve_m
                 free_g = self.vespene - reserve_g
@@ -3148,12 +3506,25 @@ class PhoenixBot(AresBot):
                     and self.vespene >= 250
                     and len(self.townhalls) >= 2
                 )
-                if need_expand and not (urgent_first_robo or urgent_robo_bay):
+                urgent_cap_air = self._seen_capital_air and (
+                    not self.structure_present_or_pending(UnitID.STARGATE)
+                    or (
+                        bool(self.structures(UnitID.STARGATE).ready)
+                        and len(self.townhalls) >= 3
+                        and not self.structure_present_or_pending(
+                            UnitID.FLEETBEACON
+                        )
+                    )
+                )
+                urgent_tech = (
+                    urgent_first_robo or urgent_robo_bay or urgent_cap_air
+                )
+                if need_expand and not urgent_tech:
                     reserve_m = max(reserve_m, 400)
 
                 # Tier 4: Core tech structures & critical upgrades.
                 if (
-                    (not need_expand or urgent_first_robo or urgent_robo_bay)
+                    (not need_expand or urgent_tech)
                     and not self._all_in_read
                     and (not self._serious_home_threat() or army_supply >= 16.0)
                     and army_supply
@@ -3167,6 +3538,13 @@ class PhoenixBot(AresBot):
                     )
                     and self.structures(UnitID.CYBERNETICSCORE).ready
                 ):
+                    sgs_now = self.structures(UnitID.STARGATE).amount
+                    pend_sgs = self.already_pending(UnitID.STARGATE)
+                    target_cap_sgs = (
+                        3
+                        if (len(self.townhalls) >= 4 and self.vespene >= 250)
+                        else 2
+                    )
                     if want_robo and not self.structures(
                         UnitID.ROBOTICSFACILITY
                     ):
@@ -3182,38 +3560,9 @@ class PhoenixBot(AresBot):
                             reserve_m = max(reserve_m, 175)
                             reserve_g = max(reserve_g, 100)
                     elif (
-                        UnitID.COLOSSUS in comp
-                        and self.structures(UnitID.ROBOTICSFACILITY).ready
-                        and not self.structures(UnitID.ROBOTICSBAY)
-                    ):
-                        macro_plan.add(
-                            BuildStructure(
-                                base_location=prod_base,
-                                structure_id=UnitID.ROBOTICSBAY,
-                                to_count=1,
-                                production=has_prod_3x3,
-                            )
-                        )
-                        if can_pause_for_tech and self.vespene >= 75:
-                            reserve_m = max(reserve_m, 175)
-                            reserve_g = max(reserve_g, 150)
-                    elif (
-                        UnitID.COLOSSUS in comp
-                        and can_pause_for_tech
-                        and self.structures(UnitID.ROBOTICSBAY).ready.idle
-                        and UpgradeId.EXTENDEDTHERMALLANCE
-                        not in self.state.upgrades
-                        and not self.already_pending_upgrade(
-                            UpgradeId.EXTENDEDTHERMALLANCE
-                        )
-                        and self.vespene >= 100
-                    ):
-                        reserve_m = max(reserve_m, 150)
-                        reserve_g = max(reserve_g, 150)
-                    elif (
                         UnitID.VOIDRAY in comp
                         and not self.structures(UnitID.STARGATE)
-                        and not self.already_pending(UnitID.STARGATE)
+                        and not pend_sgs
                         and not self.not_started_but_in_building_tracker(
                             UnitID.STARGATE
                         )
@@ -3251,7 +3600,66 @@ class PhoenixBot(AresBot):
                             reserve_m = max(reserve_m, 300)
                             reserve_g = max(reserve_g, 200)
                     elif (
-                        self.time >= 300.0
+                        UnitID.VOIDRAY in comp
+                        and len(self.townhalls) >= 3
+                        and (
+                            not self._seen_capital_air
+                            or self.structure_present_or_pending(
+                                UnitID.FLEETBEACON
+                            )
+                        )
+                        and sgs_now + pend_sgs < target_cap_sgs
+                        and pend_sgs == 0
+                        and not self.not_started_but_in_building_tracker(
+                            UnitID.STARGATE
+                        )
+                        and self.vespene >= 150
+                    ):
+                        macro_plan.add(
+                            BuildStructure(
+                                base_location=prod_base,
+                                structure_id=UnitID.STARGATE,
+                                production=has_prod_3x3,
+                            )
+                        )
+                        if can_pause_for_tech:
+                            reserve_m = max(reserve_m, 175)
+                            reserve_g = max(reserve_g, 150)
+                    elif (
+                        UnitID.COLOSSUS in comp
+                        and self.structures(UnitID.ROBOTICSFACILITY).ready
+                        and not self.structures(UnitID.ROBOTICSBAY)
+                    ):
+                        macro_plan.add(
+                            BuildStructure(
+                                base_location=prod_base,
+                                structure_id=UnitID.ROBOTICSBAY,
+                                to_count=1,
+                                production=has_prod_3x3,
+                            )
+                        )
+                        if can_pause_for_tech and self.vespene >= 75:
+                            reserve_m = max(reserve_m, 175)
+                            reserve_g = max(reserve_g, 150)
+                    elif (
+                        UnitID.COLOSSUS in comp
+                        and can_pause_for_tech
+                        and self.structures(UnitID.ROBOTICSBAY).ready.idle
+                        and UpgradeId.EXTENDEDTHERMALLANCE
+                        not in self.state.upgrades
+                        and not self.already_pending_upgrade(
+                            UpgradeId.EXTENDEDTHERMALLANCE
+                        )
+                        and self.vespene >= 100
+                    ):
+                        reserve_m = max(reserve_m, 150)
+                        reserve_g = max(reserve_g, 150)
+
+                    # Decoupled TwilightCouncil (04:20+): never let RoboBay or
+                    # Stargate elif branches delay Blink -> Charge to 09:25+.
+                    if (
+                        not need_expand
+                        and self.time >= 260.0
                         and len(self.townhalls.ready) >= 2
                         and bool(self.structures(UnitID.ROBOTICSFACILITY))
                         and not self.structures(UnitID.TWILIGHTCOUNCIL)
@@ -3260,9 +3668,8 @@ class PhoenixBot(AresBot):
                             UnitID.TWILIGHTCOUNCIL
                         )
                         and not self._serious_home_threat()
-                        and army_supply >= 12.0
-                        and self.vespene >= 150
-                        and self.minerals - reserve_m >= 150
+                        and army_supply >= 10.0
+                        and self.vespene >= 100
                     ):
                         macro_plan.add(
                             BuildStructure(
@@ -3272,6 +3679,67 @@ class PhoenixBot(AresBot):
                                 production=False,
                             )
                         )
+                        if reserve_m == 0 and can_pause_for_tech:
+                            reserve_m = 150
+                            reserve_g = max(reserve_g, 100)
+
+                    # Gas-floating 2nd/3rd RoboticsFacility reservation: placing
+                    # Robo #2 only after SpawnController starved minerals every
+                    # warp-in cycle and stranded us on 1 Robo with 600-866 gas
+                    # (DemsToss, Mr.Moustache, MicroMachine).
+                    want_multi_robo = (
+                        UnitID.IMMORTAL in comp
+                        or UnitID.COLOSSUS in comp
+                        or (
+                            self._enemy_armored_light_supply()[0] >= 10.0
+                            and self._enemy_air_supply() < 16.0
+                        )
+                    )
+                    robos_now = self.structures(UnitID.ROBOTICSFACILITY).amount
+                    pend_robos = self.already_pending(UnitID.ROBOTICSFACILITY)
+                    target_robos = 1
+                    if (
+                        len(self.townhalls.ready) >= 2
+                        and (self.time >= 345.0 or len(self.townhalls) >= 3)
+                        and (army_supply >= 18.0 or self.vespene >= 300)
+                    ):
+                        target_robos = 2
+                    if len(self.townhalls) >= 3 and (
+                        army_supply >= 44.0 or self.vespene >= 500
+                    ):
+                        target_robos = 3
+                    if (
+                        not need_expand
+                        and want_multi_robo
+                        and robos_now >= 1
+                        and robos_now + pend_robos < target_robos
+                        and pend_robos == 0
+                        and not self.not_started_but_in_building_tracker(
+                            UnitID.ROBOTICSFACILITY
+                        )
+                        and not self._serious_home_threat()
+                        and (
+                            self.vespene >= 275
+                            or (
+                                self.vespene >= 125
+                                and self.minerals - reserve_m >= 325
+                            )
+                        )
+                    ):
+                        macro_plan.add(
+                            BuildStructure(
+                                base_location=prod_base,
+                                structure_id=UnitID.ROBOTICSFACILITY,
+                                production=has_prod_3x3,
+                            )
+                        )
+                        if (
+                            self.vespene >= 275
+                            and reserve_m == 0
+                            and can_pause_for_tech
+                        ):
+                            reserve_m = 175
+                            reserve_g = max(reserve_g, 100)
 
                 idle_twi = self.structures(UnitID.TWILIGHTCOUNCIL).ready.idle
                 need_blink = (
@@ -3447,7 +3915,15 @@ class PhoenixBot(AresBot):
                     free_m >= 275
                     and UnitID.ZEALOT in spawn_comp
                     and (
-                        free_m >= 600
+                        (
+                            free_m >= 600
+                            and len(
+                                self.mediator.get_enemy_army_dict[
+                                    UnitID.COLOSSUS
+                                ]
+                            )
+                            < 2
+                        )
                         or self.units(UnitID.ZEALOT).amount
                         <= self.units(UnitID.STALKER).amount
                     )
@@ -3481,53 +3957,6 @@ class PhoenixBot(AresBot):
                             BuildStructure(
                                 base_location=prod_base,
                                 structure_id=UnitID.GATEWAY,
-                                production=has_prod_3x3,
-                            )
-                        )
-                if (
-                    free_m >= 175
-                    and free_g >= 125
-                    and (UnitID.IMMORTAL in comp or UnitID.COLOSSUS in comp)
-                    and self.structures(UnitID.CYBERNETICSCORE).ready
-                    and not self.not_started_but_in_building_tracker(
-                        UnitID.ROBOTICSFACILITY
-                    )
-                ):
-                    robos = self.structures(UnitID.ROBOTICSFACILITY).amount
-                    pending_robos = self.already_pending(UnitID.ROBOTICSFACILITY)
-                    target_robos = 1
-                    if (
-                        len(self.townhalls) >= 2
-                        and (self.time >= 345.0 or len(self.townhalls) >= 3)
-                        and (army_supply >= 18.0 or self.vespene >= 300)
-                    ):
-                        target_robos = 2
-                    if len(self.townhalls) >= 3 and (
-                        army_supply >= 44.0 or self.vespene >= 500
-                    ):
-                        target_robos = 3
-                    if robos + pending_robos < target_robos and pending_robos == 0:
-                        macro_plan.add(
-                            BuildStructure(
-                                base_location=prod_base,
-                                structure_id=UnitID.ROBOTICSFACILITY,
-                                production=has_prod_3x3,
-                            )
-                        )
-                if (
-                    free_m >= 175
-                    and free_g >= 150
-                    and UnitID.VOIDRAY in comp
-                    and self.structures(UnitID.CYBERNETICSCORE).ready
-                ):
-                    sgs = self.structures(UnitID.STARGATE).amount
-                    pending_sgs = self.already_pending(UnitID.STARGATE)
-                    target_sgs = min(3, max(1, len(self.townhalls) - 1))
-                    if sgs + pending_sgs < target_sgs and pending_sgs == 0:
-                        macro_plan.add(
-                            BuildStructure(
-                                base_location=prod_base,
-                                structure_id=UnitID.STARGATE,
                                 production=has_prod_3x3,
                             )
                         )
@@ -3592,7 +4021,15 @@ class PhoenixBot(AresBot):
                 ):
                     macro_plan.add(GasBuildingController(to_count=gas_cap))
         else:
-            macro_plan.add(SpawnController(ARMY_COMP))
+            fallback_comp = (
+                EMERGENCY_COMP
+                if (
+                    self._emergency
+                    and not self.structures(UnitID.CYBERNETICSCORE).ready
+                )
+                else ARMY_COMP
+            )
+            macro_plan.add(SpawnController(fallback_comp))
         self._research_warpgate()
         self._research_thermal_lance()
         if robo_u_g == 0 or self.vespene - robo_u_g >= 150:
@@ -3696,7 +4133,7 @@ class PhoenixBot(AresBot):
             enemy_army = self.mediator.get_enemy_army_dict
             heavy_anti_armored_ground = (
                 len(self.townhalls) >= 2
-                and self._enemy_air_supply() < 9.0
+                and self._enemy_air_supply() < 12.0
                 and (
                     len(enemy_army[UnitID.MARAUDER]) >= 4
                     or (
@@ -3814,6 +4251,9 @@ class PhoenixBot(AresBot):
         target: Point2,
         hold_pos: Optional[Point2] = None,
     ) -> None:
+        defending_home: bool = bool(self._home_threat()) and any(
+            target.distance_to(th) < 35.0 for th in self.townhalls
+        )
         near_enemy: dict[int, Units] = self.mediator.get_units_in_range(
             start_points=forces,
             distances=15,
@@ -3843,6 +4283,27 @@ class PhoenixBot(AresBot):
             )
             else None
         )
+        outside_ready_static: list[Unit] = (
+            [
+                s
+                for s in self.enemy_structures
+                if s.build_progress >= 0.9
+                and s.type_id
+                in (
+                    UnitID.PHOTONCANNON,
+                    UnitID.BUNKER,
+                    UnitID.PLANETARYFORTRESS,
+                    UnitID.SPINECRAWLER,
+                )
+                and all(s.distance_to(th) > 15.0 for th in self.townhalls)
+                and all(
+                    s.distance_to(own_s) > 8.2
+                    for own_s in self.structures.ready
+                )
+            ]
+            if not self._commenced_attack
+            else []
+        )
 
         for unit in forces:
             maneuver: CombatManeuver = CombatManeuver()
@@ -3865,19 +4326,49 @@ class PhoenixBot(AresBot):
             unrevealed_threats: Units = only_enemy_units.filter(
                 lambda u: (u.is_cloaked or u.is_burrowed) and not u.is_revealed
             )
+            threatening_static: list[Unit] = (
+                [
+                    rs
+                    for rs in outside_ready_static
+                    if (
+                        rs.type_id in (UnitID.PHOTONCANNON, UnitID.BUNKER)
+                        if unit.is_flying
+                        else True
+                    )
+                ]
+                if (outside_ready_static and unit.type_id != UnitID.TEMPEST)
+                else []
+            )
 
             if all_close:
                 # Prismatic Alignment Void Ray peel-back (Arpy / sharpy losses):
-                # aligned Void Rays deal +6 bonus vs Armored (44 DPS) while
-                # slowed to 2.62 speed vs Stalker 4.13. Kite out of the beam
-                # until Alignment expires, then re-engage on its 43s cooldown.
+                # kite out of the +6-vs-Armored beam in open field, EXCEPT when
+                # defending inside our own base/structures, backed by a charged
+                # Shield Battery, or outnumbering Void Rays >=3:1 with Stalkers
+                # (running into base corners let 1 Void Ray kill CyberCore & 10
+                # Stalkers for 0 shots in who).
                 if unit.is_armored and attackable_units:
                     aligned_vrs = attackable_units.filter(
                         lambda u: u.type_id == UnitID.VOIDRAY
                         and u.has_buff(BuffId.VOIDRAYSWARMDAMAGEBOOST)
                         and u.distance_to(unit) < 8.5
                     )
-                    if aligned_vrs:
+                    if (
+                        aligned_vrs
+                        and forces(UnitID.STALKER).amount < 3 * len(aligned_vrs)
+                        and not any(
+                            any(v.distance_to(th) < 22.0 for th in self.townhalls)
+                            or any(
+                                v.distance_to(s) < 9.5
+                                for s in self.structures.ready
+                            )
+                            for v in aligned_vrs
+                        )
+                        and not any(
+                            unit.distance_to(b) < 7.0 and b.energy >= 20
+                            for b in self.structures(UnitID.SHIELDBATTERY).ready
+                        )
+                    ):
                         safe: Point2 = self.mediator.find_closest_safe_spot(
                             from_pos=unit.position, grid=grid
                         )
@@ -3920,6 +4411,7 @@ class PhoenixBot(AresBot):
                             for u in in_attack_range
                             if u.type_id
                             in (
+                                UnitID.COLOSSUS,
                                 UnitID.LURKERMPBURROWED,
                                 UnitID.SIEGETANKSIEGED,
                                 UnitID.LIBERATORAG,
@@ -3944,6 +4436,7 @@ class PhoenixBot(AresBot):
                             for u in in_attack_range
                             if u.type_id
                             in (
+                                UnitID.VOIDRAY,
                                 UnitID.RAVEN,
                                 UnitID.VIPER,
                                 UnitID.BANSHEE,
@@ -3956,7 +4449,8 @@ class PhoenixBot(AresBot):
                         if (
                             not caps_in_range
                             and not siege_in_range
-                            and unit.type_id == UnitID.STALKER
+                            and unit.type_id
+                            in (UnitID.STALKER, UnitID.VOIDRAY, UnitID.TEMPEST)
                         )
                         else []
                     )
@@ -3988,6 +4482,7 @@ class PhoenixBot(AresBot):
                                     0
                                     if u.type_id
                                     in (
+                                        UnitID.VOIDRAY,
                                         UnitID.RAVEN,
                                         UnitID.VIPER,
                                         UnitID.BANSHEE,
@@ -4023,11 +4518,51 @@ class PhoenixBot(AresBot):
                 # _ground_engage_pos for flyers so Stalkers walk up to mineral
                 # lines / cliff edges to kill Banshees/Oracles while ignoring
                 # unreachable flyers deep in void space.
+                wep_range = max(unit.ground_range, unit.air_range)
                 reachable_units: Units = attackable_units.filter(
                     lambda u: (
                         unit.can_attack_air
                         if u.is_flying
                         else unit.can_attack_ground
+                    )
+                    and (
+                        u.distance_to(unit)
+                        <= wep_range + unit.radius + u.radius + 0.5
+                        or (
+                            (
+                                not defending_home
+                                or u.distance_to(target) <= 16.0
+                                or any(
+                                    u.distance_to(th) <= 22.0
+                                    for th in self.townhalls
+                                )
+                            )
+                            and not (
+                                u.type_id in (UnitID.HELLION, UnitID.REAPER)
+                                and u.distance_to(target) > 24.0
+                                and all(
+                                    u.distance_to(th) > 24.0
+                                    for th in self.townhalls
+                                )
+                            )
+                            and (
+                                not threatening_static
+                                or all(
+                                    u.position.towards(
+                                        unit.position,
+                                        min(
+                                            u.distance_to(unit),
+                                            wep_range
+                                            + unit.radius
+                                            + u.radius
+                                            - 0.2,
+                                        ),
+                                    ).distance_to(rs)
+                                    >= 8.9
+                                    for rs in threatening_static
+                                )
+                            )
+                        )
                     )
                     and (
                         (not u.is_flying)
@@ -4045,13 +4580,58 @@ class PhoenixBot(AresBot):
                         is not None
                     )
                 )
+                ready_enemy_cannons = (
+                    [
+                        s
+                        for s in all_close
+                        if s.build_progress >= 1.0
+                        and s.type_id
+                        in (
+                            UnitID.PHOTONCANNON,
+                            UnitID.BUNKER,
+                            UnitID.PLANETARYFORTRESS,
+                        )
+                    ]
+                    if (
+                        unit.type_id == UnitID.ZEALOT
+                        and UpgradeId.CHARGE not in self.state.upgrades
+                        and len(forces) < 8
+                    )
+                    else []
+                )
                 structures_close: Units = all_close.filter(
                     lambda u: u.type_id in ALL_STRUCTURES
                     and u.type_id != UnitID.AUTOTURRET
                     and (
+                        not defending_home
+                        or u.distance_to(target) <= 18.0
+                        or any(
+                            u.distance_to(th) <= 24.0 for th in self.townhalls
+                        )
+                    )
+                    and (
                         unit.can_attack_air
                         if u.is_flying
                         else unit.can_attack_ground
+                    )
+                    and all(
+                        u.distance_to(rc) > 7.5 for rc in ready_enemy_cannons
+                    )
+                    and (
+                        not threatening_static
+                        or u.distance_to(unit)
+                        <= wep_range + unit.radius + u.radius + 0.3
+                        or all(
+                            u.position.towards(
+                                unit.position,
+                                min(
+                                    u.distance_to(unit),
+                                    wep_range + unit.radius + u.radius - 0.2,
+                                ),
+                            ).distance_to(rs)
+                            >= 8.9
+                            for rs in threatening_static
+                        )
                     )
                 )
                 if reachable_units:
@@ -4060,6 +4640,21 @@ class PhoenixBot(AresBot):
                             u
                             for u in reachable_units
                             if u.type_id in CAPITAL_AIR_TYPES
+                            and (
+                                unit.is_flying
+                                or u.distance_to(unit) <= 8.5
+                                or sum(
+                                    1
+                                    for e in only_enemy_units
+                                    if e.type_id
+                                    in (
+                                        UnitID.SIEGETANKSIEGED,
+                                        UnitID.LURKERMPBURROWED,
+                                    )
+                                    and e.distance_to(u) < 12.5
+                                )
+                                < 2
+                            )
                         ]
                         if unit.type_id
                         in (UnitID.STALKER, UnitID.VOIDRAY, UnitID.TEMPEST)
@@ -4069,7 +4664,8 @@ class PhoenixBot(AresBot):
                         [
                             u
                             for u in reachable_units
-                            if u.type_id in (UnitID.BANSHEE, UnitID.ORACLE)
+                            if u.type_id
+                            in (UnitID.VOIDRAY, UnitID.BANSHEE, UnitID.ORACLE)
                             and any(
                                 u.distance_to(th) < 24.0
                                 for th in self.townhalls
@@ -4092,8 +4688,8 @@ class PhoenixBot(AresBot):
                     enemy_target = cy_pick_enemy_target(structures_close)
                 else:
                     # Only unattackable flyers, unrevealed cloaked threats, or
-                    # out-of-range void flyers remain: pull ground-only units
-                    # back to safety if air-to-ground raiders are hitting them.
+                    # out-of-range static-covered enemies remain: pull back out
+                    # of outside Cannon/Bunker range or air harass.
                     exposed_to_air = (
                         not unit.can_attack_air
                         and any(
@@ -4121,12 +4717,25 @@ class PhoenixBot(AresBot):
                     ):
                         maneuver.add(KeepUnitSafe(unit=unit, grid=grid))
                     else:
+                        safe_dest = target
+                        if threatening_static and any(
+                            target.distance_to(rs) < 9.0
+                            for rs in threatening_static
+                        ):
+                            safe_dest = (
+                                self.main_base_ramp.top_center.towards(
+                                    self.start_location, 3.0
+                                )
+                                if len(self.townhalls.ready) <= 1
+                                else self.start_location
+                            )
                         maneuver.add(
                             PathUnitToTarget(
-                                unit=unit, grid=clean_grid, target=target
+                                unit=unit, grid=clean_grid, target=safe_dest
                             )
                         )
-                        maneuver.add(AMove(unit=unit, target=target))
+                        if safe_dest == target:
+                            maneuver.add(AMove(unit=unit, target=safe_dest))
                     self.register_behavior(maneuver)
                     continue
                 # Ramp-hold leash (Thssprtssbt loss): never march down our own
@@ -4449,6 +5058,23 @@ class PhoenixBot(AresBot):
                         move_target = front_ground.position.towards(
                             target, 2.0
                         )
+                elif (
+                    hold_pos is None
+                    and unit.type_id in (UnitID.IMMORTAL, UnitID.COLOSSUS)
+                    and (
+                        aa_forces := forces.of_type(
+                            {UnitID.STALKER, UnitID.VOIDRAY, UnitID.TEMPEST}
+                        )
+                    )
+                ):
+                    front_aa = cy_closest_to(target, aa_forces)
+                    nearest_aa = cy_closest_to(unit.position, aa_forces)
+                    if (
+                        unit.distance_to(target) + 6.0
+                        < front_aa.distance_to(target)
+                        and unit.distance_to(nearest_aa) > 10.0
+                    ):
+                        move_target = nearest_aa.position
                 elif (
                     front_robo is not None
                     and unit.type_id in (UnitID.STALKER, UnitID.ZEALOT)
