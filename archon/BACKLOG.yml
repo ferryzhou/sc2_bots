@@ -140,7 +140,14 @@ tasks:
     benchmark: "archon/verify.py --gate 1 && sparring/vs_archon.py --bot macroterran"
     goal: "Fix ares.SpawnController break deadlock caused by randomized set ordering + permanent 0-count morphed HighTemplar deficit (L022)."
     status: done
-    result: "Gate 1 48/48 OK; macroterran Victory 608.2s (4 Nexus, 13 Gates, 2 Robos, 21 Zealots, 16 Stalkers, 5 Colossi, 3 Immortals, 5 Archons — 5x army vs Sprint 6)"
+    result: "Gate 1 48/48 OK; macroterran Victory 608.2s; Online #5166519 BEAT lishimin (WIN 14.6m) & doubled army vs LoveBuzz (2400 vs 1100 @08:00)"
+
+  - id: MACRO-COLOSSUS-L023-ARCHON-GATE2
+    owner_file: archon/bot/macro.py
+    benchmark: "archon/verify.py --gate 1 && micro_arena/runner.py --skill archon && sparring/vs_archon.py --bot macroterran"
+    goal: "Add direct priority Colossus Robo training + 2s mineral reservation (L023) and add Gate 2 Micro Arena scenarios for ArchonSkill (archon.yml)."
+    status: done
+    result: "Gate 1 49/49 OK; Gate 2 archon 97.03 (100% win/surv, all 7/7 skills & 17/17 scenarios at 100% win); Gate 3 macroterran Victory 590.6s (fastest ever: 6 Colossi popping 05:32..08:52 + 4 Archons + 22 Zealots, max gas 631)"
 
 
 

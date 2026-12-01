@@ -167,7 +167,8 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         # L007: throttle to 1 Observer so Robo production stays focused on Immortals
         want_observers = 1
     else:
-        want_observers = 2 if t >= 300.0 else 1
+        # L023: Keep 1 Observer until 07:00 unless cloak/lurker is scouted so Robo trains Colossi
+        want_observers = 2 if t >= 420.0 else 1
     if target_robos == 0:
         want_observers = 0
 

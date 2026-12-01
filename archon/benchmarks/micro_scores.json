@@ -149,8 +149,29 @@
           "rounds": 3
         }
       }
+    },
+    "archon": {
+      "composite_score": 97.03,
+      "scenarios": {
+        "archons_vs_zerglings_hydras": {
+          "score": 100.0,
+          "win_pct": 100.0,
+          "survival_pct": 100.0,
+          "killed_pct": 100.0,
+          "trade_ratio": 30.0,
+          "rounds": 3
+        },
+        "archons_vs_marines_medivacs": {
+          "score": 94.05,
+          "win_pct": 100.0,
+          "survival_pct": 100.0,
+          "killed_pct": 76.2,
+          "trade_ratio": 21.33,
+          "rounds": 3
+        }
+      }
     }
   },
-  "updated_at": "2026-11-29T18:29:30.659317+00:00",
+  "updated_at": "2026-12-01T16:39:00.076110+00:00",
   "map": "PylonAIE_v4"
 }

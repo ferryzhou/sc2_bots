@@ -61,9 +61,10 @@ class ArchonSkill(UnitSkill):
 
         healthy_allies = sum(1 for a in ctx.allies if a.can_attack and a.shield_percentage > 0.25)
         for u in units:
-            nearby = [e for e in enemies if u.distance_to(e) <= 12.0]
+            nearby = [e for e in enemies if u.distance_to(e) <= 16.0]
             if not nearby:
-                u.attack(ctx.target)
+                closest_any = min(enemies, key=lambda e: u.distance_to(e))
+                u.attack(closest_any.position)
                 continue
 
             if u.shield_percentage < 0.08 and healthy_allies >= 2 and u.weapon_cooldown > 2.0:
@@ -72,6 +73,11 @@ class ArchonSkill(UnitSkill):
 
             target = _pick_archon_target(u, nearby)
             if target is not None:
-                u.attack(target)
+                rng = effective_range(u, target)
+                # Advance during cooldown so faster bio/air cannot kite out of Archon's 3-range splash
+                if u.weapon_cooldown > 4.0 and u.distance_to(target) > rng * 0.75:
+                    u.move(target.position)
+                else:
+                    u.attack(target)
             else:
                 u.attack(ctx.target)

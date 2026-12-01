@@ -1,0 +1,17 @@
+skill: archon
+scenarios:
+  - name: archons_vs_zerglings_hydras
+    our_units: { ARCHON: 4 }
+    enemy_units: { ZERGLING: 24, HYDRALISK: 6 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 35
+    upgrades: true
+
+  - name: archons_vs_marines_medivacs
+    our_units: { ARCHON: 4 }
+    enemy_units: { MARINE: 20, MEDIVAC: 2 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 35
+    upgrades: true
