@@ -754,6 +754,90 @@ class PropertyMatrixTests(unittest.TestCase):
         )
         self.assertIn(UnitID.HIGHTEMPLAR, plan_float.composition)
 
+    def test_l023_priority_colossus_trains_and_reserves_without_gas_deadlock(self):
+        """Lesson L023 (LFUX / LoveBuzz / Enyo): RoboBay ready trains/reserves Colossus when gas>=140 and never deadlocks when gas<140."""
+        from types import SimpleNamespace
+        from bot.macro import MacroExecutor
+
+        class _FakeGroup(list):
+            @property
+            def amount(self):
+                return len(self)
+
+            @property
+            def ready(self):
+                return self
+
+            @property
+            def idle(self):
+                return self
+
+            @property
+            def not_structure(self):
+                return self
+
+        class _FakeRobo:
+            def __init__(self):
+                self.trained = []
+
+            def train(self, ut):
+                self.trained.append(ut)
+
+        def _fake_bot(minerals, vespene, colossi=0, supply_left=10):
+            robo = _FakeRobo()
+            bay = _FakeGroup([SimpleNamespace()])
+            robos = _FakeGroup([robo])
+            col_group = _FakeGroup([SimpleNamespace() for _ in range(colossi)])
+            workers = _FakeGroup([SimpleNamespace() for _ in range(44)])
+            all_units = _FakeGroup([SimpleNamespace() for _ in range(60)])
+
+            def _structures(ut):
+                if ut == UnitID.ROBOTICSBAY:
+                    return bay
+                if ut == UnitID.ROBOTICSFACILITY:
+                    return robos
+                return _FakeGroup()
+
+            class _UnitsCallable(_FakeGroup):
+                def __call__(self, ut):
+                    return col_group if ut == UnitID.COLOSSUS else _FakeGroup()
+
+            units_obj = _UnitsCallable(all_units)
+            bot = SimpleNamespace(
+                minerals=minerals,
+                vespene=vespene,
+                supply_left=supply_left,
+                structures=_structures,
+                units=units_obj,
+                workers=workers,
+                already_pending=lambda _ut: 0,
+                can_afford=lambda ut: minerals >= 300 and vespene >= 200,
+            )
+            return bot, robo
+
+        plan = compute_plan(
+            _snap(time=330.0, bases=2, robos=1, has_robo_bay=True, minerals=240, vespene=180),
+            EnemyRead(race="Terran", seen_bio=True, threat=ThreatProfile(light_ground=0.75, armored_ground=0.25)),
+        )
+        # Before 420s with no cloak, keep 1 Observer so Robo prioritizes Colossi
+        self.assertEqual(plan.want_observers, 1)
+        self.assertIn(UnitID.COLOSSUS, plan.composition)
+
+        exe = MacroExecutor()
+        # Case 1: Affordable -> trains Colossus directly from idle Robo
+        b1, r1 = _fake_bot(minerals=320, vespene=210)
+        self.assertFalse(exe._train_priority_colossi(b1, plan))
+        self.assertEqual(r1.trained, [UnitID.COLOSSUS])
+
+        # Case 2: Close to affordable (240m/180g) -> reserves minerals briefly (~2s)
+        b2, r2 = _fake_bot(minerals=240, vespene=180)
+        self.assertTrue(exe._train_priority_colossi(b2, plan))
+        self.assertEqual(r2.trained, [])
+
+        # Case 3: Gas-starved (240m/80g) -> must NOT block Warp Gates
+        b3, r3 = _fake_bot(minerals=240, vespene=80)
+        self.assertFalse(exe._train_priority_colossi(b3, plan))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

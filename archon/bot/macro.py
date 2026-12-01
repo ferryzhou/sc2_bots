@@ -109,12 +109,13 @@ class MacroExecutor:
                     )
                 )
 
-        # 6. Direct observer training + core army spawning FIRST so production never starves
-        # behind optional tech/upgrades (L010 / L013).
+        # 6. Direct observer + priority Colossus training BEFORE SpawnController so Warp Gates
+        # never drain minerals below 300m when RoboticsBay is ready (L010 / L013 / L023).
         self._train_observers(bot, plan)
+        saving_for_colossus = self._train_priority_colossi(bot, plan)
 
         saving_for_nat = plan.allow_expand and bot.townhalls.amount < 2 and bot.minerals < 420
-        if not saving_for_nat and plan.composition:
+        if not saving_for_nat and not saving_for_colossus and plan.composition:
             # L022: SpawnController breaks out of its loop on the first unaffordable unit!
             # Always use deterministic priority (HT last) and demote currently-unaffordable
             # units when we have >=150 minerals so idle Warp Gates never deadlock waiting on gas.
@@ -162,7 +163,7 @@ class MacroExecutor:
 
         pending_gates = int(bot.already_pending(UnitID.GATEWAY))
         min_for_gate = 150 if (plan.freeze_gas_and_tech or gates < 4) else (175 if gates < 8 else 250)
-        if gates < plan.target_gateways and not saving_for_nat and pending_gates < 2:
+        if gates < plan.target_gateways and not saving_for_nat and not saving_for_colossus and pending_gates < 2:
             if bot.minerals >= min_for_gate:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.GATEWAY))
 
@@ -248,6 +249,34 @@ class MacroExecutor:
             if bot.can_afford(UnitID.OBSERVER) and bot.supply_left >= 1:
                 robo.train(UnitID.OBSERVER)
                 break
+
+    def _train_priority_colossi(self, bot, plan: Plan) -> bool:
+        """Train Colossi directly from idle Robos and briefly reserve minerals when close (L023).
+
+        Returns True when we should hold Warp Gate / optional Gateway spending for ~2s
+        so minerals can tick from 150 -> 300 to start a needed Colossus.
+        """
+        colossus_weight = plan.composition.get(UnitID.COLOSSUS, 0.0)
+        if colossus_weight <= 0.0 or not bot.structures(UnitID.ROBOTICSBAY).ready:
+            return False
+        if bot.supply_left < 6:
+            return False
+        idle_robos = list(bot.structures(UnitID.ROBOTICSFACILITY).ready.idle)
+        if not idle_robos:
+            return False
+
+        colossi = bot.units(UnitID.COLOSSUS).amount + int(bot.already_pending(UnitID.COLOSSUS))
+        army_cnt = max(16, bot.units.not_structure.amount - bot.workers.amount)
+        target_colossi = max(3, min(6, int(round(colossus_weight * army_cnt)) + 1))
+        if colossi >= target_colossi:
+            return False
+
+        robo = idle_robos[0]
+        if bot.can_afford(UnitID.COLOSSUS):
+            robo.train(UnitID.COLOSSUS)
+            return False
+        # Only pause Warp Gates briefly when gas is already near 200 and minerals are mid-way to 300
+        return bot.vespene >= 140 and 150 <= bot.minerals < 425
 
     def _morph_warpgates(self, bot) -> None:
         from sc2.ids.upgrade_id import UpgradeId

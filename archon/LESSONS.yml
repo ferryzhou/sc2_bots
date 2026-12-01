@@ -251,6 +251,19 @@ lessons:
       - "archon/tests/test_invariants.py::test_l022_hightemplar_omitted_when_gas_low_or_archons_capped"
     status: codified
 
+  - id: L023
+    date: "2026-12-01"
+    source: "Online Comp 38 Sprint 7 verify (#5167377 LFUX [T, 09:18], #5167376 LoveBuzz [T, 12:32], #5167378 Enyo [Z, 11:06])"
+    layer: macro
+    symptom: "RoboticsBay finished on time (03:29-05:41), yet 0 Colossi were trained vs LFUX (100 Marines) and Enyo (158 Lings + 21 Hydras), and only 1 Colossus at 06:12 vs LoveBuzz."
+    root_cause: "SpawnController demotion of unaffordable units at >=150m let Warp Gates drain minerals at 150-250m every tick so minerals rarely reached 300m while RoboticsFacility was idle."
+    safeguards:
+      - "archon/bot/macro.py (_train_priority_colossi direct Robo training + 2s mineral reserve when vespene >= 140)"
+      - "archon/bot/strategy.py (delay optional 2nd Observer to 420s when no cloak/lurker scouted)"
+      - "archon/tests/test_invariants.py::test_l023_priority_colossus_trains_and_reserves_without_gas_deadlock"
+    status: codified
+
+
 
 
 
