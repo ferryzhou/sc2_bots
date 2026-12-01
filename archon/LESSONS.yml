@@ -154,4 +154,47 @@ lessons:
       - "sparring/one_base_stalker_bot.py (verified Victory 650.8s)"
     status: codified
 
+  - id: L014
+    date: "2026-11-30"
+    source: "Online Comp 38 Sprint 3 verify (#5164762 Loss vs Vesper [P, 14:41], #5164763 Loss vs Slenderina [P, 11:24])"
+    layer: macro
+    symptom: "Floating 1,100-2,482 vespene gas while behind in army value (3,225 vs 5,275 at 08:05 vs Vesper's 15 Archons) despite 13 Gateways and 74 probes."
+    root_cause: "No Templar Archives / Archon gas sink (100m/300g per Archon) and unbounded 3-probe gas saturation across 6+ Assimilators."
+    safeguards:
+      - "archon/tests/test_invariants.py::test_l014_floating_gas_unlocks_templar_archive_and_archon_production"
+      - "archon/bot/skills/archon.py (isolated ArchonSkill) + archon/bot/macro.py (_morph_archons + gas throttle)"
+    status: codified
+
+  - id: L015
+    date: "2026-11-30"
+    source: "Online Comp 38 Sprint 3 verify (#5164763 Loss vs Slenderina [P, 11:24])"
+    layer: macro
+    symptom: "Only 1,975 army value at 06:04 vs Slenderina's 3,875 despite healthy probe count, after spending ~2,750m on 8 Gateways + 2 Nexuses + 2 Forges + tech simultaneously."
+    root_cause: "MacroExecutor added Gateways 5-8 unconditionally on low minerals, starving SpawnController warp-in minerals."
+    safeguards:
+      - "archon/bot/macro.py (gate_mineral_floor: 300m for Gates 5+, 200m for Gates 3-4)"
+    status: codified
+
+  - id: L016
+    date: "2026-11-30"
+    source: "Online Comp 38 Sprint 3 verify (#5164761 Loss vs Crawler [Z, 05:26])"
+    layer: intel
+    symptom: "Died at 05:26 to 102 Zerglings on 3 Zealots + 3 Stalkers despite 00:29 Spawning Pool."
+    root_cause: "Crawler took 3 Hatcheries by 01:31, so seen_bases >= 2 bypassed seen_one_base_allin (which required seen_bases <= 1)."
+    safeguards:
+      - "archon/tests/test_invariants.py::test_l016_three_hatch_early_ling_flood_triggers_zealot_hold"
+      - "archon/bot/intel.py (seen_ling_flood independent of Hatchery count) + archon/bot/strategy.py (Zealot-heavy HOLD)"
+    status: codified
+
+  - id: L017
+    date: "2026-11-30"
+    source: "Online Comp 38 Sprint 3 verify (#5164761 Crawler, #5164762 Vesper, #5164763 Slenderina)"
+    layer: macro
+    symptom: "0 Shield Batteries constructed across all 3 games even when plan.shield_batteries_target >= 2."
+    root_cause: "BuildStructure(base_location=get_own_nat, ...) failed silently when the natural had no Pylon power grid yet."
+    safeguards:
+      - "archon/bot/macro.py (BuildStructure(base_location=base_loc, closest_to=battery_loc))"
+    status: codified
+
+
 

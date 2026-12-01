@@ -16,8 +16,9 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     t = snap.time
     total_bases = snap.bases + snap.pending_bases
 
-    # Strategic mode flags (L003, L006, L007, L008)
-    one_base_defense = intel.seen_one_base_allin and t < 360.0 and total_bases <= 2
+    # Strategic mode flags (L003, L006, L007, L008, L014, L016)
+    ling_flood_defense = intel.seen_ling_flood and t < 330.0
+    one_base_defense = (intel.seen_one_base_allin and t < 360.0 and total_bases <= 2) or ling_flood_defense
     skytoss_needed = intel.seen_greater_spire_or_broodlord
     mass_air = intel.seen_mass_air
     mass_roach = intel.seen_mass_roach and intel.race == "Zerg" and not skytoss_needed and not mass_air
@@ -67,13 +68,22 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     elif posture == Posture.HOLD and t < 240.0:
         target_workers = min(target_workers, 26)
 
-    # 3. Tech & counter-composition (L003, L004, L006, L007, L008)
+    # 3. Tech & counter-composition (L003, L004, L006, L007, L008, L014)
     freeze_gas_and_tech = one_base_defense
     want_fleet_beacon = skytoss_needed and not one_base_defense
     want_twilight = (
         (not one_base_defense)
         and snap.has_cyber
         and (t >= 260.0 or (total_bases >= 2 and snap.gateways >= 4))
+    )
+    # L014 (Vesper / Slenderina): unlock Templar Archive -> Archons (100m/300g) as a high-value
+    # gas sink once Twilight is ready and gas starts climbing or in mid-game PvP.
+    want_templar_archive = (
+        (not one_base_defense)
+        and (not skytoss_needed)
+        and snap.has_twilight
+        and total_bases >= 2
+        and (snap.vespene >= 400 or (intel.race == "Protoss" and t >= 330.0))
     )
     # Never waste RoboticsBay vs mass air (L003), Brood Lords (L006), pure Mass Roach (L007), or 1-base all-ins (L008).
     # In PvZ, do not rush RoboticsBay before seeing light swarm/splash or late game (t >= 420s) so pure Roach gets 2-Robo Immortals first.
@@ -238,6 +248,7 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         attack_supply=_attack_supply_threshold(snap, intel),
         want_shield_battery_at_nat=total_bases >= 2 and (intel.seen_early_aggression or one_base_defense or t >= 220.0),
         want_fleet_beacon=want_fleet_beacon,
+        want_templar_archive=want_templar_archive,
         shield_batteries_target=shield_batteries_target,
         freeze_gas_and_tech=freeze_gas_and_tech,
     )
@@ -264,8 +275,14 @@ def _choose_composition(
 ) -> dict[UnitID, float]:
     """Return normalized unit weights driven by enemy read + bank feedback."""
     if one_base_defense:
-        if snap.robos > 0:
+        if intel.seen_ling_flood and intel.race == "Zerg":
+            # L009/L016: Zealots shred Zergling floods efficiently at ramp/battery
             weights: dict[UnitID, float] = {
+                UnitID.ZEALOT: 0.72,
+                UnitID.STALKER: 0.28,
+            }
+        elif snap.robos > 0:
+            weights = {
                 UnitID.STALKER: 0.52,
                 UnitID.ZEALOT: 0.28,
                 UnitID.IMMORTAL: 0.20,
@@ -328,10 +345,10 @@ def _choose_composition(
     else:  # Protoss / Random
         if want_robo_bay and snap.has_robo_bay:
             weights = {
-                UnitID.STALKER: 0.42,
+                UnitID.STALKER: 0.40,
                 UnitID.IMMORTAL: 0.24,
                 UnitID.COLOSSUS: 0.18,
-                UnitID.ZEALOT: 0.16,
+                UnitID.ZEALOT: 0.18,
             }
         else:
             weights = {
@@ -339,6 +356,12 @@ def _choose_composition(
                 UnitID.IMMORTAL: 0.28,
                 UnitID.ZEALOT: 0.20,
             }
+
+    # L014: When Templar Archive is ready, warp High Templar -> auto-morph Archons (100m/300g)
+    # to convert Protoss mid-game gas surplus into dominant Archon splash frontline.
+    if snap.has_templar and not one_base_defense and not skytoss_needed:
+        ht_weight = 0.22 if snap.vespene >= 450 else 0.14
+        weights[UnitID.HIGHTEMPLAR] = weights.get(UnitID.HIGHTEMPLAR, 0.0) + ht_weight
 
     if intel.seen_air_combat and not intel.seen_mass_air and not skytoss_needed and not one_base_defense:
         weights[UnitID.STALKER] = weights.get(UnitID.STALKER, 0.0) + 0.14
@@ -350,7 +373,9 @@ def _choose_composition(
     if snap.vespene >= 450 and snap.minerals < 450:
         weights[UnitID.ZEALOT] = min(weights.get(UnitID.ZEALOT, 0.0), 0.05)
         weights[UnitID.STALKER] = weights.get(UnitID.STALKER, 0.0) + 0.15
-        if skytoss_needed and snap.stargates > 0:
+        if snap.has_templar:
+            weights[UnitID.HIGHTEMPLAR] = weights.get(UnitID.HIGHTEMPLAR, 0.0) + 0.25
+        elif skytoss_needed and snap.stargates > 0:
             air_unit = UnitID.TEMPEST if snap.fleet_beacons > 0 else UnitID.VOIDRAY
             weights[air_unit] = weights.get(air_unit, 0.0) + 0.15
         elif snap.stargates > 0:

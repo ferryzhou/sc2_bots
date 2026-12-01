@@ -480,14 +480,75 @@ class StrategyInvariantTests(unittest.TestCase):
         self.assertGreaterEqual(plan.target_robos, 1)
         self.assertGreaterEqual(plan.want_observers, 1)
 
+    def test_l014_floating_gas_unlocks_templar_archive_and_archon_production(self):
+        """Lesson L014 (Vesper / Slenderina): Twilight + >=400 gas unlocks TemplarArchive + HighTemplar (for Archons)."""
+        snap = _snap(
+            time=450.0,
+            bases=3,
+            minerals=250,
+            vespene=700,
+            has_twilight=True,
+            has_templar=True,
+            has_robo_bay=True,
+        )
+        intel = EnemyRead(race="Protoss", seen_bases=3)
+        plan = compute_plan(snap, intel)
+        self.assertTrue(plan.want_templar_archive)
+        self.assertGreater(plan.composition.get(UnitID.HIGHTEMPLAR, 0.0), 0.15)
+        self.assertLessEqual(plan.composition.get(UnitID.ZEALOT, 0.0), 0.10)
+
+    def test_l016_three_hatch_early_ling_flood_triggers_zealot_hold(self):
+        """Lesson L016 (Crawler): early SpawningPool or >=12 Lings triggers seen_ling_flood even with 3 Hatcheries."""
+        from types import SimpleNamespace
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+
+        class _FakeUnits(list):
+            def closest_distance_to(self, u):
+                return min((x.position.distance_to(u.position) for x in self), default=999.0)
+
+        def _u(utype, pos=(80.0, 80.0), progress=1.0):
+            return SimpleNamespace(
+                type_id=utype,
+                position=Point2(pos),
+                is_cloaked=False,
+                is_burrowed=False,
+                build_progress=progress,
+            )
+
+        bot = SimpleNamespace(
+            time=105.0,
+            enemy_race=SimpleNamespace(name="Zerg"),
+            enemy_units=[],
+            enemy_structures=[
+                _u(UnitID.HATCHERY, (90.0, 90.0)),
+                _u(UnitID.HATCHERY, (85.0, 85.0)),
+                _u(UnitID.HATCHERY, (80.0, 80.0)),
+                _u(UnitID.SPAWNINGPOOL, (92.0, 92.0), progress=0.85),
+            ],
+            townhalls=_FakeUnits([_u(UnitID.NEXUS, (10.0, 10.0))]),
+            calculate_unit_value=lambda _ut: SimpleNamespace(minerals=25, vespene=0),
+        )
+        read = IntelTracker().update(bot)
+        self.assertTrue(read.seen_ling_flood)
+        self.assertEqual(read.seen_bases, 3)
+
+        plan = compute_plan(_snap(time=180.0, bases=2, gateways=2, opening_complete=True), read)
+        self.assertEqual(plan.posture, Posture.HOLD)
+        self.assertTrue(plan.freeze_gas_and_tech)
+        self.assertGreaterEqual(plan.composition.get(UnitID.ZEALOT, 0.0), 0.60)
+        self.assertGreaterEqual(plan.target_gateways, 4)
+        self.assertGreaterEqual(plan.shield_batteries_target, 2)
+
 
 class SkillIsolationTests(unittest.TestCase):
     def test_all_core_skills_registered_and_isolated(self):
         by_unit, by_name = build_skill_registry()
-        for req in ("stalker", "zealot", "colossus", "immortal", "void_ray", "observer", "probe"):
+        for req in ("stalker", "zealot", "colossus", "immortal", "void_ray", "observer", "probe", "archon"):
             self.assertIn(req, by_name)
         self.assertIn(UnitID.STALKER, by_unit)
         self.assertIn(UnitID.OBSERVER, by_unit)
+        self.assertIn(UnitID.ARCHON, by_unit)
 
     def test_skills_do_not_import_macro_or_strategy_or_other_skills(self):
         """Architectural contract: each skill file can be optimized in parallel without cross-coupling."""
