@@ -60,8 +60,19 @@ class MacroExecutor:
         # 2. Workers — continuous Probe production up to Plan.target_workers
         macro.add(BuildWorkers(to_count=plan.target_workers))
 
-        # 3. Expansions — reserve minerals when Plan calls for expanding
-        if plan.allow_expand and bot.townhalls.amount + bot.already_pending(UnitID.NEXUS) < plan.target_bases:
+        # 3. Expansions — reserve minerals when Plan calls for expanding,
+        # but never take a 4th/5th Nexus while starved on Gateways (L018: Slenderina 5-Nexus/4-Gate).
+        gates = (
+            bot.structures({UnitID.GATEWAY, UnitID.WARPGATE}).amount
+            + int(bot.already_pending(UnitID.GATEWAY))
+        )
+        cur_bases = bot.townhalls.amount + int(bot.already_pending(UnitID.NEXUS))
+        gates_ready_for_expand = (
+            cur_bases < 3
+            or (cur_bases == 3 and (gates >= 6 or bot.minerals >= 700))
+            or (cur_bases >= 4 and (gates >= 9 or bot.minerals >= 900))
+        )
+        if plan.allow_expand and cur_bases < plan.target_bases and gates_ready_for_expand:
             macro.add(ExpansionController(to_count=plan.target_bases, can_afford_check=False))
 
         # 4. Gas assimilators — cap at 6 and pause new Assimilators when vespene >= 700 (L014)
@@ -115,9 +126,8 @@ class MacroExecutor:
                 )
             )
 
-        # 7. Production scaling (Robo, Stargate, Gateways) — L013 & L015 fix:
-        # Build Gateways up to target_gateways without starving active unit warp-ins:
-        # Gateways 1-4 build at >=200m (or >=150m in 1-base defense); Gateways 5+ require >=300m.
+        # 7. Production scaling (Robo, Stargate, Gateways) — L013, L015 & L018 fix:
+        # Scale Gateways 5-8 at >=175m (never starve at 4 Gates on 4-5 bases); Gates 9+ at >=250m.
         if plan.target_robos > 0:
             robos = bot.structures(UnitID.ROBOTICSFACILITY).amount + int(bot.already_pending(UnitID.ROBOTICSFACILITY))
             if robos < plan.target_robos and bot.structures(UnitID.CYBERNETICSCORE).ready:
@@ -128,12 +138,8 @@ class MacroExecutor:
             if sgs < plan.target_stargates and bot.structures(UnitID.CYBERNETICSCORE).ready:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.STARGATE))
 
-        gates = (
-            bot.structures({UnitID.GATEWAY, UnitID.WARPGATE}).amount
-            + int(bot.already_pending(UnitID.GATEWAY))
-        )
         pending_gates = int(bot.already_pending(UnitID.GATEWAY))
-        min_for_gate = 150 if plan.freeze_gas_and_tech else (200 if gates < 4 else 300)
+        min_for_gate = 150 if (plan.freeze_gas_and_tech or gates < 4) else (175 if gates < 8 else 250)
         if gates < plan.target_gateways and not saving_for_nat and pending_gates < 2:
             if bot.minerals >= min_for_gate:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.GATEWAY))

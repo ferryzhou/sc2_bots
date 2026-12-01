@@ -47,6 +47,7 @@ class EnemyRead:
     seen_mass_roach: bool = False
     seen_one_base_allin: bool = False
     seen_ling_flood: bool = False
+    seen_tempest: bool = False
 
 
 @dataclass(frozen=True)

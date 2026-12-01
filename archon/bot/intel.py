@@ -151,6 +151,7 @@ class IntelTracker:
         self._seen_mass_roach = False
         self._seen_one_base_allin = False
         self._seen_ling_flood = False
+        self._seen_tempest = False
         self._peak_air_units = 0
         self._seen_air_tech_count = 0
         self._peak_roach_ravager = 0
@@ -174,6 +175,8 @@ class IntelTracker:
                 self._seen_cloak_or_burrow = True
             if s.type_id == UnitID.GREATERSPIRE:
                 self._seen_greater_spire_or_broodlord = True
+            if s.type_id == UnitID.FLEETBEACON:
+                self._seen_tempest = True
             if s.type_id in LURKER_TYPES:
                 self._seen_lurker = True
             if s.type_id == UnitID.ROACHWARREN:
@@ -206,6 +209,8 @@ class IntelTracker:
                 self._seen_cloak_or_burrow = True
             if e.type_id == UnitID.BROODLORD:
                 self._seen_greater_spire_or_broodlord = True
+            if e.type_id == UnitID.TEMPEST:
+                self._seen_tempest = True
             if e.type_id in LURKER_TYPES:
                 self._seen_lurker = True
             if e.type_id in {UnitID.SIEGETANK, UnitID.SIEGETANKSIEGED}:
@@ -315,4 +320,5 @@ class IntelTracker:
             seen_mass_roach=self._seen_mass_roach,
             seen_one_base_allin=self._seen_one_base_allin and seen_bases <= 1,
             seen_ling_flood=self._seen_ling_flood,
+            seen_tempest=self._seen_tempest,
         )
