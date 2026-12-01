@@ -27,14 +27,16 @@ class MacroExecutor:
     """Executes economy, supply, production, tech, upgrades, and chrono from Plan."""
 
     async def step(self, bot, plan: Plan, *, opening_complete: bool) -> None:
-        # Always mine cleanly
-        bot.register_behavior(Mining(workers_per_gas=3))
+        # L014: Throttle gas mining when vespene is heavily banked so Probes mine minerals for army
+        workers_per_gas = 2 if bot.vespene >= 800 else 3
+        bot.register_behavior(Mining(workers_per_gas=workers_per_gas))
 
         # Chrono Boost every idle Nexus energy pool
         self._apply_chrono(bot, plan)
 
-        # Keep Warpgates morphing once researched
+        # Keep Warpgates morphing once researched, and merge High Templar pairs into Archons (L014)
         self._morph_warpgates(bot)
+        self._morph_archons(bot)
 
         if not opening_complete and plan.posture == Posture.OPENING:
             # Let ares build runner drive the opening; only assist supply & worker safety
@@ -62,9 +64,9 @@ class MacroExecutor:
         if plan.allow_expand and bot.townhalls.amount + bot.already_pending(UnitID.NEXUS) < plan.target_bases:
             macro.add(ExpansionController(to_count=plan.target_bases, can_afford_check=False))
 
-        # 4. Gas assimilators — keep gas flowing smoothly unless frozen for 1-base defense (L008)
-        if not plan.freeze_gas_and_tech and bot.workers.amount >= 20:
-            max_gas = min(bot.townhalls.amount * 2, 8)
+        # 4. Gas assimilators — cap at 6 and pause new Assimilators when vespene >= 700 (L014)
+        if not plan.freeze_gas_and_tech and bot.workers.amount >= 20 and bot.vespene < 700:
+            max_gas = min(bot.townhalls.amount * 2, 6)
             macro.add(GasBuildingController(to_count=max_gas, max_pending=2))
 
         # 5. Essential defense & core unlock (CyberCore + Shield Batteries)
@@ -81,8 +83,8 @@ class MacroExecutor:
             battery_loc = bot.mediator.get_own_nat if bot.townhalls.amount >= 2 else None
             if battery_loc is None:
                 battery_loc = bot.main_base_ramp.top_center.towards(bot.start_location, 3.0)
-            # L013: Count ALL Shield Batteries globally (ready + building + pending) so shifting
-            # battery_loc never causes 9-11 battery spam.
+            # L013/L017: Count ALL Shield Batteries globally (<=3) and use base_location=base_loc
+            # with closest_to=battery_loc so ares finds a powered Pylon grid near the ramp/natural.
             existing_batteries = (
                 bot.structures(UnitID.SHIELDBATTERY).amount
                 + int(bot.already_pending(UnitID.SHIELDBATTERY))
@@ -90,7 +92,7 @@ class MacroExecutor:
             if existing_batteries < min(3, battery_target):
                 macro.add(
                     BuildStructure(
-                        base_location=battery_loc,
+                        base_location=base_loc,
                         structure_id=UnitID.SHIELDBATTERY,
                         closest_to=battery_loc,
                     )
@@ -113,9 +115,9 @@ class MacroExecutor:
                 )
             )
 
-        # 7. Production scaling (Robo, Stargate, Gateways) — L013 fix:
-        # Only pause Gateway construction while saving for the natural (<2 bases); never deadlock
-        # on 2 Gateways when 3rd/4th expansion is desired or while actively spending minerals.
+        # 7. Production scaling (Robo, Stargate, Gateways) — L013 & L015 fix:
+        # Build Gateways up to target_gateways without starving active unit warp-ins:
+        # Gateways 1-4 build at >=200m (or >=150m in 1-base defense); Gateways 5+ require >=300m.
         if plan.target_robos > 0:
             robos = bot.structures(UnitID.ROBOTICSFACILITY).amount + int(bot.already_pending(UnitID.ROBOTICSFACILITY))
             if robos < plan.target_robos and bot.structures(UnitID.CYBERNETICSCORE).ready:
@@ -131,13 +133,9 @@ class MacroExecutor:
             + int(bot.already_pending(UnitID.GATEWAY))
         )
         pending_gates = int(bot.already_pending(UnitID.GATEWAY))
+        min_for_gate = 150 if plan.freeze_gas_and_tech else (200 if gates < 4 else 300)
         if gates < plan.target_gateways and not saving_for_nat and pending_gates < 2:
-            if bot.minerals >= 150 and (
-                bot.townhalls.amount >= 2
-                or plan.freeze_gas_and_tech
-                or bot.vespene >= 300
-                or bot.minerals >= 250
-            ):
+            if bot.minerals >= min_for_gate:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.GATEWAY))
 
         # 8. Secondary tech & upgrades (only after army & core production are funded)
@@ -149,6 +147,15 @@ class MacroExecutor:
         ):
             if bot.structures(UnitID.CYBERNETICSCORE).ready:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.TWILIGHTCOUNCIL))
+
+        if (
+            plan.want_templar_archive
+            and not plan.freeze_gas_and_tech
+            and not bot.structures(UnitID.TEMPLARARCHIVE)
+            and not bot.already_pending(UnitID.TEMPLARARCHIVE)
+        ):
+            if bot.structures(UnitID.TWILIGHTCOUNCIL).ready:
+                macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.TEMPLARARCHIVE))
 
         if (
             plan.want_robo_bay
@@ -183,6 +190,21 @@ class MacroExecutor:
             )
 
         bot.register_behavior(macro)
+
+    def _morph_archons(self, bot) -> None:
+        hts = [
+            u
+            for u in bot.units(UnitID.HIGHTEMPLAR).ready
+            if not u.is_using_ability({AbilityId.MORPH_ARCHON, AbilityId.ARCHON_WARP_TARGET})
+        ]
+        if len(hts) < 2:
+            return
+        # MORPH_ARCHON is in python-sc2's COMBINEABLE_ABILITIES: issuing it with no
+        # target on paired High Templars combines their tags into one multi-unit
+        # ActionRawUnitCommand so SC2 merges them into Archons.
+        pair_count = (len(hts) // 2) * 2
+        for ht in hts[:pair_count]:
+            ht(AbilityId.MORPH_ARCHON)
 
     def _train_observers(self, bot, plan: Plan) -> None:
         if plan.want_observers <= 0:

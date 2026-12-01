@@ -46,6 +46,7 @@ class EnemyRead:
     seen_lurker: bool = False
     seen_mass_roach: bool = False
     seen_one_base_allin: bool = False
+    seen_ling_flood: bool = False
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,7 @@ class Plan:
     attack_supply: int
     want_shield_battery_at_nat: bool = False
     want_fleet_beacon: bool = False
+    want_templar_archive: bool = False
     shield_batteries_target: int = 0
     freeze_gas_and_tech: bool = False
 

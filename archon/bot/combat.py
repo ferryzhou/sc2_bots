@@ -11,7 +11,7 @@ from sc2.position import Point2
 from bot.skills.registry import build_skill_registry
 from bot.types import EnemyRead, Plan, Posture, SkillContext
 
-ARMY_EXCLUDED = {UnitID.PROBE, UnitID.INTERCEPTOR}
+ARMY_EXCLUDED = {UnitID.PROBE, UnitID.INTERCEPTOR, UnitID.HIGHTEMPLAR}
 NON_COMBAT_ARMY = {UnitID.OBSERVER, UnitID.WARPPRISM, UnitID.WARPPRISMPHASING}
 
 # Threat radii for entrenched siege units (range + unit radii)

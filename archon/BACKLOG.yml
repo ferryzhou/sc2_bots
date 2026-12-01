@@ -107,4 +107,19 @@ tasks:
     status: done
     result: "Fixed global Battery cap <=3, direct Gateway scaling, and SpawnController-first MacroPlan priority"
 
+  - id: MACRO-ARCHON-SINK-L014-L015-L017
+    owner_file: archon/bot/macro.py
+    benchmark: "archon/verify.py --gate 1 && sparring/vs_archon.py --bot macroprotoss"
+    goal: "Add Templar Archives + auto-Archon morphing + ArchonSkill + gas throttling (L014), throttle Gateways 5+ behind 300m floor (L015), and fix Shield Battery Pylon-grid placement (L017)."
+    status: done
+    result: "Gate 1 41/41 OK; macroprotoss Victory 632.1s (TemplarArchive=1, 8 HT->4 Archons, ShieldBattery=1, max banked gas 772 vs 2482)"
+
+  - id: INTEL-LING-FLOOD-L016
+    owner_file: archon/bot/intel.py
+    benchmark: "archon/verify.py --gate 1 && sparring/vs_archon.py --bot massling"
+    goal: "Detect early Spawning Pool / >=12 Zergling flood regardless of Hatchery count and hold with Zealot-heavy 4-Gate + Shield Batteries (L016)."
+    status: done
+    result: "Gate 1 41/41 OK; twelvepool Victory 539.2s (3 Shield Batteries, 21 Zealots), massling Victory 741.5s (17,825 unit value killed)"
+
+
 

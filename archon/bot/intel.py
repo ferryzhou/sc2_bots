@@ -150,6 +150,7 @@ class IntelTracker:
         self._seen_roach_warren = False
         self._seen_mass_roach = False
         self._seen_one_base_allin = False
+        self._seen_ling_flood = False
         self._peak_air_units = 0
         self._seen_air_tech_count = 0
         self._peak_roach_ravager = 0
@@ -256,11 +257,16 @@ class IntelTracker:
         ):
             self._seen_mass_roach = True
 
-        # Early Spawning Pool detection (12-Pool / 13-12, Lesson L009)
+        # Early Spawning Pool detection (12-Pool / 13-12 / 3-Hatch Ling Flood, Lesson L009/L016)
         early_pool = any(
             s.type_id == UnitID.SPAWNINGPOOL and getattr(s, "build_progress", 1.0) >= 0.75
             for s in enemy_structs
         ) and bot.time < 115.0
+
+        if early_pool or (bot.time < 270.0 and ling_hydra_now >= 12) or (
+            bot.time < 180.0 and home_threat_val >= 150.0 and ling_hydra_now >= 4
+        ):
+            self._seen_ling_flood = True
 
         # Early aggression: meaningful enemy combat force near our side before 4:30
         # (or early Zergling wave arriving at our base before 3:00 — L009)
@@ -308,4 +314,5 @@ class IntelTracker:
             seen_lurker=self._seen_lurker,
             seen_mass_roach=self._seen_mass_roach,
             seen_one_base_allin=self._seen_one_base_allin and seen_bases <= 1,
+            seen_ling_flood=self._seen_ling_flood,
         )

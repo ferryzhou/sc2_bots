@@ -2,6 +2,7 @@
 
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 
+from bot.skills.archon import ArchonSkill
 from bot.skills.base import UnitSkill
 from bot.skills.colossus import ColossusSkill
 from bot.skills.immortal import ImmortalSkill
@@ -12,6 +13,7 @@ from bot.skills.void_ray import VoidRaySkill
 from bot.skills.zealot import ZealotSkill
 
 ALL_SKILL_CLASSES: tuple[type[UnitSkill], ...] = (
+    ArchonSkill,
     StalkerSkill,
     ZealotSkill,
     ColossusSkill,
