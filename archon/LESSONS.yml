@@ -196,5 +196,36 @@ lessons:
       - "archon/bot/macro.py (BuildStructure(base_location=base_loc, closest_to=battery_loc))"
     status: codified
 
+  - id: L018
+    date: "2026-11-30"
+    source: "Online Comp 38 Sprint 4 verify (#5164776 Loss vs Slenderina [P, 11:35])"
+    layer: macro
+    symptom: "Finished 11:35 game with 5 Nexuses and only 4 Gateways (vs Slenderina's 11 Gateways + 3 Robos + 2 Stargates), dropping from 1,975 to 1,375 army at 08:00."
+    root_cause: "min_for_gate=300 for Gates 5+ never fired because SpawnController spent minerals below 300 first, while ExpansionController kept adding 4th/5th Nexuses."
+    safeguards:
+      - "archon/bot/macro.py (lowered min_for_gate 300->175 for Gates 5-8 and gated 4th/5th Nexus behind >=6 / >=9 Gateways)"
+    status: codified
+
+  - id: L019
+    date: "2026-11-30"
+    source: "Online Comp 38 Sprint 4 verify (#5164775 Loss vs Vesper [P, 11:05])"
+    layer: strategy
+    symptom: "Led 3,225 vs 2,375 at 06:00, then wiped to 1,350 vs 3,550 at 08:00 building 20 Stalkers into Vesper's 48 Charge Zealots + 11 Immortals + 7 Archons."
+    root_cause: "PvP mid-game stayed Stalker-heavy (40-52%) with Blink ahead of Charge instead of transitioning to 2-Robo CIA (Charge Zealot + Immortal + Archon)."
+    safeguards:
+      - "archon/tests/test_invariants.py::test_l019_pvp_midgame_uses_cia_and_charge_first"
+    status: codified
+
+  - id: L020
+    date: "2026-11-30"
+    source: "Online Comp 38 Sprint 4 verify (#5164776 Loss vs Slenderina [P, 11:35])"
+    layer: strategy
+    symptom: "Built 3 Colossi into Slenderina's 6 Tempests (14 range) with 0 Stargates, losing Colossi for free."
+    root_cause: "Tempest/FleetBeacon did not disable want_robo_bay or trigger Blink Stalker + VoidRay counter when enemy ground value exceeded air value."
+    safeguards:
+      - "archon/tests/test_invariants.py::test_l020_tempest_drops_colossus_and_builds_stargates"
+    status: codified
+
+
 
 

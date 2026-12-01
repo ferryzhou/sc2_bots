@@ -85,7 +85,8 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         and total_bases >= 2
         and (snap.vespene >= 400 or (intel.race == "Protoss" and t >= 330.0))
     )
-    # Never waste RoboticsBay vs mass air (L003), Brood Lords (L006), pure Mass Roach (L007), or 1-base all-ins (L008).
+    # Never waste RoboticsBay vs mass air (L003), Brood Lords (L006), pure Mass Roach (L007),
+    # 1-base all-ins (L008), or Tempests (L020: 14-range Tempests snipe Colossi for free).
     # In PvZ, do not rush RoboticsBay before seeing light swarm/splash or late game (t >= 420s) so pure Roach gets 2-Robo Immortals first.
     pvz_wants_robo_bay = intel.race == "Zerg" and (t >= 420.0 or intel.seen_splash)
     non_zerg_wants_robo_bay = intel.race != "Zerg" and (t >= 340.0 or intel.seen_bio or intel.race == "Terran")
@@ -94,6 +95,7 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         and (not mass_air)
         and (not skytoss_needed)
         and (not mass_roach)
+        and (not intel.seen_tempest)
         and snap.robos >= 1
         and total_bases >= 2
         and (pvz_wants_robo_bay or non_zerg_wants_robo_bay)
@@ -109,11 +111,11 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
             or (intel.race == "Protoss" and snap.vespene >= 200 and snap.gateways >= 3)
         )
         target_robos = 1 if want_defensive_robo else 0
-        target_stargates = 1 if mass_air else 0
+        target_stargates = 1 if (mass_air or intel.seen_tempest) else 0
     elif skytoss_needed:
         target_robos = 1 if (intel.seen_lurker or intel.seen_cloak_or_burrow or snap.robos >= 1) else 0
         target_stargates = 3 if total_bases >= 3 else 2
-    elif mass_air:
+    elif mass_air or intel.seen_tempest:
         target_robos = 1 if (intel.seen_cloak_or_burrow or snap.robos >= 1) else 0
         target_stargates = 2 if total_bases >= 2 else 1
         if total_bases >= 3 and snap.vespene >= 400:
@@ -126,7 +128,7 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         # L011: In PvP start Robo by 2:55 (175s) so Observer is ready before 4:00 DT warp-ins.
         robo_time = 175.0 if intel.race == "Protoss" else 220.0
         target_robos = 1 if (total_bases >= 2 or t >= robo_time or intel.seen_cloak_or_burrow) else 0
-        if total_bases >= 3 and (want_robo_bay or snap.vespene >= 400):
+        if total_bases >= 3 and (want_robo_bay or snap.vespene >= 400 or intel.race == "Protoss"):
             target_robos = 2
         # Never build Stargate/VoidRays into Terran bio+Medivac+Viking (Lesson L004)
         target_stargates = (
@@ -215,6 +217,23 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
                 UpgradeId.PROTOSSGROUNDARMORSLEVEL3,
                 UpgradeId.PROTOSSSHIELDSLEVEL1,
             ])
+    elif intel.race == "Protoss" and not intel.seen_tempest:
+        # L019 (Vesper): Charge Zealots + Immortals + Archons crush PvP ground fights;
+        # prioritize Charge ahead of Blink in non-air/non-Tempest PvP.
+        upgrades.append(UpgradeId.CHARGE)
+        upgrades.append(UpgradeId.BLINKTECH)
+        if want_robo_bay or snap.has_robo_bay:
+            upgrades.append(UpgradeId.EXTENDEDTHERMALLANCE)
+        if allow_forge_upgrades:
+            upgrades.extend([
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1,
+                UpgradeId.PROTOSSGROUNDARMORSLEVEL1,
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL2,
+                UpgradeId.PROTOSSGROUNDARMORSLEVEL2,
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL3,
+                UpgradeId.PROTOSSGROUNDARMORSLEVEL3,
+                UpgradeId.PROTOSSSHIELDSLEVEL1,
+            ])
     else:
         upgrades.append(UpgradeId.BLINKTECH)
         if want_robo_bay or snap.has_robo_bay:
@@ -257,7 +276,7 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
 def _attack_supply_threshold(snap: MacroSnapshot, intel: EnemyRead) -> int:
     if intel.seen_siege_tanks:
         return 56
-    if intel.seen_mass_air or intel.seen_greater_spire_or_broodlord:
+    if intel.seen_mass_air or intel.seen_greater_spire_or_broodlord or intel.seen_tempest:
         return 46
     if snap.bases >= 3:
         return 52
@@ -301,11 +320,12 @@ def _choose_composition(
             UnitID.STALKER: 0.14,
             UnitID.ZEALOT: 0.08,
         }
-    elif intel.seen_mass_air:
+    elif intel.seen_mass_air or intel.seen_tempest:
+        # L003 / L020: Blink Stalkers + Void Rays dive Tempests/air without feeding Colossi
         weights = {
             UnitID.STALKER: 0.50,
-            UnitID.VOIDRAY: 0.42,
-            UnitID.ZEALOT: 0.08,
+            UnitID.VOIDRAY: 0.40,
+            UnitID.ZEALOT: 0.10,
         }
     elif mass_roach:
         # L007: Heavy Immortal focus vs pure armored Roaches (no Colossi)
@@ -342,8 +362,22 @@ def _choose_composition(
                 UnitID.ZEALOT: 0.28,
                 UnitID.IMMORTAL: 0.32,
             }
-    else:  # Protoss / Random
-        if want_robo_bay and snap.has_robo_bay:
+    else:  # Protoss / Random — L019: PvP CIA (Charge Zealot + Immortal + Archon) beats Stalker balls
+        if snap.has_templar or snap.time >= 330.0:
+            if want_robo_bay and snap.has_robo_bay:
+                weights = {
+                    UnitID.IMMORTAL: 0.30,
+                    UnitID.ZEALOT: 0.28,
+                    UnitID.STALKER: 0.24,
+                    UnitID.COLOSSUS: 0.18,
+                }
+            else:
+                weights = {
+                    UnitID.IMMORTAL: 0.34,
+                    UnitID.ZEALOT: 0.34,
+                    UnitID.STALKER: 0.32,
+                }
+        elif want_robo_bay and snap.has_robo_bay:
             weights = {
                 UnitID.STALKER: 0.40,
                 UnitID.IMMORTAL: 0.24,
@@ -357,10 +391,10 @@ def _choose_composition(
                 UnitID.ZEALOT: 0.20,
             }
 
-    # L014: When Templar Archive is ready, warp High Templar -> auto-morph Archons (100m/300g)
-    # to convert Protoss mid-game gas surplus into dominant Archon splash frontline.
-    if snap.has_templar and not one_base_defense and not skytoss_needed:
-        ht_weight = 0.22 if snap.vespene >= 450 else 0.14
+    # L014 / L019: When Templar Archive is ready, warp High Templar -> auto-morph Archons (100m/300g)
+    # to convert mid-game gas surplus into dominant Archon splash frontline.
+    if snap.has_templar and not one_base_defense and not skytoss_needed and not intel.seen_tempest:
+        ht_weight = 0.28 if (intel.race == "Protoss" or snap.vespene >= 450) else 0.16
         weights[UnitID.HIGHTEMPLAR] = weights.get(UnitID.HIGHTEMPLAR, 0.0) + ht_weight
 
     if intel.seen_air_combat and not intel.seen_mass_air and not skytoss_needed and not one_base_defense:

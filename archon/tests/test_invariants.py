@@ -540,6 +540,36 @@ class StrategyInvariantTests(unittest.TestCase):
         self.assertGreaterEqual(plan.target_gateways, 4)
         self.assertGreaterEqual(plan.shield_batteries_target, 2)
 
+    def test_l019_pvp_midgame_uses_cia_and_charge_first(self):
+        """Lesson L019 (Vesper): PvP mid-game ground shifts to CIA (Immortal/Zealot/Archon) with Charge before Blink + 2 Robos on 3 bases."""
+        snap = _snap(
+            time=400.0,
+            bases=3,
+            minerals=350,
+            vespene=300,
+            robos=1,
+            has_twilight=True,
+            has_templar=True,
+            has_robo_bay=True,
+        )
+        intel = EnemyRead(race="Protoss", seen_bases=3, seen_mass_air=False, seen_tempest=False)
+        plan = compute_plan(snap, intel)
+        self.assertGreaterEqual(plan.target_robos, 2)
+        self.assertGreater(plan.composition.get(UnitID.IMMORTAL, 0.0), plan.composition.get(UnitID.STALKER, 0.0))
+        self.assertGreater(plan.composition.get(UnitID.HIGHTEMPLAR, 0.0), 0.18)
+        self.assertLess(plan.upgrades.index(UpgradeId.CHARGE), plan.upgrades.index(UpgradeId.BLINKTECH))
+
+    def test_l020_tempest_drops_colossus_and_builds_stargates(self):
+        """Lesson L020 (Slenderina): scouted Tempest / FleetBeacon drops RoboticsBay/Colossus and builds Blink Stalker + VoidRay + 2+ Stargates."""
+        snap = _snap(time=480.0, bases=3, robos=1, stargates=0, has_robo_bay=True, minerals=300, vespene=450)
+        intel = EnemyRead(race="Protoss", seen_bases=3, seen_air_combat=True, seen_tempest=True)
+        plan = compute_plan(snap, intel)
+        self.assertFalse(plan.want_robo_bay)
+        self.assertGreaterEqual(plan.target_stargates, 2)
+        self.assertNotIn(UnitID.COLOSSUS, plan.composition)
+        self.assertGreater(plan.composition.get(UnitID.STALKER, 0.0), 0.35)
+        self.assertGreater(plan.composition.get(UnitID.VOIDRAY, 0.0), 0.30)
+
 
 class SkillIsolationTests(unittest.TestCase):
     def test_all_core_skills_registered_and_isolated(self):

@@ -119,7 +119,14 @@ tasks:
     benchmark: "archon/verify.py --gate 1 && sparring/vs_archon.py --bot massling"
     goal: "Detect early Spawning Pool / >=12 Zergling flood regardless of Hatchery count and hold with Zealot-heavy 4-Gate + Shield Batteries (L016)."
     status: done
-    result: "Gate 1 41/41 OK; twelvepool Victory 539.2s (3 Shield Batteries, 21 Zealots), massling Victory 741.5s (17,825 unit value killed)"
+    result: "Gate 1 41/41 OK; twelvepool Victory 539.2s (3 Shield Batteries, 21 Zealots), massling Victory 741.5s (17,825 unit value killed); Online #5164774 vs Crawler WIN (8.6m)"
+
+  - id: PVP-MACRO-CIA-TEMPEST-L018-L020
+    owner_file: archon/bot/strategy.py
+    benchmark: "archon/verify.py --gate 1 && sparring/vs_archon.py --bot macroprotoss"
+    goal: "Fix L018 Gateway 5+ starvation & 4th/5th Nexus gating, L019 PvP 2-Robo CIA + Charge-first comp, and L020 Tempest counter (drop Colossus, build Blink Stalker + VoidRay + Stargates)."
+    status: done
+    result: "Gate 1 43/43 OK; macroprotoss Victory 620.8s (4 Nexus, 12 Gates, 2 Robos, 34 Charge Zealots, 8 Immortals, 7 Archons [14/14 HT], max gas 765)"
 
 
 
