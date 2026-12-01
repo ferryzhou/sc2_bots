@@ -18,7 +18,7 @@ from sc2.ids.upgrade_id import UpgradeId
 
 from bot.skills.registry import build_skill_registry
 from bot.strategy import compute_plan
-from bot.types import EnemyRead, MacroSnapshot, Posture
+from bot.types import EnemyRead, MacroSnapshot, Posture, ThreatProfile
 
 
 def _snap(**overrides) -> MacroSnapshot:
@@ -593,6 +593,143 @@ class SkillIsolationTests(unittest.TestCase):
                     self.assertNotIn(node.module, forbidden, f"{py.name} must not import {node.module}")
                     if node.module.startswith("bot.skills.") and node.module != "bot.skills.base":
                         self.fail(f"{py.name} must not import sibling skill {node.module}")
+
+
+class PropertyMatrixTests(unittest.TestCase):
+    """Generic anti-regression property sweeps across (race x time x bases x bank x ThreatProfile)."""
+
+    def test_universal_strategy_properties_across_216_state_matrix(self):
+        """Sweep 216 state combinations asserting universal non-regression laws."""
+        import math
+
+        threats = [
+            ThreatProfile(),
+            ThreatProfile(light_ground=0.80, armored_ground=0.20),
+            ThreatProfile(armored_ground=0.85, light_ground=0.15),
+            ThreatProfile(light_air=0.60, armored_ground=0.40),
+            ThreatProfile(armored_air=0.55, long_range_siege=0.35, armored_ground=0.10),
+            ThreatProfile(light_ground=0.45, armored_ground=0.45, long_range_siege=0.10),
+        ]
+        banks = [(200, 100), (200, 650), (750, 50)]
+        anti_air_units = {UnitID.STALKER, UnitID.VOIDRAY, UnitID.HIGHTEMPLAR, UnitID.TEMPEST, UnitID.CARRIER}
+
+        checked = 0
+        for race in ("Protoss", "Terran", "Zerg"):
+            for t in (240.0, 480.0):
+                for bases in (2, 3):
+                    for minerals, vespene in banks:
+                        for threat in threats:
+                            checked += 1
+                            snap = _snap(
+                                time=t,
+                                bases=bases,
+                                minerals=minerals,
+                                vespene=vespene,
+                                robos=1,
+                                stargates=1 if threat.air_share >= 0.30 else 0,
+                                has_twilight=t >= 300.0,
+                                has_robo_bay=t >= 400.0,
+                                has_templar=t >= 400.0,
+                            )
+                            intel = EnemyRead(
+                                race=race,
+                                seen_bases=bases,
+                                seen_air_combat=threat.air_share >= 0.25,
+                                threat=threat,
+                            )
+                            plan = compute_plan(snap, intel)
+
+                            # Law 1: composition always normalized and positive
+                            self.assertTrue(math.isclose(sum(plan.composition.values()), 1.0))
+                            self.assertTrue(all(w > 0.0 for w in plan.composition.values()))
+
+                            # Law 2: high enemy air share guarantees strong anti-air share (>= 0.50)
+                            if threat.air_share >= 0.35:
+                                aa_weight = sum(plan.composition.get(u, 0.0) for u in anti_air_units)
+                                self.assertGreaterEqual(
+                                    aa_weight,
+                                    0.50,
+                                    f"Low anti-air ({aa_weight:.2f}) vs {threat} ({race} t={t})",
+                                )
+
+                            # Law 3: gas float with low minerals always suppresses 0-gas Zealots
+                            if vespene >= 500 and minerals < 400:
+                                self.assertLessEqual(plan.composition.get(UnitID.ZEALOT, 0.0), 0.10)
+
+                            # Law 4: heavy armored air suppresses RoboticsBay/Colossus
+                            if threat.armored_air >= 0.35:
+                                self.assertFalse(plan.want_robo_bay)
+
+        self.assertEqual(checked, 216)
+
+    def test_monotonic_gateway_scaling_with_bases(self):
+        """Universal law: target_gateways never decreases as base count increases (1 -> 2 -> 3 -> 4)."""
+        for race in ("Protoss", "Terran", "Zerg"):
+            prev = 0
+            for bases in (1, 2, 3, 4):
+                plan = compute_plan(
+                    _snap(time=480.0, bases=bases, minerals=300, vespene=200),
+                    EnemyRead(race=race, seen_bases=bases),
+                )
+                self.assertGreaterEqual(plan.target_gateways, prev)
+                prev = plan.target_gateways
+
+    def test_l021_enyo_roach_to_ling_hydra_pivot_unlocks_colossus(self):
+        """Lesson L021 (Enyo): Roach->Ling/Hydra pivot unlatches mass_roach and unlocks RoboticsBay/Colossi via ThreatProfile."""
+        from types import SimpleNamespace
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+
+        class _FakeUnits(list):
+            def closest_distance_to(self, u):
+                return min((x.position.distance_to(u.position) for x in self), default=999.0)
+
+        def _u(utype, pos=(80.0, 80.0)):
+            return SimpleNamespace(type_id=utype, position=Point2(pos), is_cloaked=False, is_burrowed=False)
+
+        def _bot(t, enemies):
+            return SimpleNamespace(
+                enemy_race=SimpleNamespace(name="Zerg"),
+                time=t,
+                enemy_units=enemies,
+                enemy_structures=[_u(UnitID.HATCHERY, (90.0, 90.0)), _u(UnitID.HATCHERY, (85.0, 85.0))],
+                townhalls=_FakeUnits([_u(UnitID.NEXUS, (10.0, 10.0))]),
+                calculate_unit_value=lambda ut: SimpleNamespace(
+                    minerals=75 if ut == UnitID.ROACH else (100 if ut == UnitID.HYDRALISK else 25),
+                    vespene=25 if ut == UnitID.ROACH else (50 if ut == UnitID.HYDRALISK else 0),
+                ),
+            )
+
+        tr = IntelTracker()
+        # Early Roach wave latches seen_mass_roach
+        r1 = tr.update(_bot(260.0, [_u(UnitID.ROACH) for _ in range(8)]))
+        self.assertTrue(r1.seen_mass_roach)
+
+        # Later Enyo pivots to heavy Zergling + Hydralisk swarm: EMA shifts & seen_mass_roach unlatches
+        for step in range(8):
+            r2 = tr.update(
+                _bot(
+                    360.0 + step * 5.0,
+                    [_u(UnitID.ZERGLING) for _ in range(30)] + [_u(UnitID.HYDRALISK) for _ in range(8)],
+                )
+            )
+        self.assertFalse(r2.seen_mass_roach)
+        self.assertGreaterEqual(r2.threat.light_ground, 0.50)
+
+        plan = compute_plan(_snap(time=400.0, bases=3, robos=2, has_robo_bay=True), r2)
+        self.assertTrue(plan.want_robo_bay)
+        self.assertIn(UnitID.COLOSSUS, plan.composition)
+
+    def test_unseen_mixed_phoenix_immortal_handled_generically_by_threat_profile(self):
+        """Generic adaptability (L012 mini-puck): Phoenix+Immortal threat vector auto-builds Stargates + Stalker/Archon/VoidRay."""
+        threat = ThreatProfile(light_air=0.45, armored_ground=0.55)
+        intel = EnemyRead(race="Protoss", seen_bases=3, seen_air_combat=True, threat=threat)
+        plan = compute_plan(
+            _snap(time=450.0, bases=3, robos=1, stargates=1, has_templar=True, vespene=400),
+            intel,
+        )
+        self.assertGreaterEqual(plan.target_stargates, 2)
+        self.assertGreater(plan.composition.get(UnitID.STALKER, 0.0) + plan.composition.get(UnitID.VOIDRAY, 0.0) + plan.composition.get(UnitID.HIGHTEMPLAR, 0.0), 0.65)
 
 
 if __name__ == "__main__":

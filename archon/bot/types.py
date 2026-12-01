@@ -24,6 +24,21 @@ class Posture(str, Enum):
 
 
 @dataclass(frozen=True)
+class ThreatProfile:
+    """Normalized continuous enemy threat distribution across orthogonal combat tags."""
+
+    light_ground: float = 0.0
+    armored_ground: float = 0.0
+    light_air: float = 0.0
+    armored_air: float = 0.0
+    long_range_siege: float = 0.0
+
+    @property
+    def air_share(self) -> float:
+        return self.light_air + self.armored_air
+
+
+@dataclass(frozen=True)
 class EnemyRead:
     """Read-only summary of everything Intel has observed about the opponent."""
 
@@ -48,6 +63,7 @@ class EnemyRead:
     seen_one_base_allin: bool = False
     seen_ling_flood: bool = False
     seen_tempest: bool = False
+    threat: ThreatProfile = field(default_factory=ThreatProfile)
 
 
 @dataclass(frozen=True)

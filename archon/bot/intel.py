@@ -3,7 +3,66 @@
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.unit import Unit
 
-from bot.types import EnemyRead
+from bot.types import EnemyRead, ThreatProfile
+
+LIGHT_GROUND_TYPES = {
+    UnitID.ZERGLING,
+    UnitID.ZERGLINGBURROWED,
+    UnitID.BANELING,
+    UnitID.BANELINGBURROWED,
+    UnitID.HYDRALISK,
+    UnitID.HYDRALISKBURROWED,
+    UnitID.MARINE,
+    UnitID.REAPER,
+    UnitID.HELLION,
+    UnitID.GHOST,
+    UnitID.ZEALOT,
+    UnitID.ADEPT,
+    UnitID.HIGHTEMPLAR,
+    UnitID.DARKTEMPLAR,
+    UnitID.SENTRY,
+}
+ARMORED_GROUND_TYPES = {
+    UnitID.ROACH,
+    UnitID.ROACHBURROWED,
+    UnitID.RAVAGER,
+    UnitID.ULTRALISK,
+    UnitID.MARAUDER,
+    UnitID.SIEGETANK,
+    UnitID.SIEGETANKSIEGED,
+    UnitID.THOR,
+    UnitID.THORAP,
+    UnitID.CYCLONE,
+    UnitID.HELLIONTANK,
+    UnitID.STALKER,
+    UnitID.IMMORTAL,
+    UnitID.COLOSSUS,
+    UnitID.DISRUPTOR,
+    UnitID.ARCHON,
+}
+LIGHT_AIR_TYPES = {
+    UnitID.MUTALISK,
+    UnitID.PHOENIX,
+    UnitID.ORACLE,
+    UnitID.BANSHEE,
+}
+ARMORED_AIR_TYPES = {
+    UnitID.VOIDRAY,
+    UnitID.CARRIER,
+    UnitID.TEMPEST,
+    UnitID.BATTLECRUISER,
+    UnitID.BROODLORD,
+    UnitID.CORRUPTOR,
+    UnitID.MOTHERSHIP,
+}
+LONG_RANGE_SIEGE_TYPES = {
+    UnitID.TEMPEST,
+    UnitID.BROODLORD,
+    UnitID.SIEGETANKSIEGED,
+    UnitID.LIBERATORAG,
+    UnitID.LURKERMP,
+    UnitID.LURKERMPBURROWED,
+}
 
 AIR_COMBAT_TYPES = {
     UnitID.VOIDRAY,
@@ -155,6 +214,13 @@ class IntelTracker:
         self._peak_air_units = 0
         self._seen_air_tech_count = 0
         self._peak_roach_ravager = 0
+        self._threat_ema: dict[str, float] = {
+            "light_ground": 0.0,
+            "armored_ground": 0.0,
+            "light_air": 0.0,
+            "armored_air": 0.0,
+            "long_range_siege": 0.0,
+        }
 
     def update(self, bot) -> EnemyRead:
         enemies = bot.enemy_units
@@ -202,6 +268,7 @@ class IntelTracker:
         mass_air_units_now = 0
         roach_ravager_now = 0
         ling_hydra_now = 0
+        tick_threat: dict[str, float] = {k: 0.0 for k in self._threat_ema}
 
         townhalls = bot.townhalls
         for e in enemies:
@@ -231,6 +298,17 @@ class IntelTracker:
 
             val = unit_value(bot, e)
             enemy_army_val += val
+            if e.type_id in LIGHT_GROUND_TYPES:
+                tick_threat["light_ground"] += val
+            elif e.type_id in ARMORED_GROUND_TYPES:
+                tick_threat["armored_ground"] += val
+            if e.type_id in LIGHT_AIR_TYPES:
+                tick_threat["light_air"] += val
+            elif e.type_id in ARMORED_AIR_TYPES:
+                tick_threat["armored_air"] += val
+            if e.type_id in LONG_RANGE_SIEGE_TYPES:
+                tick_threat["long_range_siege"] += val
+
             if e.type_id in MASS_AIR_THREAT_TYPES:
                 self._seen_air_combat = True
                 enemy_air_val += val
@@ -243,6 +321,24 @@ class IntelTracker:
             if townhalls and townhalls.closest_distance_to(e) < 28.0:
                 home_threat_val += val
 
+        # Update rolling EMA threat profile whenever combat units are observed
+        tick_total = sum(tick_threat.values())
+        if tick_total > 0.0:
+            alpha = 0.20 if sum(self._threat_ema.values()) > 0.0 else 1.0
+            for k, v in tick_threat.items():
+                self._threat_ema[k] = (1.0 - alpha) * self._threat_ema[k] + alpha * v
+        ema_total = sum(self._threat_ema.values())
+        if ema_total > 0.0:
+            threat_profile = ThreatProfile(
+                light_ground=self._threat_ema["light_ground"] / ema_total,
+                armored_ground=self._threat_ema["armored_ground"] / ema_total,
+                light_air=self._threat_ema["light_air"] / ema_total,
+                armored_air=self._threat_ema["armored_air"] / ema_total,
+                long_range_siege=self._threat_ema["long_range_siege"] / ema_total,
+            )
+        else:
+            threat_profile = ThreatProfile()
+
         self._peak_air_units = max(self._peak_air_units, mass_air_units_now)
         # Never classify Terran bio+Medivac+Viking as mass-air (Lesson L004)
         if (
@@ -253,7 +349,7 @@ class IntelTracker:
             self._seen_mass_air = True
 
         # Mass Roach detection (Lesson L007): only latch on ticks where Roaches are actively
-        # observed and Roach-heavy ratio holds (never latch on empty fog-of-war ticks).
+        # observed and Roach-heavy ratio holds; unlatch if Zerg pivots to heavy Ling/Hydra (Enyo).
         self._peak_roach_ravager = max(self._peak_roach_ravager, roach_ravager_now)
         roach_heavy = roach_ravager_now > 0 and ling_hydra_now <= roach_ravager_now * 1.5
         if roach_heavy and (
@@ -261,6 +357,8 @@ class IntelTracker:
             or (self._seen_roach_warren and roach_ravager_now >= 3)
         ):
             self._seen_mass_roach = True
+        elif ling_hydra_now >= 12 and ling_hydra_now > roach_ravager_now * 2.0:
+            self._seen_mass_roach = False
 
         # Early Spawning Pool detection (12-Pool / 13-12 / 3-Hatch Ling Flood, Lesson L009/L016)
         early_pool = any(
@@ -321,4 +419,5 @@ class IntelTracker:
             seen_one_base_allin=self._seen_one_base_allin and seen_bases <= 1,
             seen_ling_flood=self._seen_ling_flood,
             seen_tempest=self._seen_tempest,
+            threat=threat_profile,
         )

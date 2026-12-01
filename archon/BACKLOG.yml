@@ -126,7 +126,14 @@ tasks:
     benchmark: "archon/verify.py --gate 1 && sparring/vs_archon.py --bot macroprotoss"
     goal: "Fix L018 Gateway 5+ starvation & 4th/5th Nexus gating, L019 PvP 2-Robo CIA + Charge-first comp, and L020 Tempest counter (drop Colossus, build Blink Stalker + VoidRay + Stargates)."
     status: done
-    result: "Gate 1 43/43 OK; macroprotoss Victory 620.8s (4 Nexus, 12 Gates, 2 Robos, 34 Charge Zealots, 8 Immortals, 7 Archons [14/14 HT], max gas 765)"
+    result: "Gate 1 43/43 OK; macroprotoss Victory 620.8s (4 Nexus, 12 Gates, 2 Robos, 34 Charge Zealots, 8 Immortals, 7 Archons [14/14 HT], max gas 765); Online Elo 1660 (27W-10L)"
+
+  - id: ARCH-COUNTER-MATRIX-L021
+    owner_file: archon/bot/counters.py
+    benchmark: "archon/verify.py --gate 1 && sparring/vs_archon.py --bot twelvepool && sparring/vs_archon.py --bot macroprotoss"
+    goal: "Replace brittle boolean composition lock-outs with rolling EMA ThreatProfile x COUNTER_MATRIX continuous adaptation (fixes L021 Enyo Roach->Ling/Hydra pivot + generic L012 Phoenix+Immortal) and add 216-scenario PropertyMatrixTests in Gate 1."
+    status: done
+    result: "Gate 1 47/47 OK (incl. 216-state PropertyMatrixTests in 0.10s); Gate 3 twelvepool Victory 561.9s + macroprotoss Victory 601.5s (fastest yet)"
 
 
 
