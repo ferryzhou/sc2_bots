@@ -226,6 +226,19 @@ lessons:
       - "archon/tests/test_invariants.py::test_l020_tempest_drops_colossus_and_builds_stargates"
     status: codified
 
+  - id: L021
+    date: "2026-11-30"
+    source: "Online Comp 38 Sprint 5 verify (#5164779 Loss vs Enyo [Z, 10:07])"
+    layer: strategy
+    symptom: "Built 0 Colossi into Enyo's 146 Zerglings + 50 Roaches + 17 Hydralisks despite 2 Robos and 3 bases, getting overrun after being tied 3,000 vs 3,000 at 06:00."
+    root_cause: "Permanent boolean latch seen_mass_roach=True locked out want_robo_bay/Colossi even after Zerg pivoted to 146 Zerglings + 17 Hydralisks."
+    safeguards:
+      - "archon/bot/counters.py (ThreatProfile x COUNTER_MATRIX continuous blending)"
+      - "archon/bot/intel.py (rolling EMA ThreatProfile + unlatch seen_mass_roach on Ling/Hydra pivot)"
+      - "archon/tests/test_invariants.py::PropertyMatrixTests (200+ scenario anti-regression property matrix)"
+    status: codified
+
+
 
 
 

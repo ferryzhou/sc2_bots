@@ -8,6 +8,7 @@ is tested in <1s by archon/tests/test_invariants.py before touching a game.
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.ids.upgrade_id import UpgradeId
 
+from bot.counters import blend_counter_weights
 from bot.types import EnemyRead, MacroSnapshot, Plan, Posture
 
 
@@ -87,20 +88,27 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     )
     # Never waste RoboticsBay vs mass air (L003), Brood Lords (L006), pure Mass Roach (L007),
     # 1-base all-ins (L008), or Tempests (L020: 14-range Tempests snipe Colossi for free).
-    # In PvZ, do not rush RoboticsBay before seeing light swarm/splash or late game (t >= 420s) so pure Roach gets 2-Robo Immortals first.
-    pvz_wants_robo_bay = intel.race == "Zerg" and (t >= 420.0 or intel.seen_splash)
+    # However, if enemy ThreatProfile has heavy light_ground (>=0.40, e.g. Enyo's 146 Lings + 17 Hydras
+    # alongside Roaches), unlock RoboticsBay for Colossus splash regardless of earlier Roach sightings.
+    heavy_light_swarm = intel.threat.light_ground >= 0.40 and intel.threat.armored_air < 0.25
+    pvz_wants_robo_bay = intel.race == "Zerg" and (t >= 420.0 or intel.seen_splash or (heavy_light_swarm and t >= 300.0))
     non_zerg_wants_robo_bay = intel.race != "Zerg" and (t >= 340.0 or intel.seen_bio or intel.race == "Terran")
     want_robo_bay = (
         (not one_base_defense)
         and (not mass_air)
         and (not skytoss_needed)
-        and (not mass_roach)
+        and (not (mass_roach and not heavy_light_swarm))
         and (not intel.seen_tempest)
+        and intel.threat.armored_air < 0.30
         and snap.robos >= 1
         and total_bases >= 2
         and (pvz_wants_robo_bay or non_zerg_wants_robo_bay)
     )
 
+    air_threat_high = (
+        intel.threat.air_share >= 0.30
+        and not (intel.race == "Terran" and intel.seen_bio and intel.threat.armored_air < 0.25)
+    )
     if one_base_defense:
         # L010: If we already have >=200 gas banked in PvP 1-base defense (e.g. vs 1-base Stalkers),
         # build 1 Robo for Immortals instead of floating 600-900 gas.
@@ -111,16 +119,16 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
             or (intel.race == "Protoss" and snap.vespene >= 200 and snap.gateways >= 3)
         )
         target_robos = 1 if want_defensive_robo else 0
-        target_stargates = 1 if (mass_air or intel.seen_tempest) else 0
+        target_stargates = 1 if (mass_air or intel.seen_tempest or air_threat_high) else 0
     elif skytoss_needed:
         target_robos = 1 if (intel.seen_lurker or intel.seen_cloak_or_burrow or snap.robos >= 1) else 0
         target_stargates = 3 if total_bases >= 3 else 2
-    elif mass_air or intel.seen_tempest:
+    elif mass_air or intel.seen_tempest or air_threat_high:
         target_robos = 1 if (intel.seen_cloak_or_burrow or snap.robos >= 1) else 0
         target_stargates = 2 if total_bases >= 2 else 1
         if total_bases >= 3 and snap.vespene >= 400:
             target_stargates = 3
-    elif mass_roach:
+    elif mass_roach and not heavy_light_swarm:
         # L007: keep 2 Robos even on 2 bases so losing 3rd does not halve Immortal output
         target_robos = 2 if total_bases >= 2 else 1
         target_stargates = 1 if (intel.seen_air_combat and total_bases >= 2) else 0
@@ -402,6 +410,17 @@ def _choose_composition(
         if not (intel.race == "Terran" and intel.seen_bio):
             weights[UnitID.VOIDRAY] = weights.get(UnitID.VOIDRAY, 0.0) + 0.14
         weights[UnitID.ZEALOT] = max(0.08, weights.get(UnitID.ZEALOT, 0.0) - 0.10)
+
+    # Generic ThreatProfile x COUNTER_MATRIX blend (adapts smoothly to mixed/unseen enemy comps)
+    if not one_base_defense and not skytoss_needed:
+        weights = blend_counter_weights(
+            weights,
+            intel.threat,
+            snap,
+            intel,
+            want_robo_bay=want_robo_bay,
+            blend_strength=0.45,
+        )
 
     # Bank-driven feedback (Principle 3: never float gas while building mineral-only units)
     if snap.vespene >= 450 and snap.minerals < 450:
