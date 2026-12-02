@@ -156,5 +156,14 @@ tasks:
     status: done
     result: "Gate 1 59/59 OK (0.67s, 5 fine-grained sub-tick Plan+Exec sims); Gate 3 4-0 sweep on PylonAIE_v4: voidray Victory 528.3s (23 Stalkers/7 Gates vs 15 VRs), macroroach Victory 578.8s (7 Immortals/4 Archons/2 Robos), macroterran Victory 571.6s (4 Colossi/4 Archons/2 Immortals/8 Gates), twelvepool Victory 577.9s"
 
+  - id: ARCH-SURVIVAL-EXPAND-L025
+    owner_file: archon/bot/allocator.py
+    benchmark: "archon/verify.py --gate 1 && harness/versus.py --bot archon --opponent Chance,mini-puck,12PoolBot,who,VeTerran-revived"
+    goal: "Fix 4 generic downloaded-bot root causes (L025): critical-army survival priority over workers/extra batteries, 3rd+ Nexus fine-grained reservation, StarportTechLab & 2-Starport cloak/air detection, and 1-base ramp choke discipline."
+    status: done
+    result: "Gate 1 62/62 OK (1.27s); Chance Victory (456.6s); mini-puck out-macro'd 70w vs 59w (+31w jump from 39w 2-base stall); 12PoolBot Zealots +57% (7->11); survived Div 1 who (2044) & Div 2 VeTerran-revived (1932)"
+
+
+
 
 

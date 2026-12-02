@@ -110,13 +110,16 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         and not (intel.race == "Terran" and intel.seen_bio and intel.threat.armored_air < 0.25)
     )
     if one_base_defense:
-        # L010: If we already have >=200 gas banked in PvP 1-base defense (e.g. vs 1-base Stalkers),
-        # build 1 Robo for Immortals instead of floating 600-900 gas.
+        # L010 / L025: Allow 1 defensive Robo + Observer when cloak/lurker/air tech is scouted
+        # or gas is banked past 03:20 so 1-base Banshee/DT/Stalker rushes never catch us blind.
         want_defensive_robo = (
             intel.seen_cloak_or_burrow
             or intel.seen_lurker
+            or intel.seen_air_combat
+            or intel.seen_mass_air
             or snap.robos >= 1
-            or (intel.race == "Protoss" and snap.vespene >= 200 and snap.gateways >= 3)
+            or (snap.vespene >= 200 and snap.gateways >= 3)
+            or (t >= 200.0 and snap.vespene >= 150 and snap.gateways >= 2 and not ling_flood_defense)
         )
         target_robos = 1 if want_defensive_robo else 0
         target_stargates = 1 if (mass_air or intel.seen_tempest or air_threat_high) else 0
@@ -160,7 +163,7 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         target_gateways = min(14, base_gates)
 
     if one_base_defense:
-        want_observers = 2 if (intel.seen_cloak_or_burrow or intel.seen_lurker) else 0
+        want_observers = 2 if (intel.seen_cloak_or_burrow or intel.seen_lurker) else (1 if target_robos > 0 else 0)
     elif intel.seen_lurker or intel.seen_cloak_or_burrow:
         want_observers = 2
     elif mass_roach:

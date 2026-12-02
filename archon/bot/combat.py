@@ -460,11 +460,23 @@ class CombatCoordinator:
 
     def _pick_objective(self, bot, plan: Plan, intel: EnemyRead, rally: Point2) -> Point2:
         # 1. Defend threatened bases first
+        # Generic choke discipline: on 1 base with tiny early army (<4 combat units) in
+        # HOLD/DEFEND, hold the ramp/main choke (<=14 range) instead of running down the
+        # ramp into a surround (fixes 12-pool / early ling-flood lone-Zealot feed).
         if bot.townhalls and bot.enemy_units:
+            combat_count = sum(
+                1 for u in bot.units
+                if u.type_id not in ARMY_EXCLUDED and u.type_id not in NON_COMBAT_ARMY
+            )
+            defend_radius = (
+                14.0
+                if (bot.townhalls.amount == 1 and combat_count < 4 and plan.posture in (Posture.HOLD, Posture.DEFEND))
+                else 28.0
+            )
             near_base = [
                 e for e in bot.enemy_units
                 if not e.is_cloaked or e.is_revealed
-                if bot.townhalls.closest_distance_to(e) < 28.0
+                if bot.townhalls.closest_distance_to(e) < defend_radius
             ]
             if near_base:
                 return min(near_base, key=lambda e: bot.townhalls.closest_distance_to(e)).position

@@ -275,6 +275,20 @@ lessons:
       - "archon/tests/test_allocator.py (10 Gate 1 tests incl. 5 fine-grained sub-tick closed-loop simulations: PvT Bio, PvP Anti-Air/VoidRay, PvZ Mass Roach, SkyToss, PvP CIA + 100m Zealot vs 125m Stalker + sniped CyberCore)"
     status: codified
 
+  - id: L025
+    date: "2026-12-02"
+    source: "Local downloaded-bot gauntlet (12PoolBot Div 2 [1821], mini-puck [1590], who Div 1 [2044])"
+    layer: macro
+    symptom: "Against 12PoolBot and who, BuildWorkers + extra Gateways + 3x ShieldBattery drained minerals ahead of SpawnController (army=0 at 03:00 vs 12PoolBot; 1st Stalker at 05:00 vs who). Against mini-puck, 3rd Nexus stalled past 08:11 (39 vs 61 workers) because Tier 2c's 320m threshold was never reached under 100m/125m WarpGate spending. Against who's 2-Starport Cloaked Banshees, one_base_defense froze Robo until 06:00."
+    root_cause: "Missing generic survival-priority inversion (units before replacement probes/extra batteries when army is critically thin), unreachable 320m expansion reserve threshold on fine-grained SC2 ticks, StarportTechLab/2-Starport missing from cloak/air-tech detection, and 28-range 1-base defense chasing."
+    safeguards:
+      - "archon/bot/allocator.py + macro.py (critical_army_shortage prioritizes Gateway units ahead of replacement probes & Battery #2/#3; Tier 2c reserves 400m once safety gates are met)"
+      - "archon/bot/intel.py + strategy.py (STARPORTTECHLAB in CLOAK_ENABLERS; 2+ non-bio Starports -> seen_air_tech_count; defensive Robo+Observer unlocked in one_base_defense)"
+      - "archon/bot/combat.py (14-range choke defense discipline when on 1 base with <4 combat units)"
+      - "archon/tests/test_allocator.py (L025 Gate 1 tests: defending thin-army priority, 3rd-Nexus fine-grained reservation, 2-Starport+TechLab detection)"
+    status: codified
+
+
 
 
 
