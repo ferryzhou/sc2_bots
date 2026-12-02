@@ -1,54 +1,57 @@
 # PhoenixBot Benchmark Scorecard, Modular Architecture & Iteration Progression
 
-> **Live Snapshot:** `main` at `13cb155` (Iter 34 live on AI Arena `bot-id 772`) | **Online Season 2 (Comp 38):** **Division 4**, Elo **`1677`** (up `+84` Elo from `1593` Div 5; **`2W–0L`** since Iter 34 upload vs `72Tortoises (Z)` & `Osiris (P)`), **`57.25%` WR** | **Sparring Suite:** **`10W–0L`** (`9` core + `TankLibBot`) | **Local Arena Pool:** **`0` Defeats across all 11 runnable bots**
+> **Live Snapshot:** Iteration 35 shipped on `main` (uploaded to AI Arena `bot-id 772`) | **Online Season 2 (Comp 38):** **Division 4**, Elo **`1673`** (up `+80` Elo from `1593` Div 5), **`56.82%` WR** | **Sparring Suite:** **`10W–0L`** (`9` core + `TankLibBot`) | **`ArchonBot` Mirror:** **Victory `13:18`** (`83v1` wk, `10,125v100` army, `2.46x` trade) | **Local Arena Pool:** **`7` Outright Victories + `3` Dominant Leads across Div 3–6 & Div 1 `who`**
 
 ---
 
-## 1. Local Benchmark Progression Across Iterations 30 → 34 (`PylonAIE_v4`)
+## 1. Local Benchmark Progression Across Iterations 30 → 35 (`PylonAIE_v4`)
 
-| Opponent | Baseline (`eddf938`, Iter 30) | After Iter 32 (`0293c2e`) | After Iter 33 (`78605c7`) | After Iter 34 (`13cb155`) | Key Iter 34 Delta |
+| Opponent | Baseline (`eddf938`, Iter 30) | After Iter 33 (`78605c7`) | After Iter 34 (`13cb155`) | After Iter 35 (Refactored) | Key Iter 35 Delta |
 |---|---|---|---|---|---|
-| **Sparring Suite** | `9W–0L` | `9W–0L` | `9W–0L` | **`10W–0L` (+ `TankLibBot` Victory)** | Added `TankLibBot` (`Molly` 1-1-1 archetype) — `0` surviving Tanks/Libs |
-| **`ArchonBot` (Div 4 P)** | — *(Lost `#5166519`: `0v77` wk, `0.69x` trade)* | — | — | **Crushing Lead (`82v68` wk, `6525v1525` `4.28x` army, `1.85x` trade)** | **Flipped `#5166519` wipeout via `8` Archons + `16` Immortals + `7` Colossi** |
-| `SmoothBrain` (T) | Victory `12:21` (`1.03x` trade, `21` Tank kills) | Victory `11:56` (`2.40x` trade) | Victory `11:20` (`2.43x` trade, `5` Tank kills) | **Victory `09:13` (`68v0` wk, `6850/875` `7.83x` trade, `2` Tank kills)** | **127s faster Victory; trade jumped `2.43x → 7.83x`** |
-| `Mulebot` (T, 1673) | Victory (`~10:30` vs Marauder) | Crushing Lead (`83v9` wk) | Crushing Lead (`83v0` wk, `1.42x` trade) | **Victory `08:00` (`35v0` wk, `3600v0` army, `1625/525` `3.10x` trade)** | **Converted Timeout to `08:00` Victory (`3.10x` trade)** |
-| `12PoolBot` (Z, 1821) | Victory `09:04` (`3.67x` trade) | Victory `10:30` (`3.22x` trade) | Crushing Lead (`56v3` wk, `3.60x` trade) | **Victory `11:25` (`27v0` wk, `4350v100` army, `7900/1525` `5.18x` trade)** | **Converted Timeout to Victory (`5.18x` trade)** |
-| `Thssprtssbt_fan` (P, 1562) | Victory `09:57` (`3.40x` trade) | Strong Lead (`3.60x` trade) | Victory `10:13` (`17.9x` trade) | **Victory `10:20` (`44v1` wk, `6100v0` army, `4950/375` `13.2x` trade)** | Clean `10:20` Victory (`13.2x` trade) |
-| `Creepy_strategies` (P) | Victory `10:52` (`6.68x` trade) | Victory `09:40` (`6.50x` trade) | Victory `10:25` (`20.1x` trade) | **Crushing Lead (`68v37` wk, `6625v425` `15.6x` army, `3275/0` `∞` trade)** | **`0` units & `0` Probes lost (`3,275 / 0` trade)** |
-| `norman` (P, 1644) | Strong Lead (`67v72` wk) | Strong Lead (`1.54x` army, `1.98x` trade) | Strong Lead (`1.28x` army, `4.07x` trade) | **Crushing Lead (`51v26` wk, `3625v200` `18.1x` army, `3.41x` trade)** | **Army lead jumped `1.28x → 18.1x`; wiped natural** |
-| `Clicadinha` (Z, 1731) | Crushing Lead (`33.7x` army) | Strong Lead (`2.11x` army, `2.45x` trade) | Crushing Lead (`3.82x` army, `12.46x` trade) | **Crushing Lead (`77v74` wk, `8725v1525` `5.72x` army, `15.41x` trade)** | **Army lead `3.82x → 5.72x`; trade `12.46x → 15.41x`** |
-| `mini-puck` (P, 1590) | Behind (`66v85` wk, `0.69x` army) | Strong Lead (`1.63x` army) | Crushing Lead (`4.39x` army, `3.40x` trade) | **Crushing Lead (`77v67` wk, `8150v2725` `3.00x` army, `1.68x` trade)** | **`+10` workers, `3.00x` army lead, `13,700` killed** |
-| `VeTerran-revived` (T, 1932) | Strong Lead (`2.71x` army) | Strong Lead (`2.14x` army) | Lead (`82v72` wk, `1.10x` army) | **Strong Lead (`41v39` wk, `2725v1600` `1.70x` army, `900/275` `3.27x` trade)** | **Army lead `1.10x → 1.70x`; `3.27x` trade** |
-| **`who` (R→T, 2044, Div 1)** | **`08:10` Defeat (`71` Banshee kills)** | Held Protoss (`14:17`) | Zerg `81v56` wk (`+25` wk) | **Strong Lead (`37v62` wk, `7475v3600` `2.08x` army, `2750/100` `27.5x` trade)** | **Flipped Div 1 2-Port Banshee Defeat → `2.08x` army & `27.5x` trade (`84 → 12` Banshee kills)** |
-| `MicroMachine` (T, 2111, Div 1) | Losing (`0v10575` army) | `12:03` Defeat | Survived `12:44` | **Survived full `12:15` (`Timeout`)** | Zero Defeats across all 11 local bots |
+| **Sparring Suite** | `9W–0L` | `9W–0L` | `10W–0L` (+ `TankLibBot`) | **`10W–0L` (`twelvepool`, `massling`, `fourgate`, `stalker`, `banshee`, `voidray`, `macroterran`, `macroroach`, `macroprotoss`, `tanklib`)** | **100% zero-regression pass across all 10 archetypes** |
+| **`ArchonBot` (Div 4 P)** | *(Lost `#5166519`: `0v77` wk, `0.69x` trade)* | — | Crushing Lead (`82v68` wk, `6525v1525` `4.28x` army, `1.85x` trade) | **Victory `13:18` (`83v1` wk, `10125v100` `101x` army, `16375/6650` `2.46x` trade)** | **Converted Timeout → Outright `13:18` Victory (`2.46x` trade)** |
+| `mini-puck` (P, 1590) | Behind (`66v85` wk, `0.69x` army) | Crushing Lead (`4.39x` army) | Crushing Lead (`77v67` wk, `8150v2725` `3.00x` army) | **Victory `11:52` (`82v0` wk, `10125v0` army, `11200/5500` `2.04x` trade)** | **Converted Timeout → Outright `11:52` Victory (`82v0` wk)** |
+| `SmoothBrain` (T) | Victory `12:21` (`1.03x` trade) | Victory `11:20` (`2.43x` trade) | Victory `09:13` (`68v0` wk, `7.83x` trade) | **Victory `08:34` (`66v0` wk, `4325v0` army, `6850/525` `13.05x` trade)** | **`39s` faster Victory; trade jumped `7.83x → 13.05x`** |
+| `Mulebot` (T, 1673) | Victory (`~10:30`) | Crushing Lead (`83v0` wk) | Victory `08:00` (`3.10x` trade) | **Victory `11:43` (`82v0` wk, `9575v225` army, `11375/1800` `6.32x` trade)** | **Clean Victory; trade doubled `3.10x → 6.32x`** |
+| `12PoolBot` (Z, 1821) | Victory `09:04` (`3.67x` trade) | Crushing Lead (`56v3` wk) | Victory `11:25` (`5.18x` trade) | **Victory `09:29` (`39v0` wk, `3325v75` army, `5500/800` `6.88x` trade)** | **`116s` faster Victory; trade `5.18x → 6.88x`** |
+| `Creepy_strategies` (P) | Victory `10:52` (`6.68x` trade) | Victory `10:25` (`20.1x` trade) | Crushing Lead (`68v37` wk, `15.6x` army) | **Victory `11:43` (`63v0` wk, `10775v500` army, `5800/375` `15.47x` trade)** | **Converted Timeout → Outright `11:43` Victory (`15.47x` trade)** |
+| `Thssprtssbt_fan` (P, 1562) | Victory `09:57` (`3.40x` trade) | Victory `10:13` (`17.9x` trade) | Victory `10:20` (`13.2x` trade) | **Victory `11:00` (`64v0` wk, `6650v300` army, `5250/550` `9.55x` trade)** | **Clean `11:00` Victory (`64v0` wk, `9.55x` trade)** |
+| `norman` (P, 1644) | Strong Lead (`67v72` wk) | Strong Lead (`1.28x` army) | Crushing Lead (`51v26` wk, `18.1x` army) | **Victory `08:37` (`55v0` wk, `5175v0` army, `5225/375` `13.93x` trade)** | **Converted Timeout → Outright `08:37` Victory (`13.93x` trade)** |
+| `Clicadinha` (Z, 1731) | Crushing Lead (`33.7x` army) | Crushing Lead (`3.82x` army) | Crushing Lead (`77v74` wk, `5.72x` army, `15.41x` trade) | **Crushing Lead (`82v156` wk, `9650v500` `19.3x` army, `8125/400` `20.31x` trade)** | **Army lead `5.72x → 19.3x`; trade `15.41x → 20.31x`** |
+| `VeTerran-revived` (T, 1932) | Strong Lead (`2.71x` army) | Lead (`82v72` wk, `1.10x` army) | Strong Lead (`41v39` wk, `1.70x` army) | **Crushing Lead (`82v18` wk, `6100v1650` `3.70x` army, `8875/10050` trade)** | **`+64` worker lead (`82v18`); army lead `1.70x → 3.70x`** |
+| **`who` (R, 2044, Div 1)** | `08:10` Defeat (`71` Banshee kills) | Zerg `81v56` wk (`+25` wk) | Terran `2.08x` army, `27.5x` trade | **Strong Lead vs Zerg (`80v55` wk, `9325v5775` `1.61x` army, `6325/5000` `1.27x` trade)** | **`+25` workers, `1.61x` army & positive `1.27x` trade vs Div 1 SwarmHost/Spine** |
+| `MicroMachine` (T, 2340, Div 1 #1) | Losing (`0v10575` army) | Survived `12:44` | Reached `12:15` (`4v81` wk, `2400` killed at `500s` wall) | **`12:58` (`459.8s` wall; `4775` army killed — `2.0x` Iter 34)** | **~10% faster step execution reached `12:58` inside `460s` wall; doubled kills vs #1 Div 1** |
 
 *(Non-runnable local Python 3.12 / startup bots: `sludgement2-revived`, `Thssprtssbt`, `oberon` — both `sludgement2-revived` and `Thssprtssbt` defeated live on AI Arena.)*
 
 ---
 
-## 2. Modular Architecture (`phoenix/bot/` — [PR #143](https://github.com/ferryzhou/sc2_bots/pull/143), `13cb155`)
+## 2. Structural Refactoring (`phoenix/bot/` — Iteration 35)
 
-Replaced the `5,104`-line single-file monolith with 6 focused, single-responsibility modules:
+Decomposed the remaining giant methods (`_macro` at `1,308` lines / `155` `if`s, `_micro` at `852` lines / `116` `if`s, `_defend_home_threat` at `356` lines, `_micro_observers` at `263` lines, and `on_step` at `210` lines) into **10 cohesive domain modules** and **114 single-responsibility functions** (`47.5` lines average; **max method length reduced `-91.4%` from `1,308` lines → `112` lines**, and actual code volume reduced **`-27%` from `207 KB` → `151 KB`**):
 
-| Module | Lines | Responsibility |
-|---|---|---|
-| [`bot/main.py`](./bot/main.py) | `341` *(down `-93.3%` from `5,104`)* | Top-level `PhoenixBot` lifecycle (`on_start`, `on_step`, `on_unit_created`, `on_end`) & high-level attack/stage orchestration |
-| [`bot/consts.py`](./bot/consts.py) | `192` | Unit compositions (`ARMY_COMP`, `CHARGELOT_*`, `CAPITAL_AIR_COMP`), unit-type sets, and timing/supply constants |
-| [`bot/intel.py`](./bot/intel.py) | `637` | `IntelMixin`: expansion verification (`_update_enemy_expanded`), composition supply reads, `_unexpanded_two_base_hold`, rush/all-in/contain reads |
-| [`bot/strategy.py`](./bot/strategy.py) | `401` | `StrategyMixin`: reactive `_choose_army_comp`, safe 3rd-base `_desired_bases`, `_is_engageable_home_raider` |
-| [`bot/macro.py`](./bot/macro.py) | `1,934` | `MacroMixin`: unified priority budget allocator, Robo/Stargate training, `_morph_archons`, `TemplarArchives` CIA scaling, upgrades & Chrono |
-| [`bot/micro.py`](./bot/micro.py) | `1,801` | `MicroMixin`: combat-units-first targeting, `Archon` splash micro, per-base mineral-line Observer anchoring, multi-base AA guard split |
+| Module | Iter 34 Lines (Max Fn) | Iter 35 Lines (Funcs / Max Fn) | Responsibility |
+|---|---|---|---|
+| [`bot/main.py`](./bot/main.py) | `341` (`on_step`: `210L`) | **`182`** (`5` fns / `on_step`: **`49L`**) | Executive `PhoenixBot` lifecycle & 49-line `on_step` coordinator |
+| [`bot/helpers.py`](./bot/helpers.py) | *(duplicated inline)* | **`134`** (`13` fns / `18L`) | `BotHelpersMixin`: shared unit/gate/tech/upgrade queries, `_queue_structure`, Blink & Alignment helpers |
+| [`bot/consts.py`](./bot/consts.py) | `192` | **`197`** (`1` fn / `_comp`: `6L`) | Compact `_comp()` army compositions, static defense weights, and target priority sets |
+| [`bot/intel.py`](./bot/intel.py) | `637` (`70L`) | **`598`** (`19` fns / `52L`) | `IntelMixin`: expansion/proxy verification, deduplicated `_home_threat_units`, rush/2-base-hold/emergency reads |
+| [`bot/strategy.py`](./bot/strategy.py) | `401` (`120L`) | **`495`** (`9` fns / `99L`) | `StrategyMixin`: reactive `_choose_army_comp`, `_desired_bases`, `_ground_engage_pos`, `_evaluate_push_hazards`, `_update_attack_decision` |
+| [`bot/production.py`](./bot/production.py) | *(inside `macro.py`)* | **`551`** (`13` fns / `88L`) | `ProductionMixin`: Robo/Stargate/Observer/`_morph_archons` training, tracker repair, research, Chrono |
+| [`bot/macro.py`](./bot/macro.py) | `1,934` (`_macro`: **`1,308L`**) | **`1,275`** (`19` fns / **`112L`**) | `MacroMixin`: decomposed priority budget planner (`_plan_supply_and_pylons`, `_plan_tech_progression`, `_plan_gateway_spawns_and_scaling`, etc.) |
+| [`bot/defense.py`](./bot/defense.py) | *(inside `micro.py`)* | **`837`** (`14` fns / **`106L`**) | `DefenseMixin`: Probe proxy pull & evacuation, `_step_single_observer`, deduplicated `_unrevealed_merge_point`, multi-base defense splitting |
+| [`bot/micro.py`](./bot/micro.py) | `1,801` (`_micro`: **`852L`**) | **`966`** (`14` fns / **`107L`**) | `MicroMixin`: `_shoot_best_in_range`, `_select_engagement_target`, `_find_offensive_blink_pos`, `_maneuver_engaged_unit`, `_march_with_cohesion` |
+| [`bot/tuning.py`](./bot/tuning.py) & [`bot/compat.py`](./bot/compat.py) | `184` | **`184`** (`7` fns / `27L`) | Cross-entropy parameter optimizer & 4.10 Linux client compatibility patch |
 
 ---
 
 ## 3. Iteration Progression Summary
 
 - **Iteration 31 ([PR #134](https://github.com/ferryzhou/sc2_bots/pull/134), `017c84f`):** Universal mineral-line flyer & Cloaked Banshee/Oracle defense (`_ground_engage_pos`, `_is_engageable_home_raider`, multi-base defender splitting, `190s` Robo + `195s` Observer #1).
-- **Iteration 32 ([PR #135](https://github.com/ferryzhou/sc2_bots/pull/135), `0293c2e`):** Unified `(reserve_m, reserve_g)` → `(free_m, free_g)` priority budget allocator replacing 9 competing `saving_for_*` flags, uninterrupted Probe production + `+6` transfer Probes on 3+ bases, faster 3rd/4th/5th Nexuses. **Promoted live from Division 5 (`1593` Elo) → Division 4 (`1677` Elo)!**
-- **Iteration 33 ([PR #142](https://github.com/ferryzhou/sc2_bots/pull/142), `78605c7`):** Raised `LIGHT_TRIGGER` (`5.0 → 10.0`), decoupled `TwilightCouncil` & 2nd/3rd `RoboticsFacility`/`Stargate` scaling, Observer `8–9` tile hover + Cyclone `Lock-On` break, 3–4 base Lanchester staging (`38/46/68` supply), cross-map Hellion/Reaper anti-kite-lure filter, `_fortified_static_supply` & high-ground 1-base ramp rallying.
-- **Iteration 34 ([PR #143](https://github.com/ferryzhou/sc2_bots/pull/143), `13cb155`):**
-  1. **Modularized `phoenix/bot/`** (`5,104`-line `main.py` → `341` lines + 5 focused modules).
-  2. **CIA `Archon` Tech & Observer Discipline (`#5166519 ArchonBot`):** Decoupled `TemplarArchives` (ordered after `Robo #2` + `Charge`), surplus-gas WarpGate `HighTemplar` → `_morph_archons`, `Archon` biological-splash micro, Psionic accounting, and `<=3` non-detection Observer cap.
-  3. **2-Base Anti-All-In Hold (`#5166517 Molly` 5-Rax, `#5166228 saycheese` 6-Gate, `TankLibBot`):** Fixed premature `_established_macro` latch; added `_unexpanded_two_base_hold` (`03:15–06:30`) to cap bases at `2` and Probes at `38` while boosting to `5–6` Gateways + `2` Natural Shield Batteries and holding defender's advantage until `38` army supply.
-  4. **Combat-Units-First Targeting & Proxy-Nexus Filter (`#5166520 RealAura`):** Prioritized non-worker combat units over `40`-HP pulled workers in `ShootTargetInRange` & `reachable_units`, ignored proxy townhalls `< 45` tiles from Main, and detected early worker+unit rushes.
-  5. **Multi-Base Banshee/Cloak Defense (`who` Div 1 `2044` Elo):** Per-base anchored home Observers (`<=7.5` tiles of ready Nexuses), secondary-base AA Stalker guard (`2–3` Stalkers vs `>=2` Banshees/Oracles), tightened void-space flyer filtering, and `Forge` + mineral-line `PhotonCannon`s enabled during active `_home_threat()`.
+- **Iteration 32 ([PR #135](https://github.com/ferryzhou/sc2_bots/pull/135), `0293c2e`):** Unified `(reserve_m, reserve_g)` → `(free_m, free_g)` priority budget allocator, uninterrupted Probe production + `+6` transfer Probes on 3+ bases. **Promoted live from Division 5 (`1593` Elo) → Division 4 (`1677` Elo)!**
+- **Iteration 33 ([PR #142](https://github.com/ferryzhou/sc2_bots/pull/142), `78605c7`):** Raised `LIGHT_TRIGGER` (`5.0 → 10.0`), decoupled `TwilightCouncil` & 2nd/3rd `RoboticsFacility`/`Stargate` scaling, Observer `8–9` tile hover + Cyclone `Lock-On` break, 3–4 base Lanchester staging, `_fortified_static_supply` & high-ground 1-base ramp rallying.
+- **Iteration 34 ([PR #143](https://github.com/ferryzhou/sc2_bots/pull/143), `13cb155`):** Initial 6-file split from `5,104`-line `main.py`; `TemplarArchives` + `Archon` splash + `<=3` non-detection Observer cap; `_unexpanded_two_base_hold` (`03:15–06:30`); combat-units-first targeting & proxy-Nexus filter; per-base mineral-line Observer anchoring & AA Stalker base guards.
+- **Iteration 35 (Structural Refactoring + PvP Cloak/Staging Fixes):**
+  1. **True Method-Level Decomposition:** Split `macro.py` (`1,308`-line `_macro`) into `production.py` + 19 focused planner methods (`<=112L`), split `micro.py` (`852`-line `_micro` + `356`-line `_defend_home_threat`) into `defense.py` + `micro.py` (`<=107L`), extracted `BotHelpersMixin` (`helpers.py`) to eliminate ~55KB of duplicated boilerplate, and slimmed `main.py` `on_step` to `49` lines.
+  2. **Unarmed Enemy `Observer` False-Detection Fix (`intel.py`, `defense.py`, `helpers.py`):** Excluded unarmed enemy `Observer`s (`u.is_cloaked == True`) and burrowed `CreepTumor`s from latching `_need_detection` or hijacking Observer/army cloak logic — converting `ArchonBot`, `mini-puck`, `Creepy_strategies`, and `norman` into outright Victories!
+  3. **3-Base Immediate Lanchester Staging, PvP Splash Transition & `900m` Mineral-Dump Valve (`strategy.py`, `macro.py`):** Closed the `05:30–06:30` 3rd-Nexus staging gap against low `Tuner` `attack_at_supply` samples, added 3-base `Colossus` transition vs enemy `Colossi`/`2+ Archons` once `>=4` Immortals are out, and allowed Chargelot warp-ins above `900` free minerals even vs splash.

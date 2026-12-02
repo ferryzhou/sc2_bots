@@ -3,97 +3,63 @@
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.ids.upgrade_id import UpgradeId
 
-ARMY_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 1.0, "priority": 0},
-}
 
-LATE_COMP: dict[UnitID, dict] = {
-    UnitID.IMMORTAL: {"proportion": 0.3, "priority": 0},
-    UnitID.COLOSSUS: {"proportion": 0.2, "priority": 1},
-    UnitID.STALKER: {"proportion": 0.5, "priority": 2},
-}
+def _comp(*entries: tuple[UnitID, float]) -> dict[UnitID, dict]:
+    """Build an ares SpawnController/ProductionController composition dict."""
+    return {
+        unit_id: {"proportion": prop, "priority": idx}
+        for idx, (unit_id, prop) in enumerate(entries)
+    }
 
-IMMORTAL_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 0.65, "priority": 0},
-    UnitID.IMMORTAL: {"proportion": 0.35, "priority": 1},
-}
 
-COLOSSUS_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 0.75, "priority": 0},
-    UnitID.COLOSSUS: {"proportion": 0.25, "priority": 1},
-}
+ARMY_COMP = _comp((UnitID.STALKER, 1.0))
+LATE_COMP = _comp(
+    (UnitID.IMMORTAL, 0.30), (UnitID.COLOSSUS, 0.20), (UnitID.STALKER, 0.50)
+)
+IMMORTAL_COMP = _comp((UnitID.STALKER, 0.65), (UnitID.IMMORTAL, 0.35))
+COLOSSUS_COMP = _comp((UnitID.STALKER, 0.75), (UnitID.COLOSSUS, 0.25))
+MIXED_ROBO_COMP = _comp(
+    (UnitID.STALKER, 0.55), (UnitID.IMMORTAL, 0.25), (UnitID.COLOSSUS, 0.20)
+)
 
-MIXED_ROBO_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 0.55, "priority": 0},
-    UnitID.IMMORTAL: {"proportion": 0.25, "priority": 1},
-    UnitID.COLOSSUS: {"proportion": 0.20, "priority": 2},
-}
+CHARGELOT_IMMORTAL_COMP = _comp(
+    (UnitID.STALKER, 0.45), (UnitID.ZEALOT, 0.25), (UnitID.IMMORTAL, 0.30)
+)
+CHARGELOT_COLOSSUS_COMP = _comp(
+    (UnitID.STALKER, 0.50), (UnitID.ZEALOT, 0.25), (UnitID.COLOSSUS, 0.25)
+)
+CHARGELOT_MIXED_COMP = _comp(
+    (UnitID.STALKER, 0.35),
+    (UnitID.ZEALOT, 0.25),
+    (UnitID.IMMORTAL, 0.20),
+    (UnitID.COLOSSUS, 0.20),
+)
+CHARGELOT_LATE_COMP = _comp(
+    (UnitID.IMMORTAL, 0.25),
+    (UnitID.COLOSSUS, 0.20),
+    (UnitID.STALKER, 0.35),
+    (UnitID.ZEALOT, 0.20),
+)
 
-CHARGELOT_IMMORTAL_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 0.45, "priority": 0},
-    UnitID.ZEALOT: {"proportion": 0.25, "priority": 1},
-    UnitID.IMMORTAL: {"proportion": 0.30, "priority": 2},
-}
+CHARGELOT_GROUND_IMMORTAL_COMP = _comp(
+    (UnitID.ZEALOT, 0.45), (UnitID.IMMORTAL, 0.35), (UnitID.STALKER, 0.20)
+)
+CHARGELOT_GROUND_COLOSSUS_COMP = _comp(
+    (UnitID.ZEALOT, 0.45), (UnitID.COLOSSUS, 0.25), (UnitID.STALKER, 0.30)
+)
+CHARGELOT_GROUND_MIXED_COMP = _comp(
+    (UnitID.ZEALOT, 0.40),
+    (UnitID.IMMORTAL, 0.22),
+    (UnitID.COLOSSUS, 0.18),
+    (UnitID.STALKER, 0.20),
+)
 
-CHARGELOT_COLOSSUS_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 0.50, "priority": 0},
-    UnitID.ZEALOT: {"proportion": 0.25, "priority": 1},
-    UnitID.COLOSSUS: {"proportion": 0.25, "priority": 2},
-}
-
-CHARGELOT_MIXED_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 0.35, "priority": 0},
-    UnitID.ZEALOT: {"proportion": 0.25, "priority": 1},
-    UnitID.IMMORTAL: {"proportion": 0.20, "priority": 2},
-    UnitID.COLOSSUS: {"proportion": 0.20, "priority": 3},
-}
-
-CHARGELOT_LATE_COMP: dict[UnitID, dict] = {
-    UnitID.IMMORTAL: {"proportion": 0.25, "priority": 0},
-    UnitID.COLOSSUS: {"proportion": 0.20, "priority": 1},
-    UnitID.STALKER: {"proportion": 0.35, "priority": 2},
-    UnitID.ZEALOT: {"proportion": 0.20, "priority": 3},
-}
-
-CHARGELOT_GROUND_IMMORTAL_COMP: dict[UnitID, dict] = {
-    UnitID.ZEALOT: {"proportion": 0.45, "priority": 0},
-    UnitID.IMMORTAL: {"proportion": 0.35, "priority": 1},
-    UnitID.STALKER: {"proportion": 0.20, "priority": 2},
-}
-
-CHARGELOT_GROUND_COLOSSUS_COMP: dict[UnitID, dict] = {
-    UnitID.ZEALOT: {"proportion": 0.45, "priority": 0},
-    UnitID.COLOSSUS: {"proportion": 0.25, "priority": 1},
-    UnitID.STALKER: {"proportion": 0.30, "priority": 2},
-}
-
-CHARGELOT_GROUND_MIXED_COMP: dict[UnitID, dict] = {
-    UnitID.ZEALOT: {"proportion": 0.40, "priority": 0},
-    UnitID.IMMORTAL: {"proportion": 0.22, "priority": 1},
-    UnitID.COLOSSUS: {"proportion": 0.18, "priority": 2},
-    UnitID.STALKER: {"proportion": 0.20, "priority": 3},
-}
-
-CAPITAL_AIR_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 0.55, "priority": 0},
-    UnitID.VOIDRAY: {"proportion": 0.45, "priority": 1},
-}
-
-CHARGELOT_CAPITAL_AIR_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 0.35, "priority": 0},
-    UnitID.VOIDRAY: {"proportion": 0.35, "priority": 1},
-    UnitID.ZEALOT: {"proportion": 0.30, "priority": 2},
-}
-
-CHARGELOT_AA_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 0.75, "priority": 0},
-    UnitID.ZEALOT: {"proportion": 0.25, "priority": 1},
-}
-
-EMERGENCY_COMP: dict[UnitID, dict] = {
-    UnitID.STALKER: {"proportion": 0.5, "priority": 0},
-    UnitID.ZEALOT: {"proportion": 0.5, "priority": 1},
-}
+CAPITAL_AIR_COMP = _comp((UnitID.STALKER, 0.55), (UnitID.VOIDRAY, 0.45))
+CHARGELOT_CAPITAL_AIR_COMP = _comp(
+    (UnitID.STALKER, 0.35), (UnitID.VOIDRAY, 0.35), (UnitID.ZEALOT, 0.30)
+)
+CHARGELOT_AA_COMP = _comp((UnitID.STALKER, 0.75), (UnitID.ZEALOT, 0.25))
+EMERGENCY_COMP = _comp((UnitID.STALKER, 0.50), (UnitID.ZEALOT, 0.50))
 
 ARMORED_TRIGGER: float = 8.0
 LIGHT_TRIGGER: float = 10.0
@@ -150,6 +116,45 @@ TOWNHALL_TYPES: set[UnitID] = {
     UnitID.LAIR,
     UnitID.HIVE,
 }
+
+STATIC_DEFENSE_WEIGHTS: dict[UnitID, float] = {
+    UnitID.PHOTONCANNON: 3.0,
+    UnitID.BUNKER: 4.0,
+    UnitID.SPINECRAWLER: 2.5,
+    UnitID.PLANETARYFORTRESS: 10.0,
+}
+
+SIEGE_PRIORITY_TYPES: set[UnitID] = {
+    UnitID.COLOSSUS,
+    UnitID.LURKERMPBURROWED,
+    UnitID.SIEGETANKSIEGED,
+    UnitID.LIBERATORAG,
+    UnitID.WIDOWMINEBURROWED,
+}
+
+HIGH_PRIORITY_AIR_SUPPORT: set[UnitID] = {
+    UnitID.VOIDRAY,
+    UnitID.RAVEN,
+    UnitID.VIPER,
+    UnitID.BANSHEE,
+    UnitID.ORACLE,
+}
+
+KEY_AIR_SUPPORT_TYPES: set[UnitID] = HIGH_PRIORITY_AIR_SUPPORT | {
+    UnitID.WARPPRISM,
+    UnitID.WARPPRISMPHASING,
+    UnitID.MEDIVAC,
+}
+
+HEAVY_SIEGE_TYPES: set[UnitID] = {
+    UnitID.SIEGETANK,
+    UnitID.SIEGETANKSIEGED,
+    UnitID.LIBERATORAG,
+    UnitID.THOR,
+    UnitID.THORAP,
+}
+
+WIDOW_MINE_TYPES: set[UnitID] = {UnitID.WIDOWMINE, UnitID.WIDOWMINEBURROWED}
 
 BUILD_ORDER_DEADLINE: float = 200.0
 BUILD_ORDER_SUPPLY_CAP: float = 36.0

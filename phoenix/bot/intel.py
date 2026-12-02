@@ -20,9 +20,41 @@ from bot.consts import (
     EARLY_THREAT_UNTIL,
     ONE_BASE_MIN_GAS,
     ONE_BASE_MIN_GATES,
+    STATIC_DEFENSE_WEIGHTS,
     SUPPORT_AIR_TYPES,
     TOWNHALL_TYPES,
 )
+
+PROXY_AGGRESSION_STRUCTURES: set[UnitID] = {
+    UnitID.GATEWAY,
+    UnitID.WARPGATE,
+    UnitID.PYLON,
+    UnitID.PHOTONCANNON,
+    UnitID.STARGATE,
+    UnitID.BARRACKS,
+    UnitID.BUNKER,
+    UnitID.FACTORY,
+    UnitID.NEXUS,
+    UnitID.COMMANDCENTER,
+}
+
+PROXY_PRODUCTION_STRUCTURES: set[UnitID] = {
+    UnitID.STARGATE,
+    UnitID.ROBOTICSFACILITY,
+    UnitID.GATEWAY,
+    UnitID.WARPGATE,
+    UnitID.BARRACKS,
+    UnitID.FACTORY,
+    UnitID.STARPORT,
+}
+
+GROUND_STATIC_STRUCTURES: set[UnitID] = {
+    UnitID.SPINECRAWLER,
+    UnitID.SPINECRAWLERUPROOTED,
+    UnitID.BUNKER,
+    UnitID.PLANETARYFORTRESS,
+    UnitID.PHOTONCANNON,
+}
 
 
 class IntelMixin:
@@ -30,17 +62,11 @@ class IntelMixin:
 
     def _update_enemy_expanded(self) -> None:
         """Latch `_enemy_has_expanded` only on genuine expansions, ignoring
-        proxy cheese townhalls placed near our own base (e.g. RealAura's 01:13
-        in-base proxy Nexus 12 tiles from our Main)."""
+        proxy cheese townhalls placed near our own base."""
         if self._enemy_has_expanded or not self.mediator.get_enemy_expanded:
             return
         enemy_ths = self.enemy_structures.of_type(TOWNHALL_TYPES)
-        proxy_ths = [
-            th
-            for th in enemy_ths
-            if th.distance_to(self.start_location) < 45.0
-        ]
-        if proxy_ths:
+        if any(th.distance_to(self.start_location) < 45.0 for th in enemy_ths):
             enemy_main = self.enemy_start_locations[0]
             real_expansions = [
                 th
@@ -56,8 +82,8 @@ class IntelMixin:
         """Scouted tell of a committed one-base all-in before our own natural."""
         if self._enemy_has_expanded:
             return False
-        gates = self.enemy_structures.filter(
-            lambda s: s.type_id in (UnitID.GATEWAY, UnitID.WARPGATE)
+        gates = self.enemy_structures.of_type(
+            {UnitID.GATEWAY, UnitID.WARPGATE}
         ).amount
         p_gas = self.enemy_structures(UnitID.ASSIMILATOR).amount
         if gates >= 3 or (
@@ -66,40 +92,22 @@ class IntelMixin:
             and self.time >= 150.0
         ):
             return True
-        rax = self.enemy_structures.filter(
-            lambda s: s.type_id in (UnitID.BARRACKS, UnitID.BARRACKSFLYING)
+        rax = self.enemy_structures.of_type(
+            {UnitID.BARRACKS, UnitID.BARRACKSFLYING}
         ).amount
-        rax_techlabs = self.enemy_structures(UnitID.BARRACKSTECHLAB).amount
+        rax_tl = self.enemy_structures(UnitID.BARRACKSTECHLAB).amount
         marauders = self.enemy_units(UnitID.MARAUDER).amount
         return (
             rax >= 3
-            or (rax >= ONE_BASE_MIN_GATES and rax_techlabs >= 2)
-            or (
-                rax >= ONE_BASE_MIN_GATES
-                and rax_techlabs >= 1
-                and self.time < 105.0
-            )
+            or (rax >= ONE_BASE_MIN_GATES and rax_tl >= 2)
+            or (rax >= ONE_BASE_MIN_GATES and rax_tl >= 1 and self.time < 105.0)
             or (rax >= ONE_BASE_MIN_GATES and marauders >= 2)
         )
 
     def _enemy_proxy_aggression(self) -> bool:
         """Forward proxy structure tell near our start location."""
-        if self.mediator.get_is_proxy_zealot:
-            return True
-        return any(
-            s.type_id
-            in (
-                UnitID.GATEWAY,
-                UnitID.WARPGATE,
-                UnitID.PYLON,
-                UnitID.PHOTONCANNON,
-                UnitID.STARGATE,
-                UnitID.BARRACKS,
-                UnitID.BUNKER,
-                UnitID.FACTORY,
-                UnitID.NEXUS,
-                UnitID.COMMANDCENTER,
-            )
+        return self.mediator.get_is_proxy_zealot or any(
+            s.type_id in PROXY_AGGRESSION_STRUCTURES
             and s.distance_to(self.start_location) < 65.0
             for s in self.enemy_structures
         )
@@ -124,32 +132,40 @@ class IntelMixin:
             )
 
     def _update_detection(self) -> None:
-        """Latch detection need once any cloaked/burrowed unit or tech structure
-        is scouted."""
+        """Latch detection need once any cloaked/burrowed unit or tech structure is scouted."""
         if self._need_detection:
             return
-        found = any(
-            u.is_cloaked or u.is_burrowed or u.type_id in CLOAK_BURROW_UNITS
-            for u in self.enemy_units
-        )
-        if not found:
-            found = any(
+        non_threat_cloak = COMMON_UNIT_IGNORE_TYPES | {
+            UnitID.OBSERVER,
+            UnitID.OBSERVERSIEGEMODE,
+        }
+        found = (
+            any(
+                u.type_id not in non_threat_cloak
+                and (
+                    u.is_cloaked
+                    or u.is_burrowed
+                    or u.type_id in CLOAK_BURROW_UNITS
+                )
+                for u in self.enemy_units
+            )
+            or any(
                 u.type_id in CLOAK_BURROW_UNITS
                 for units in self.mediator.get_enemy_army_dict.values()
                 for u in units
             )
-        if not found:
-            found = any(
+            or any(
                 s.type_id in CLOAK_BURROW_STRUCTURES
                 for s in self.enemy_structures
-            ) or (
+            )
+            or (
                 self.time < 270.0
-                and self.enemy_structures.filter(
-                    lambda s: s.type_id
-                    in (UnitID.STARPORT, UnitID.STARPORTFLYING)
+                and self.enemy_structures.of_type(
+                    {UnitID.STARPORT, UnitID.STARPORTFLYING}
                 ).amount
                 >= 2
             )
+        )
         if found:
             self._need_detection = True
             if not self._detection_logged:
@@ -159,12 +175,11 @@ class IntelMixin:
                 )
 
     def _midgame_nat_rescout(self) -> None:
-        """Send one Probe to verify the enemy natural around 3:10-3:35 if our
-        early scout missed a 2-base expansion (confirms 1-Rax FE vs 1-base
-        5-Rax/6-Gate before our 04:45 3rd-Nexus decision)."""
-        is_terran = self.enemy_race == Race.Terran
+        """Send one Probe around 3:10-3:35 to verify enemy natural expansion."""
         start_t, end_t, abort_t = (
-            (215.0, 275.0, 320.0) if is_terran else (190.0, 260.0, 300.0)
+            (215.0, 275.0, 320.0)
+            if self.enemy_race == Race.Terran
+            else (190.0, 260.0, 300.0)
         )
         enemy_nat: Point2 = self.mediator.get_enemy_nat
         if self._nat_rescout_tag is not None:
@@ -181,8 +196,8 @@ class IntelMixin:
                     )
                 self._nat_rescout_tag = None
                 self._nat_rescout_done = True
-                return
-            scout.move(enemy_nat)
+            else:
+                scout.move(enemy_nat)
             return
 
         if (
@@ -209,23 +224,15 @@ class IntelMixin:
     def _fortified_static_supply(
         self, ref_pos: Point2, radius: float
     ) -> float:
-        """Effective combat supply of ready enemy static defenses (Photon
-        Cannons, Bunkers, Spine Crawlers, Planetary Fortresses) plus nearby
-        supporting Shield Batteries within `radius` of `ref_pos`."""
-        static_weights = {
-            UnitID.PHOTONCANNON: 3.0,
-            UnitID.BUNKER: 4.0,
-            UnitID.SPINECRAWLER: 2.5,
-            UnitID.PLANETARYFORTRESS: 10.0,
-        }
+        """Effective combat supply of ready enemy static defenses and batteries."""
         shooters = [
             s
             for s in self.enemy_structures
             if s.build_progress >= 0.85
-            and s.type_id in static_weights
+            and s.type_id in STATIC_DEFENSE_WEIGHTS
             and s.distance_to(ref_pos) <= radius
         ]
-        sup = sum(static_weights[s.type_id] for s in shooters)
+        sup = sum(STATIC_DEFENSE_WEIGHTS[s.type_id] for s in shooters)
         if shooters or self.enemy_units:
             batteries = [
                 b
@@ -247,8 +254,7 @@ class IntelMixin:
 
     def _enemy_armored_light_supply(self) -> tuple[float, float]:
         """Scouted enemy GROUND army supply split into armored vs light.
-        Excludes flyers and Psionic Archons (Archons take 0 Immortal bonus
-        damage and deal +10 biological splash to Zealots)."""
+        Excludes flyers and Psionic Archons."""
         armored = light = 0.0
         queens = 0
         for units in self.mediator.get_enemy_army_dict.values():
@@ -283,47 +289,36 @@ class IntelMixin:
                     UnitID.GHOST,
                 ):
                     light += sup
-        if self.time >= 300.0 and queens > 4:
-            light += 2.0 * (queens - 4)
         if self.time >= 300.0:
-            ground_def_count = self.enemy_structures.of_type(
-                {
-                    UnitID.SPINECRAWLER,
-                    UnitID.SPINECRAWLERUPROOTED,
-                    UnitID.BUNKER,
-                    UnitID.PLANETARYFORTRESS,
-                    UnitID.PHOTONCANNON,
-                }
+            if queens > 4:
+                light += 2.0 * (queens - 4)
+            ground_def = self.enemy_structures.of_type(
+                GROUND_STATIC_STRUCTURES
             ).amount
-            if ground_def_count >= 4:
-                armored += 2.0 * ground_def_count
+            if ground_def >= 4:
+                armored += 2.0 * ground_def
         return armored, light
 
     def _enemy_air_supply(self) -> float:
-        """Scouted enemy FLYING combat army supply that threatens ground or
-        air-dominance (excludes overlords, non-combat support flyers, and pure
-        air-to-air VikingFighters / Corruptors)."""
-        air = 0.0
-        for units in self.mediator.get_enemy_army_dict.values():
-            for u in units:
-                if (
-                    u.is_flying
-                    and u.type_id not in WORKER_TYPES
-                    and u.type_id not in SUPPORT_AIR_TYPES
-                    and u.type_id
-                    not in (UnitID.VIKINGFIGHTER, UnitID.CORRUPTOR)
-                    and not u.is_hallucination
-                ):
-                    air += self.calculate_supply_cost(u.type_id)
-        return air
+        """Scouted enemy FLYING combat army supply threatening ground/air-dominance."""
+        excluded = WORKER_TYPES | SUPPORT_AIR_TYPES | {
+            UnitID.VIKINGFIGHTER,
+            UnitID.CORRUPTOR,
+        }
+        return sum(
+            self.calculate_supply_cost(u.type_id)
+            for units in self.mediator.get_enemy_army_dict.values()
+            for u in units
+            if u.is_flying and u.type_id not in excluded and not u.is_hallucination
+        )
 
-    def _home_threat(self) -> Optional[Unit]:
-        """Closest enemy combat unit near any of our townhalls or shelling
-        our outer structures."""
-        threats: list[Unit] = [
+    def _home_threat_units(self, include_workers: bool = False) -> list[Unit]:
+        """Engageable enemy units threatening our townhalls or ready structures."""
+        return [
             u
             for u in self.enemy_units
             if u.type_id not in COMMON_UNIT_IGNORE_TYPES
+            and (include_workers or u.type_id not in WORKER_TYPES)
             and not u.is_memory
             and not u.is_hallucination
             and (
@@ -337,63 +332,52 @@ class IntelMixin:
             )
             and self._is_engageable_home_raider(u)
         ]
-        if not threats:
-            return None
-        return cy_closest_to(self.start_location, Units(threats, self))
+
+    def _home_threat(self) -> Optional[Unit]:
+        """Closest enemy unit near any townhall or shelling outer structures."""
+        threats = self._home_threat_units(include_workers=True)
+        return (
+            cy_closest_to(self.start_location, Units(threats, self))
+            if threats
+            else None
+        )
 
     def _serious_home_threat(self) -> bool:
-        """True when a real attack (>= 5.0 combat supply or >= 35% of our army)
-        is threatening our bases."""
-        threats = [
-            u
-            for u in self.enemy_units
-            if u.type_id not in WORKER_TYPES
-            and u.type_id not in COMMON_UNIT_IGNORE_TYPES
-            and not u.is_memory
-            and not u.is_hallucination
-            and (
-                any(u.distance_to(th) < DEFEND_RADIUS for th in self.townhalls)
-                or any(
-                    u.distance_to(s) < 14.0 for s in self.structures.ready
-                )
-            )
-            and self._is_engageable_home_raider(u)
-        ]
+        """True when >= 5.0 combat supply or >= 35% of our army threatens home."""
+        threats = self._home_threat_units(include_workers=False)
         if not threats:
             return False
-        threat_supply = sum(
-            self.calculate_supply_cost(u.type_id) for u in threats
+        threat_sup = sum(self.calculate_supply_cost(u.type_id) for u in threats)
+        return threat_sup >= 5.0 or threat_sup >= 0.35 * max(
+            self._army_supply(), 1.0
         )
-        own_army = max(self.supply_used - self.supply_workers, 1.0)
-        return threat_supply >= 5.0 or threat_supply >= 0.35 * own_army
 
     def _early_aggression_seen(self) -> bool:
-        """Enemy combat units, worker-pull squad, or proxy structures near our main."""
-        combat = [
-            u
+        """Enemy combat units, worker-pull squad, or proxy structures near main."""
+        combat = sum(
+            1
             for u in self.enemy_units
-            if u.type_id not in WORKER_TYPES
+            if not u.is_memory
+            and u.type_id not in WORKER_TYPES
             and u.type_id not in COMMON_UNIT_IGNORE_TYPES
-            and not u.is_memory
             and u.distance_to(self.start_location) < 50.0
-        ]
-        pulled_workers = [
-            w
+        )
+        pulled_workers = sum(
+            1
             for w in self.enemy_units
-            if w.type_id in WORKER_TYPES
-            and not w.is_memory
+            if not w.is_memory
+            and w.type_id in WORKER_TYPES
             and w.distance_to(self.start_location) < 32.0
-        ]
-        proxy = [
-            s
+        )
+        proxy = any(
+            s.distance_to(self.start_location) < 50.0
             for s in self.enemy_structures
-            if s.distance_to(self.start_location) < 50.0
-        ]
+        )
         return (
-            len(combat) >= 3
-            or len(proxy) >= 1
-            or len(pulled_workers) >= 5
-            or (len(pulled_workers) >= 3 and len(combat) >= 1)
+            combat >= 3
+            or proxy
+            or pulled_workers >= 5
+            or (pulled_workers >= 3 and combat >= 1)
         )
 
     def _intel_rush(self) -> bool:
@@ -402,18 +386,19 @@ class IntelMixin:
         pulled_workers = sum(
             1
             for w in self.enemy_units
-            if w.type_id in WORKER_TYPES
-            and not w.is_memory
+            if not w.is_memory
+            and w.type_id in WORKER_TYPES
             and w.distance_to(self.start_location) < 32.0
         )
         close_combat = sum(
             1
             for u in self.enemy_units
-            if u.type_id not in WORKER_TYPES
+            if not u.is_memory
+            and u.type_id not in WORKER_TYPES
             and u.type_id not in COMMON_UNIT_IGNORE_TYPES
-            and not u.is_memory
             and u.distance_to(self.start_location) < 32.0
         )
+        enemy_dict = m.get_enemy_army_dict
         if (
             m.get_enemy_ling_rushed
             or m.get_enemy_worker_rushed
@@ -432,22 +417,16 @@ class IntelMixin:
                 m.get_enemy_went_marine_rush
                 and not self.get_enemy_proxies(15.0, m.get_own_nat)
             )
-            or (
-                self.time < 240.0
-                and len(m.get_enemy_army_dict[UnitID.ROACH]) >= 3
-            )
-            or (
-                self.time < 105.0
-                and len(m.get_enemy_army_dict[UnitID.ZERGLING]) >= 1
-            )
+            or (self.time < 240.0 and len(enemy_dict[UnitID.ROACH]) >= 3)
+            or (self.time < 105.0 and len(enemy_dict[UnitID.ZERGLING]) >= 1)
         ):
             return True
         if self._enemy_has_expanded:
             return False
         if m.get_enemy_marauder_rush:
             return True
-        rax = self.enemy_structures.filter(
-            lambda s: s.type_id in (UnitID.BARRACKS, UnitID.BARRACKSFLYING)
+        rax = self.enemy_structures.of_type(
+            {UnitID.BARRACKS, UnitID.BARRACKSFLYING}
         ).amount
         rax_tl = self.enemy_structures(UnitID.BARRACKSTECHLAB).amount
         return (self.time < 120.0 and rax >= 3) or (
@@ -456,11 +435,7 @@ class IntelMixin:
 
     @property
     def _unexpanded_two_base_hold(self) -> bool:
-        """2-base anti-all-in posture (fixes Molly 1-base 5-Rax & saycheese
-        1-base 6-Gate): when we already hold 2 ready Nexuses (`SafeExpand`) and
-        the enemy still has not expanded between 03:15 and 06:30, keep Robo +
-        Blink + 38 Probes running while pausing Base #3, scaling to 5-6
-        Gateways + 2 Natural Shield Batteries, and holding defender's advantage."""
+        """2-base anti-all-in posture vs 1-base opponents between 03:15 and 06:30."""
         return (
             len(self.townhalls.ready) >= 2
             and self.supply_workers >= 26
@@ -471,13 +446,8 @@ class IntelMixin:
 
     @property
     def _enemy_all_in(self) -> bool:
-        """1-base emergency all-in read when we are still on 1 base or facing a
-        close proxy contain. Once established on 2 ready bases (>=27 workers),
-        `_unexpanded_two_base_hold` handles 1-base timings without capping
-        workers at 28 or shutting off Robo/Blink tech."""
-        if not (210.0 < self.time < 660.0):
-            return False
-        if self._enemy_has_expanded:
+        """1-base emergency all-in read when still on 1 base or proxy-contained."""
+        if not (210.0 < self.time < 660.0) or self._enemy_has_expanded:
             return False
         proxy_contain = (
             self._fortified_static_supply(self.start_location, 45.0) >= 5.0
@@ -485,16 +455,7 @@ class IntelMixin:
                 1
                 for s in self.enemy_structures
                 if s.distance_to(self.start_location) < 48.0
-                and s.type_id
-                in (
-                    UnitID.STARGATE,
-                    UnitID.ROBOTICSFACILITY,
-                    UnitID.GATEWAY,
-                    UnitID.WARPGATE,
-                    UnitID.BARRACKS,
-                    UnitID.FACTORY,
-                    UnitID.STARPORT,
-                )
+                and s.type_id in PROXY_PRODUCTION_STRUCTURES
             )
             >= 2
         )
@@ -508,10 +469,7 @@ class IntelMixin:
             )
             or (
                 self._posthold_logged
-                and (
-                    len(self.townhalls) >= 2
-                    or (self.supply_used - self.supply_workers) >= 16.0
-                )
+                and (len(self.townhalls) >= 2 or self._army_supply() >= 16.0)
             )
         ):
             return False
@@ -529,11 +487,10 @@ class IntelMixin:
         )
 
     def _won_the_hold(self) -> bool:
-        """True once an early/1-base all-in is weathered and our army clearly
-        outweighs enemy units + proxy static defenses."""
+        """True once an early/1-base all-in is weathered and our army dominates."""
         if self.time < 390.0:
             return False
-        own = self.supply_used - self.supply_workers
+        own = self._army_supply()
         own_val = sum(
             self.calculate_unit_value(u.type_id).minerals
             + self.calculate_unit_value(u.type_id).vespene
@@ -565,14 +522,40 @@ class IntelMixin:
             or own_val >= ratio * max(enemy_val, 1.0)
         )
 
-    def _update_emergency(self) -> None:
-        """Rush defense mode: abort economic opening and lock into 1-base/early
-        rush defense until stabilized."""
-        intel_rush: bool = self._intel_rush()
-        early_rush = (intel_rush or self._early_aggression_seen()) and (
-            self.time < EARLY_THREAT_UNTIL
+    def _should_release_emergency(
+        self, army_supply: float, scouted_enemy: float
+    ) -> bool:
+        """True when an emergency hold has clearly stabilized on 2+ ready bases."""
+        if self._won_the_hold():
+            return True
+        if (
+            self.time >= 300.0
+            and len(self.townhalls.ready) >= 2
+            and army_supply >= 16.0
+            and army_supply >= 1.8 * max(scouted_enemy, 1.0)
+            and (
+                not self._home_threat()
+                or (
+                    (self._enemy_has_expanded or self.time >= 360.0)
+                    and not self._serious_home_threat()
+                )
+            )
+        ):
+            return True
+        return (
+            self.time >= 240.0
+            and len(self.townhalls.ready) >= 2
+            and self._enemy_has_expanded
+            and army_supply >= 8.0
+            and not self._serious_home_threat()
         )
-        army_supply = self.supply_used - self.supply_workers
+
+    def _update_emergency(self) -> None:
+        """Manage rush/all-in emergency lockdown and release."""
+        early_rush = (
+            self._intel_rush() or self._early_aggression_seen()
+        ) and self.time < EARLY_THREAT_UNTIL
+        army_supply = self._army_supply()
         scouted_enemy = (
             sum(
                 self.calculate_supply_cost(u.type_id)
@@ -582,29 +565,7 @@ class IntelMixin:
             )
             + self._fortified_static_supply(self.start_location, 46.0)
         )
-        if (
-            self._won_the_hold()
-            or (
-                self.time >= 300.0
-                and len(self.townhalls.ready) >= 2
-                and army_supply >= 16.0
-                and army_supply >= 1.8 * max(scouted_enemy, 1.0)
-                and (
-                    not self._home_threat()
-                    or (
-                        (self._enemy_has_expanded or self.time >= 360.0)
-                        and not self._serious_home_threat()
-                    )
-                )
-            )
-            or (
-                self.time >= 240.0
-                and len(self.townhalls.ready) >= 2
-                and self._enemy_has_expanded
-                and army_supply >= 8.0
-                and not self._serious_home_threat()
-            )
-        ):
+        if self._should_release_emergency(army_supply, scouted_enemy):
             if self._emergency:
                 self._emergency = False
                 logger.warning(
