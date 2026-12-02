@@ -263,6 +263,19 @@ lessons:
       - "archon/tests/test_invariants.py::test_l023_priority_colossus_trains_and_reserves_without_gas_deadlock"
     status: codified
 
+  - id: L024
+    date: "2026-12-01"
+    source: "Online Comp 38 Sprint 8 verify (#5167386 Loss vs LoveBuzz [T, 12:04]) + Gate 3 voidray regression diagnosis + architectural Plan/Execution review"
+    layer: macro
+    symptom: "Ad-hoc saving_for_colossus froze Warp Gates during low-eco recovery (#5167386 LoveBuzz), and naive Gateway affordability filtering let 100m Zealots snipe minerals before 125m Stalkers, 150m Gateways/Stargates, or 300m Colossi on fine-grained SC2 income ticks (caught by live voidray sparring: 15 Zealots vs 5 Stalkers, 4 Gates)."
+    root_cause: "Lack of a unified Plan-to-Execution resource allocator governing ALL 3 facility classes (Robo, Stargate, Gateway) + planned production buildings with decoupled gas/mineral reservations, facility-local supply-weighted deficits, and infra-before-spawn MacroPlan ordering."
+    safeguards:
+      - "archon/bot/allocator.py (ProductionAllocator: unified _allocate_facility across Robo/Stargate/Gateway, decoupled gas/mineral reservation, Tier 2b Stargate/Robo/Gateway budgeting, CyberCore snipe rebuild, low-eco guard, Archon=2xHT deficit)"
+      - "archon/bot/macro.py (powered/off-cooldown WarpGate & facility readiness, infra/upgrades before SpawnController in MacroPlan, exact allocator-driven single-unit SpawnController actuation)"
+      - "archon/tests/test_allocator.py (10 Gate 1 tests incl. 5 fine-grained sub-tick closed-loop simulations: PvT Bio, PvP Anti-Air/VoidRay, PvZ Mass Roach, SkyToss, PvP CIA + 100m Zealot vs 125m Stalker + sniped CyberCore)"
+    status: codified
+
+
 
 
 
