@@ -1,0 +1,509 @@
+"""Gate 1: Systematic Plan + Execution tests across ALL unit types and strategic plans.
+
+Tests both single-step budget invariants and fine-grained closed-loop SC2-tick
+simulations (+8..12m per tick, passing through 100m before 125m/150m on every cycle)
+across PvT Bio, PvP Anti-Air/VoidRay, PvZ Mass Roach, SkyToss, PvP CIA, 1-Base All-In,
+and Low-Eco Recovery to guarantee:
+  - No unit type (Colossus, Immortal, Carrier, Tempest, VoidRay, Stalker, Zealot,
+    HighTemplar/Archon) is ever starved by cheaper units or deadlocks production.
+  - Planned production buildings (Stargates, Robos, Gateways, rebuilt CyberCore)
+    scale cleanly under fine-grained income without being starved by 100m Zealots.
+"""
+
+import math
+import sys
+import unittest
+from pathlib import Path
+
+ARCHON_DIR = Path(__file__).resolve().parent.parent
+if str(ARCHON_DIR) not in sys.path:
+    sys.path.insert(0, str(ARCHON_DIR))
+
+from sc2.ids.unit_typeid import UnitTypeId as UnitID
+
+from bot.allocator import (
+    GATEWAY_UNITS,
+    ProductionState,
+    UNIT_COSTS,
+    allocate_production,
+)
+from bot.strategy import compute_plan
+from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+
+def _snap(**overrides) -> MacroSnapshot:
+    defaults = dict(
+        time=420.0,
+        minerals=200,
+        vespene=200,
+        supply_used=80,
+        supply_cap=120,
+        supply_left=40,
+        workers=50,
+        bases=3,
+        pending_bases=0,
+        gateways=6,
+        robos=2,
+        stargates=0,
+        forges=1,
+        has_cyber=True,
+        has_twilight=True,
+        has_robo_bay=True,
+        has_templar=True,
+        army_value=2400.0,
+        army_supply=30.0,
+        opening_complete=True,
+        unit_counts={UnitID.STALKER: 6, UnitID.ZEALOT: 6},
+        fleet_beacons=0,
+    )
+    defaults.update(overrides)
+    return MacroSnapshot(**defaults)
+
+
+def _simulate_plan_execution(
+    *,
+    intel: EnemyRead,
+    snap_overrides: dict,
+    ready_tech: frozenset[UnitID],
+    robos: int,
+    stargates: int,
+    gates: int,
+    income_m_per_sec: int = 38,
+    income_g_per_sec: int = 18,
+    seconds: int = 120,
+    subticks_per_sec: int = 4,
+    start_minerals: int = 50,
+    start_vespene: int = 150,
+    allow_infra_build: bool = False,
+) -> tuple[dict[UnitID, int], dict[str, int], int, int]:
+    """Fine-grained closed-loop simulator of Strategy -> Allocator -> Facility queues.
+
+    Runs at `subticks_per_sec=4` (~+9m / +4g per tick) so minerals ALWAYS step through
+    100m before 125m/150m — catching any cheapest-unit (100m Zealot) starvation bug!
+    Returns (final_unit_counts, final_buildings, max_banked_minerals, max_banked_vespene).
+    """
+    minerals = float(start_minerals)
+    vespene = float(start_vespene)
+    counts: dict[UnitID, int] = {UnitID.STALKER: 3, UnitID.ZEALOT: 4}
+    # Facility cooldown timers (in subticks until slot becomes idle)
+    robo_cd = [0] * robos
+    sg_cd = [0] * stargates
+    gate_cd = [0] * gates
+    # Pending construction timers (subticks remaining until building completes)
+    pending_robos: list[int] = []
+    pending_sgs: list[int] = []
+    pending_gates: list[int] = []
+
+    build_secs = {
+        UnitID.ZEALOT: 20,
+        UnitID.STALKER: 23,
+        UnitID.HIGHTEMPLAR: 32,
+        UnitID.IMMORTAL: 39,
+        UnitID.COLOSSUS: 54,
+        UnitID.VOIDRAY: 43,
+        UnitID.TEMPEST: 43,
+        UnitID.CARRIER: 64,
+    }
+
+    dm = income_m_per_sec / float(subticks_per_sec)
+    dg = income_g_per_sec / float(subticks_per_sec)
+    max_m = int(minerals)
+    max_g = int(vespene)
+
+    for _ in range(seconds * subticks_per_sec):
+        minerals += dm
+        vespene += dg
+        robo_cd = [max(0, c - 1) for c in robo_cd]
+        sg_cd = [max(0, c - 1) for c in sg_cd]
+        gate_cd = [max(0, c - 1) for c in gate_cd]
+
+        # Advance building construction queues
+        new_pr = []
+        for rem in pending_robos:
+            if rem <= 1:
+                robo_cd.append(0)
+            else:
+                new_pr.append(rem - 1)
+        pending_robos = new_pr
+
+        new_ps = []
+        for rem in pending_sgs:
+            if rem <= 1:
+                sg_cd.append(0)
+            else:
+                new_ps.append(rem - 1)
+        pending_sgs = new_ps
+
+        new_pg = []
+        for rem in pending_gates:
+            if rem <= 1:
+                gate_cd.append(0)
+            else:
+                new_pg.append(rem - 1)
+        pending_gates = new_pg
+
+        # Auto-morph ready HT pairs into Archons (matching MacroExecutor._morph_archons)
+        while counts.get(UnitID.HIGHTEMPLAR, 0) >= 2:
+            counts[UnitID.HIGHTEMPLAR] -= 2
+            counts[UnitID.ARCHON] = counts.get(UnitID.ARCHON, 0) + 1
+
+        cur_m = int(minerals)
+        cur_g = int(vespene)
+        total_r = len(robo_cd) + len(pending_robos)
+        total_s = len(sg_cd) + len(pending_sgs)
+        total_g = len(gate_cd) + len(pending_gates)
+
+        snap_kw = dict(snap_overrides)
+        snap_kw.update(
+            minerals=cur_m,
+            vespene=cur_g,
+            robos=total_r,
+            stargates=total_s,
+            gateways=total_g,
+            unit_counts=dict(counts),
+            army_supply=sum(counts.get(u, 0) * UNIT_COSTS.get(u, (0, 0, 4))[2] for u in counts),
+        )
+        plan = compute_plan(_snap(**snap_kw), intel)
+
+        idle_r = sum(1 for c in robo_cd if c == 0)
+        idle_s = sum(1 for c in sg_cd if c == 0)
+        idle_g = sum(1 for c in gate_cd if c == 0)
+
+        state = ProductionState(
+            minerals=cur_m,
+            vespene=cur_g,
+            supply_left=40,
+            idle_robos=idle_r,
+            idle_stargates=idle_s,
+            idle_gates=idle_g,
+            total_gates=total_g,
+            pending_gates=len(pending_gates),
+            total_bases=snap_kw.get("bases", 3),
+            workers=snap_kw.get("workers", 55),
+            unit_counts=dict(counts),
+            ready_tech=ready_tech,
+            total_robos=total_r,
+            total_stargates=total_s,
+        )
+        decision = allocate_production(state, plan)
+
+        # Tier 1: Direct Robo & Stargate trains
+        for u in decision.train_robo:
+            cm, cg, _ = UNIT_COSTS[u]
+            assert minerals >= cm and vespene >= cg, f"Overspent on {u}"
+            minerals -= cm
+            vespene -= cg
+            counts[u] = counts.get(u, 0) + 1
+            robo_cd[robo_cd.index(0)] = build_secs.get(u, 40) * subticks_per_sec
+
+        for u in decision.train_stargate:
+            cm, cg, _ = UNIT_COSTS[u]
+            assert minerals >= cm and vespene >= cg, f"Overspent on {u}"
+            minerals -= cm
+            vespene -= cg
+            counts[u] = counts.get(u, 0) + 1
+            sg_cd[sg_cd.index(0)] = build_secs.get(u, 45) * subticks_per_sec
+
+        # Tier 2b: Planned production infrastructure (before Gateway warps, matching MacroExecutor)
+        built_infra = False
+        if allow_infra_build:
+            if decision.allow_stargate_build and minerals >= 150 and vespene >= 150:
+                minerals -= 150
+                vespene -= 150
+                pending_sgs.append(43 * subticks_per_sec)
+                built_infra = True
+            elif decision.allow_robo_build and minerals >= 150 and vespene >= 100:
+                minerals -= 150
+                vespene -= 100
+                pending_robos.append(46 * subticks_per_sec)
+                built_infra = True
+            elif decision.allow_gateway_build and minerals >= 150:
+                minerals -= 150
+                pending_gates.append(46 * subticks_per_sec)
+                built_infra = True
+
+        # Tier 3: Execute exact allocated Gateway units (one unit type per tick, matching MacroPlan)
+        if not built_infra and decision.train_gateway:
+            first_u = decision.train_gateway[0]
+            batch = sum(1 for u in decision.train_gateway if u == first_u)
+            cm, cg, _ = UNIT_COSTS[first_u]
+            for _ in range(batch):
+                if 0 in gate_cd and minerals >= cm and vespene >= cg:
+                    minerals -= cm
+                    vespene -= cg
+                    counts[first_u] = counts.get(first_u, 0) + 1
+                    gate_cd[gate_cd.index(0)] = build_secs.get(first_u, 22) * subticks_per_sec
+
+        max_m = max(max_m, int(minerals))
+        max_g = max(max_g, int(vespene))
+
+    buildings = {
+        "robos": len(robo_cd) + len(pending_robos),
+        "stargates": len(sg_cd) + len(pending_sgs),
+        "gates": len(gate_cd) + len(pending_gates),
+    }
+    return counts, buildings, max_m, max_g
+
+
+class AllocatorMultiUnitPlanTests(unittest.TestCase):
+    """Verify generic starvation-free execution across every Protoss unit class & strategic plan."""
+
+    def test_pvt_bio_plan_produces_colossi_archons_and_gateway_units_without_starvation(self):
+        """PvT Bio plan: Colossus (300/200), Immortal, Archon, Stalker, Zealot all produced cleanly."""
+        counts, _, max_m, max_g = _simulate_plan_execution(
+            intel=EnemyRead(
+                race="Terran",
+                seen_bases=3,
+                seen_bio=True,
+                threat=ThreatProfile(light_ground=0.65, armored_ground=0.35),
+            ),
+            snap_overrides=dict(bases=3, workers=55, has_robo_bay=True, has_templar=True),
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.ROBOTICSBAY, UnitID.TEMPLARARCHIVE}),
+            robos=2,
+            stargates=0,
+            gates=8,
+            seconds=150,
+        )
+        self.assertGreaterEqual(counts.get(UnitID.COLOSSUS, 0), 3, f"Colossus starved: {counts}")
+        self.assertGreaterEqual(counts.get(UnitID.IMMORTAL, 0), 2, f"Immortal starved: {counts}")
+        self.assertGreaterEqual(counts.get(UnitID.ARCHON, 0), 3, f"Archon starved: {counts}")
+        self.assertGreaterEqual(counts.get(UnitID.STALKER, 0), 10, f"Stalker starved by Zealot: {counts}")
+        self.assertGreaterEqual(counts.get(UnitID.ZEALOT, 0), 8, f"Zealot starved: {counts}")
+        self.assertLess(max_m, 1200, f"Mineral float deadlock: {max_m}")
+        self.assertLess(max_g, 900, f"Gas float deadlock: {max_g}")
+
+    def test_pvp_antiair_voidray_plan_scales_stargates_gateways_stalkers_and_voidrays(self):
+        """Regression (voidray sparring): fine-grained ticks must scale Stargates/Gateways AND warp Stalkers+VoidRays (not Zealot-loop)."""
+        counts, bld, max_m, max_g = _simulate_plan_execution(
+            intel=EnemyRead(
+                race="Protoss",
+                seen_bases=2,
+                seen_air_combat=True,
+                seen_mass_air=True,
+                threat=ThreatProfile(armored_air=1.0),
+            ),
+            snap_overrides=dict(time=320.0, bases=2, workers=44, has_robo_bay=False, has_templar=False),
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE}),
+            robos=1,
+            stargates=0,
+            gates=3,
+            income_m_per_sec=32,
+            income_g_per_sec=16,
+            seconds=140,
+            start_minerals=80,
+            start_vespene=450,
+            allow_infra_build=True,
+        )
+        self.assertGreaterEqual(bld["stargates"], 2, f"2nd Stargate starved: {bld}")
+        self.assertGreaterEqual(bld["gates"], 5, f"Gateways #4-5 starved: {bld}")
+        self.assertGreaterEqual(counts.get(UnitID.STALKER, 0), 14, f"Stalkers starved by 100m Zealots: {counts}")
+        self.assertGreaterEqual(counts.get(UnitID.VOIDRAY, 0), 3, f"VoidRays starved: {counts}")
+        self.assertLessEqual(counts.get(UnitID.ZEALOT, 0), 10, f"Too many useless Zealots vs VoidRays: {counts}")
+        self.assertLess(max_m, 1000, f"Mineral float: {max_m}")
+        self.assertLess(max_g, 800, f"Gas float: {max_g}")
+
+    def test_pvz_mass_roach_plan_produces_continuous_immortals_on_two_robos(self):
+        """PvZ Mass Roach plan: generic allocator protects Immortal (275/100) and scales to 2 Robos."""
+        counts, bld, max_m, _ = _simulate_plan_execution(
+            intel=EnemyRead(
+                race="Zerg",
+                seen_bases=3,
+                seen_mass_roach=True,
+                threat=ThreatProfile(armored_ground=0.85, light_ground=0.15),
+            ),
+            snap_overrides=dict(bases=3, workers=55, has_robo_bay=False, has_templar=False),
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE}),
+            robos=1,
+            stargates=0,
+            gates=4,
+            allow_infra_build=True,
+        )
+        self.assertGreaterEqual(bld["robos"], 2, f"2nd Robo starved: {bld}")
+        self.assertGreaterEqual(bld["gates"], 6, f"Gateways starved: {bld}")
+        self.assertGreaterEqual(counts.get(UnitID.IMMORTAL, 0), 4, f"Immortal starved: {counts}")
+        self.assertGreaterEqual(counts.get(UnitID.STALKER, 0), 10, f"Stalker starved: {counts}")
+        self.assertLess(max_m, 1200)
+
+    def test_skytoss_plan_produces_carriers_tempests_and_voidrays_generically(self):
+        """SkyToss plan (L006): generic Stargate allocator trains Carrier (350/250), Tempest (250/175), and VoidRay (250/150)."""
+        counts, _, max_m, _ = _simulate_plan_execution(
+            intel=EnemyRead(
+                race="Zerg",
+                seen_bases=4,
+                seen_greater_spire_or_broodlord=True,
+                seen_lurker=True,
+                threat=ThreatProfile(armored_air=0.45, long_range_siege=0.40, armored_ground=0.15),
+            ),
+            snap_overrides=dict(bases=4, workers=66, has_robo_bay=False, has_templar=False, fleet_beacons=1),
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.FLEETBEACON}),
+            robos=1,
+            stargates=3,
+            gates=6,
+            income_m_per_sec=48,
+            income_g_per_sec=26,
+            seconds=140,
+        )
+        self.assertGreaterEqual(counts.get(UnitID.CARRIER, 0), 1, f"Carrier (350/250) starved: {counts}")
+        self.assertGreaterEqual(counts.get(UnitID.TEMPEST, 0), 2, f"Tempest (250/175) starved: {counts}")
+        self.assertGreaterEqual(counts.get(UnitID.VOIDRAY, 0), 1, f"VoidRay (250/150) starved: {counts}")
+        self.assertLess(max_m, 1500)
+
+    def test_pvp_cia_plan_balances_immortals_archons_stalkers_and_zealots(self):
+        """PvP CIA plan (L019): morphed Archons count as 2x HT so Immortals, Archons, Stalkers, and Zealots all scale."""
+        counts, _, _, max_g = _simulate_plan_execution(
+            intel=EnemyRead(
+                race="Protoss",
+                seen_bases=3,
+                threat=ThreatProfile(light_ground=0.45, armored_ground=0.55),
+            ),
+            snap_overrides=dict(bases=3, workers=55, has_robo_bay=False, has_templar=True),
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.TEMPLARARCHIVE}),
+            robos=2,
+            stargates=0,
+            gates=8,
+            seconds=140,
+        )
+        self.assertGreaterEqual(counts.get(UnitID.IMMORTAL, 0), 4, f"PvP Immortals starved: {counts}")
+        self.assertGreaterEqual(counts.get(UnitID.ARCHON, 0), 3, f"PvP Archons starved: {counts}")
+        self.assertGreaterEqual(counts.get(UnitID.STALKER, 0), 8, f"PvP Stalkers starved: {counts}")
+        self.assertGreaterEqual(counts.get(UnitID.ZEALOT, 0), 10, f"PvP Charge Zealots starved: {counts}")
+        self.assertLess(max_g, 900)
+
+    def test_cheapest_unit_zealot_at_100m_never_starves_stalker_at_125m(self):
+        """Micro-tick invariant: at 100m/500g when Stalker has highest Gateway deficit, wait 25m instead of warping Zealot."""
+        plan = compute_plan(
+            _snap(time=320.0, bases=2, workers=40, gateways=5, robos=1, minerals=100, vespene=500),
+            EnemyRead(race="Protoss", seen_bases=2, seen_mass_air=True),
+        )
+        state = ProductionState(
+            minerals=100,
+            vespene=500,
+            supply_left=20,
+            idle_robos=0,
+            idle_stargates=0,
+            idle_gates=4,
+            total_gates=5,
+            pending_gates=0,
+            total_bases=2,
+            workers=40,
+            unit_counts={UnitID.ZEALOT: 4, UnitID.STALKER: 1},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE}),
+            total_robos=1,
+            total_stargates=2,
+        )
+        d_100 = allocate_production(state, plan)
+        self.assertEqual(d_100.train_gateway, (), f"Zealot sniped 100m away from Stalker: {d_100}")
+        self.assertGreaterEqual(d_100.reserved_minerals, 125)
+
+        state_125 = ProductionState(**{**state.__dict__, "minerals": 125})
+        d_125 = allocate_production(state_125, plan)
+        self.assertEqual(d_125.train_gateway, (UnitID.STALKER,))
+
+    def test_sniped_cybernetics_core_triggers_immediate_rebuild(self):
+        """If CyberneticsCore is destroyed mid-game, Tier 0 immediately reserves and schedules rebuild."""
+        plan = compute_plan(
+            _snap(time=400.0, bases=2, workers=40, gateways=4, minerals=160, vespene=400, has_cyber=False),
+            EnemyRead(race="Protoss", seen_bases=2, seen_mass_air=True),
+        )
+        state = ProductionState(
+            minerals=160,
+            vespene=400,
+            supply_left=20,
+            idle_robos=0,
+            idle_stargates=0,
+            idle_gates=3,
+            total_gates=4,
+            pending_gates=0,
+            total_bases=2,
+            workers=40,
+            unit_counts={UnitID.ZEALOT: 3},
+            ready_tech=frozenset(),
+            has_cyber=False,
+            has_ready_gate=True,
+        )
+        d = allocate_production(state, plan)
+        self.assertTrue(d.allow_cyber_rebuild)
+        self.assertEqual(d.train_gateway, (), "Zealot must not steal 150m needed to rebuild CyberCore")
+
+    def test_one_base_allin_hold_never_starves_emergency_gate_units(self):
+        """1-Base All-In / Ling Flood HOLD: freezes tech/expansion and spends 100% on emergency Zealots/Stalkers."""
+        plan = compute_plan(
+            _snap(time=170.0, bases=1, workers=20, gateways=3, robos=0, minerals=160, vespene=0, opening_complete=True),
+            EnemyRead(race="Zerg", seen_bases=2, seen_ling_flood=True),
+        )
+        state = ProductionState(
+            minerals=160,
+            vespene=0,
+            supply_left=12,
+            idle_robos=0,
+            idle_stargates=0,
+            idle_gates=3,
+            total_gates=3,
+            pending_gates=0,
+            total_bases=1,
+            workers=20,
+            unit_counts={UnitID.ZEALOT: 2},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE}),
+        )
+        d = allocate_production(state, plan)
+        self.assertFalse(d.allow_expand)
+        self.assertFalse(d.allow_secondary_tech)
+        self.assertTrue(d.allow_gateway_spawn)
+        self.assertTrue(set(d.gateway_composition.keys()).issubset(GATEWAY_UNITS))
+        self.assertIn(UnitID.ZEALOT, d.train_gateway)
+
+    def test_gateway_composition_never_contains_unaffordable_or_non_gateway_units(self):
+        """Structural contract: Gateway directives only contain affordable Gateway units summing to 1.0."""
+        plan = compute_plan(
+            _snap(time=480.0, bases=3, minerals=200, vespene=20, has_robo_bay=True, has_templar=True),
+            EnemyRead(race="Protoss", seen_bases=3),
+        )
+        state = ProductionState(
+            minerals=140,
+            vespene=20,
+            supply_left=10,
+            idle_robos=1,
+            idle_stargates=0,
+            idle_gates=5,
+            total_gates=8,
+            pending_gates=0,
+            total_bases=3,
+            workers=55,
+            unit_counts={UnitID.ZEALOT: 5, UnitID.STALKER: 5, UnitID.IMMORTAL: 2},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.ROBOTICSBAY, UnitID.TEMPLARARCHIVE}),
+            total_robos=2,
+        )
+        d = allocate_production(state, plan)
+        self.assertTrue(d.allow_gateway_spawn)
+        self.assertTrue(math.isclose(sum(d.gateway_composition.values()), 1.0))
+        self.assertEqual(set(d.gateway_composition.keys()), {UnitID.ZEALOT})
+
+    def test_supply_and_third_nexus_do_not_block_secondary_tech_or_upgrades(self):
+        """Regression: want_supply=True or 3rd-Nexus expansion must never block RoboticsBay/Twilight/UpgradeController."""
+        plan = compute_plan(
+            _snap(time=320.0, bases=2, workers=44, minerals=350, vespene=200, robos=1, has_robo_bay=False),
+            EnemyRead(race="Terran", seen_bases=2, seen_bio=True),
+        )
+        state = ProductionState(
+            minerals=350,
+            vespene=200,
+            supply_left=6,
+            idle_robos=0,
+            idle_stargates=0,
+            idle_gates=4,
+            total_gates=6,
+            pending_gates=0,
+            total_bases=2,
+            workers=44,
+            unit_counts={UnitID.STALKER: 6, UnitID.ZEALOT: 4, UnitID.IMMORTAL: 1},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE}),
+            want_supply=True,
+            total_robos=1,
+        )
+        d = allocate_production(state, plan)
+        self.assertGreater(d.reserved_minerals, 0)
+        self.assertTrue(d.allow_secondary_tech)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -147,7 +147,14 @@ tasks:
     benchmark: "archon/verify.py --gate 1 && micro_arena/runner.py --skill archon && sparring/vs_archon.py --bot macroterran"
     goal: "Add direct priority Colossus Robo training + 2s mineral reservation (L023) and add Gate 2 Micro Arena scenarios for ArchonSkill (archon.yml)."
     status: done
-    result: "Gate 1 49/49 OK; Gate 2 archon 97.03 (100% win/surv, all 7/7 skills & 17/17 scenarios at 100% win); Gate 3 macroterran Victory 590.6s (fastest ever: 6 Colossi popping 05:32..08:52 + 4 Archons + 22 Zealots, max gas 631)"
+    result: "Gate 1 49/49 OK; Gate 2 archon 97.03; Gate 3 macroterran Victory 590.6s; Online LFUX extended 9.3m->14.5m (led 5425 vs 4375 @10:00)"
+
+  - id: ARCH-ALLOCATOR-L024
+    owner_file: archon/bot/allocator.py
+    benchmark: "archon/verify.py --gate 1 && sparring/vs_archon.py --bot voidray && sparring/vs_archon.py --bot macroroach && sparring/vs_archon.py --bot macroterran && sparring/vs_archon.py --bot twelvepool"
+    goal: "Replace unit-specific reservation hacks with a unified, facility-partitioned ProductionAllocator governing Robo, Stargate, Gateway, and planned production infrastructure + fine-grained sub-tick multi-unit/multi-plan Gate 1 simulations (L024)."
+    status: done
+    result: "Gate 1 59/59 OK (0.67s, 5 fine-grained sub-tick Plan+Exec sims); Gate 3 4-0 sweep on PylonAIE_v4: voidray Victory 528.3s (23 Stalkers/7 Gates vs 15 VRs), macroroach Victory 578.8s (7 Immortals/4 Archons/2 Robos), macroterran Victory 571.6s (4 Colossi/4 Archons/2 Immortals/8 Gates), twelvepool Victory 577.9s"
 
 
 

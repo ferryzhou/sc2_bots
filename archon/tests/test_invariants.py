@@ -755,65 +755,8 @@ class PropertyMatrixTests(unittest.TestCase):
         self.assertIn(UnitID.HIGHTEMPLAR, plan_float.composition)
 
     def test_l023_priority_colossus_trains_and_reserves_without_gas_deadlock(self):
-        """Lesson L023 (LFUX / LoveBuzz / Enyo): RoboBay ready trains/reserves Colossus when gas>=140 and never deadlocks when gas<140."""
-        from types import SimpleNamespace
-        from bot.macro import MacroExecutor
-
-        class _FakeGroup(list):
-            @property
-            def amount(self):
-                return len(self)
-
-            @property
-            def ready(self):
-                return self
-
-            @property
-            def idle(self):
-                return self
-
-            @property
-            def not_structure(self):
-                return self
-
-        class _FakeRobo:
-            def __init__(self):
-                self.trained = []
-
-            def train(self, ut):
-                self.trained.append(ut)
-
-        def _fake_bot(minerals, vespene, colossi=0, supply_left=10):
-            robo = _FakeRobo()
-            bay = _FakeGroup([SimpleNamespace()])
-            robos = _FakeGroup([robo])
-            col_group = _FakeGroup([SimpleNamespace() for _ in range(colossi)])
-            workers = _FakeGroup([SimpleNamespace() for _ in range(44)])
-            all_units = _FakeGroup([SimpleNamespace() for _ in range(60)])
-
-            def _structures(ut):
-                if ut == UnitID.ROBOTICSBAY:
-                    return bay
-                if ut == UnitID.ROBOTICSFACILITY:
-                    return robos
-                return _FakeGroup()
-
-            class _UnitsCallable(_FakeGroup):
-                def __call__(self, ut):
-                    return col_group if ut == UnitID.COLOSSUS else _FakeGroup()
-
-            units_obj = _UnitsCallable(all_units)
-            bot = SimpleNamespace(
-                minerals=minerals,
-                vespene=vespene,
-                supply_left=supply_left,
-                structures=_structures,
-                units=units_obj,
-                workers=workers,
-                already_pending=lambda _ut: 0,
-                can_afford=lambda ut: minerals >= 300 and vespene >= 200,
-            )
-            return bot, robo
+        """Lesson L023 (LFUX / LoveBuzz / Enyo): Unified allocator trains/reserves Colossus when gas>=140 and never deadlocks when gas<140 or in low-eco recovery."""
+        from bot.allocator import ProductionState, allocate_production
 
         plan = compute_plan(
             _snap(time=330.0, bases=2, robos=1, has_robo_bay=True, minerals=240, vespene=180),
@@ -823,20 +766,39 @@ class PropertyMatrixTests(unittest.TestCase):
         self.assertEqual(plan.want_observers, 1)
         self.assertIn(UnitID.COLOSSUS, plan.composition)
 
-        exe = MacroExecutor()
+        base_kwargs = dict(
+            supply_left=16,
+            idle_robos=1,
+            idle_stargates=0,
+            idle_gates=4,
+            total_gates=6,
+            pending_gates=0,
+            total_bases=2,
+            workers=44,
+            unit_counts={UnitID.ZEALOT: 4, UnitID.STALKER: 6, UnitID.IMMORTAL: 2},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.ROBOTICSBAY}),
+        )
+
         # Case 1: Affordable -> trains Colossus directly from idle Robo
-        b1, r1 = _fake_bot(minerals=320, vespene=210)
-        self.assertFalse(exe._train_priority_colossi(b1, plan))
-        self.assertEqual(r1.trained, [UnitID.COLOSSUS])
+        d1 = allocate_production(ProductionState(minerals=320, vespene=210, **base_kwargs), plan)
+        self.assertEqual(d1.train_robo, (UnitID.COLOSSUS,))
 
-        # Case 2: Close to affordable (240m/180g) -> reserves minerals briefly (~2s)
-        b2, r2 = _fake_bot(minerals=240, vespene=180)
-        self.assertTrue(exe._train_priority_colossi(b2, plan))
-        self.assertEqual(r2.trained, [])
+        # Case 2: Near-affordable (240m/180g) -> reserves Colossus budget briefly so Warp Gates don't drain it
+        d2 = allocate_production(ProductionState(minerals=240, vespene=180, **base_kwargs), plan)
+        self.assertEqual(d2.train_robo, ())
+        self.assertGreaterEqual(d2.reserved_minerals, 300)
+        self.assertFalse(d2.allow_gateway_spawn)
 
-        # Case 3: Gas-starved (240m/80g) -> must NOT block Warp Gates
-        b3, r3 = _fake_bot(minerals=240, vespene=80)
-        self.assertFalse(exe._train_priority_colossi(b3, plan))
+        # Case 3: Gas-starved (240m/80g) -> must NOT reserve or block Warp Gates
+        d3 = allocate_production(ProductionState(minerals=240, vespene=80, **base_kwargs), plan)
+        self.assertEqual(d3.reserved_minerals, 0)
+        self.assertTrue(d3.allow_gateway_spawn)
+
+        # Case 4: Low-eco / critical army shortage (LoveBuzz safeguard) -> must NOT freeze Warp Gates
+        low_eco = dict(base_kwargs, workers=18, unit_counts={UnitID.ZEALOT: 1, UnitID.STALKER: 1})
+        d4 = allocate_production(ProductionState(minerals=220, vespene=180, **low_eco), plan)
+        self.assertEqual(d4.reserved_minerals, 0)
+        self.assertTrue(d4.allow_gateway_spawn)
 
 
 if __name__ == "__main__":
