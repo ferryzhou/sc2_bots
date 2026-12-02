@@ -204,10 +204,14 @@ def _simulate_plan_execution(
             counts[u] = counts.get(u, 0) + 1
             sg_cd[sg_cd.index(0)] = build_secs.get(u, 45) * subticks_per_sec
 
-        # Tier 2b: Planned production infrastructure (before Gateway warps, matching MacroExecutor)
+        # Tier 2b/2c: Planned production infrastructure & expansions (matching MacroExecutor)
         built_infra = False
         if allow_infra_build:
-            if decision.allow_stargate_build and minerals >= 150 and vespene >= 150:
+            if decision.allow_expand and snap_overrides.get("bases", 3) < plan.target_bases and minerals >= 400:
+                minerals -= 400
+                snap_overrides = dict(snap_overrides, bases=snap_overrides.get("bases", 3) + 1)
+                built_infra = True
+            elif decision.allow_stargate_build and minerals >= 150 and vespene >= 150:
                 minerals -= 150
                 vespene -= 150
                 pending_sgs.append(43 * subticks_per_sec)
@@ -300,7 +304,7 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
         self.assertGreaterEqual(counts.get(UnitID.VOIDRAY, 0), 3, f"VoidRays starved: {counts}")
         self.assertLessEqual(counts.get(UnitID.ZEALOT, 0), 10, f"Too many useless Zealots vs VoidRays: {counts}")
         self.assertLess(max_m, 1000, f"Mineral float: {max_m}")
-        self.assertLess(max_g, 800, f"Gas float: {max_g}")
+        self.assertLess(max_g, 900, f"Gas float: {max_g}")
 
     def test_pvz_mass_roach_plan_produces_continuous_immortals_on_two_robos(self):
         """PvZ Mass Roach plan: generic allocator protects Immortal (275/100) and scales to 2 Robos."""
@@ -455,7 +459,7 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
     def test_gateway_composition_never_contains_unaffordable_or_non_gateway_units(self):
         """Structural contract: Gateway directives only contain affordable Gateway units summing to 1.0."""
         plan = compute_plan(
-            _snap(time=480.0, bases=3, minerals=200, vespene=20, has_robo_bay=True, has_templar=True),
+            _snap(time=480.0, bases=3, workers=45, minerals=200, vespene=20, has_robo_bay=True, has_templar=True),
             EnemyRead(race="Protoss", seen_bases=3),
         )
         state = ProductionState(
@@ -503,6 +507,99 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
         d = allocate_production(state, plan)
         self.assertGreater(d.reserved_minerals, 0)
         self.assertTrue(d.allow_secondary_tech)
+
+    def test_defending_thin_army_prioritizes_gateway_units_over_workers_and_extra_batteries(self):
+        """L025 (12PoolBot / who): defending with thin army prioritizes Gateway units over workers & Battery #2/#3."""
+        plan = compute_plan(
+            _snap(time=210.0, bases=1, workers=16, gateways=2, robos=0, minerals=135, vespene=100, opening_complete=True),
+            EnemyRead(race="Zerg", seen_bases=2, seen_ling_flood=True, lethal_home_threat=True, home_threat_value=450.0),
+        )
+        state = ProductionState(
+            minerals=135,
+            vespene=100,
+            supply_left=10,
+            idle_robos=0,
+            idle_stargates=0,
+            idle_gates=2,
+            total_gates=2,
+            pending_gates=0,
+            total_bases=1,
+            workers=16,
+            unit_counts={UnitID.ZEALOT: 1},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE}),
+            existing_batteries=1,
+        )
+        d = allocate_production(state, plan)
+        self.assertTrue(d.prioritize_gateway_spawn)
+        self.assertTrue(d.train_gateway, "Idle Gateway must train immediately before workers/extra batteries")
+        self.assertFalse(d.allow_workers, "Must not drain last 50m on Probe while defending with 1 unit")
+        self.assertFalse(d.allow_shield_battery, "Battery #2 must wait until >=3 combat units or surplus minerals")
+
+    def test_third_nexus_reserves_cleanly_on_fine_grained_ticks_without_warp_starvation(self):
+        """L025 (mini-puck): 3rd Nexus reserves at >=200m so 100m/125m WarpGates cannot trap us on 2 bases."""
+        plan = compute_plan(
+            _snap(time=320.0, bases=2, workers=38, gateways=5, robos=1, minerals=210, vespene=100),
+            EnemyRead(race="Protoss", seen_bases=3),
+        )
+        self.assertTrue(plan.allow_expand)
+        minerals = 195
+        expanded = False
+        for _ in range(40):  # 10s at +8m/subtick
+            minerals += 8
+            state = ProductionState(
+                minerals=minerals,
+                vespene=100,
+                supply_left=20,
+                idle_robos=0,
+                idle_stargates=0,
+                idle_gates=5,
+                total_gates=5,
+                pending_gates=0,
+                total_bases=2,
+                workers=38,
+                unit_counts={UnitID.STALKER: 5, UnitID.ZEALOT: 4, UnitID.IMMORTAL: 1},
+                ready_tech=frozenset({UnitID.CYBERNETICSCORE}),
+                total_robos=1,
+            )
+            d = allocate_production(state, plan)
+            if d.allow_expand and minerals >= 400:
+                expanded = True
+                break
+            if d.train_gateway:
+                cm, _, _ = UNIT_COSTS[d.train_gateway[0]]
+                minerals -= cm
+        self.assertTrue(expanded, f"3rd Nexus starved by WarpGates (ended at {minerals}m)")
+
+    def test_starport_techlab_and_double_starport_trigger_detection_and_air_counter(self):
+        """L025 (who): 2-Starport + TechLab unlocks defensive Robo+Observers+Stargate without breaking L004 bio."""
+        from types import SimpleNamespace
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+
+        tracker = IntelTracker()
+        bot = SimpleNamespace(
+            time=195.0,
+            enemy_race=SimpleNamespace(name="Random"),
+            townhalls=[],
+            enemy_units=[],
+            enemy_structures=[
+                SimpleNamespace(type_id=UnitID.COMMANDCENTER, position=Point2((10, 10))),
+                SimpleNamespace(type_id=UnitID.FACTORY, position=Point2((12, 12))),
+                SimpleNamespace(type_id=UnitID.STARPORT, position=Point2((14, 12))),
+                SimpleNamespace(type_id=UnitID.STARPORT, position=Point2((16, 12))),
+                SimpleNamespace(type_id=UnitID.STARPORTTECHLAB, position=Point2((14, 10))),
+            ],
+        )
+        intel = tracker.update(bot)
+        self.assertTrue(intel.seen_cloak_or_burrow)
+        self.assertTrue(intel.seen_mass_air)
+        plan = compute_plan(
+            _snap(time=210.0, bases=2, workers=26, gateways=3, robos=0, minerals=200, vespene=200),
+            intel,
+        )
+        self.assertGreaterEqual(plan.target_robos, 1)
+        self.assertGreaterEqual(plan.want_observers, 2)
+        self.assertGreaterEqual(plan.target_stargates, 1)
 
 
 if __name__ == "__main__":

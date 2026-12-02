@@ -69,11 +69,28 @@ class MacroExecutor:
                 )
             )
 
+        def _add_gateway_spawns() -> None:
+            ordered_counts: dict[UnitID, int] = {}
+            for u in decision.train_gateway:
+                ordered_counts[u] = ordered_counts.get(u, 0) + 1
+            for u, cnt in ordered_counts.items():
+                macro.add(
+                    SpawnController(
+                        army_composition_dict={u: {"proportion": 1.0, "priority": 0}},
+                        freeflow_mode=True,
+                        maximum=cnt,
+                    )
+                )
+
         # 2. Urgent CyberneticsCore rebuild if sniped (Tier 0)
         if decision.allow_cyber_rebuild:
             macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.CYBERNETICSCORE))
 
-        # 3. Workers — coordinated with unified budget so probes never steal reserved tech minerals
+        # 2b. Survival-priority combat units BEFORE workers/extra buildings during critical shortage
+        if decision.prioritize_gateway_spawn and decision.train_gateway:
+            _add_gateway_spawns()
+
+        # 3. Workers — coordinated with unified budget so probes never steal reserved tech/defense minerals
         if decision.allow_workers:
             macro.add(BuildWorkers(to_count=plan.target_workers))
 
@@ -81,7 +98,7 @@ class MacroExecutor:
         if decision.allow_expand and state.total_bases < plan.target_bases:
             macro.add(ExpansionController(to_count=plan.target_bases, can_afford_check=False))
 
-        # 5. Planned production infrastructure scaling BEFORE Gateway spawning (so MacroPlan's
+        # 5. Planned production infrastructure scaling BEFORE normal Gateway spawning (so MacroPlan's
         #    short-circuit never lets Gateway warps starve Stargate #2, Robo #2, or Gateways #4-6)
         if decision.allow_stargate_build:
             macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.STARGATE))
@@ -98,27 +115,18 @@ class MacroExecutor:
             max_gas = min(bot.townhalls.amount * 2, gas_cap)
             macro.add(GasBuildingController(to_count=max_gas, max_pending=2))
 
-        # 7. Shield Batteries at natural / choke
-        battery_target = max(
-            plan.shield_batteries_target,
-            1 if (plan.want_shield_battery_at_nat and bot.townhalls.amount >= 2) else 0,
-        )
-        if battery_target > 0 and bot.structures(UnitID.CYBERNETICSCORE).ready:
+        # 7. Shield Batteries at natural / choke (gated by unified allocator so #2/#3 never starve initial units)
+        if decision.allow_shield_battery:
             battery_loc = bot.mediator.get_own_nat if bot.townhalls.amount >= 2 else None
             if battery_loc is None:
                 battery_loc = bot.main_base_ramp.top_center.towards(bot.start_location, 3.0)
-            existing_batteries = (
-                bot.structures(UnitID.SHIELDBATTERY).amount
-                + int(bot.already_pending(UnitID.SHIELDBATTERY))
-            )
-            if existing_batteries < min(3, battery_target):
-                macro.add(
-                    BuildStructure(
-                        base_location=base_loc,
-                        structure_id=UnitID.SHIELDBATTERY,
-                        closest_to=battery_loc,
-                    )
+            macro.add(
+                BuildStructure(
+                    base_location=base_loc,
+                    structure_id=UnitID.SHIELDBATTERY,
+                    closest_to=battery_loc,
                 )
+            )
 
         # 8. Upgrades (Warpgate Research immediate; others strictly when allow_secondary_tech)
         if plan.upgrades and decision.allow_secondary_tech:
@@ -144,20 +152,10 @@ class MacroExecutor:
                 )
             )
 
-        # 9. Gateway/WarpGate execution — strictly warps the exact units allocated by
+        # 9. Normal Gateway/WarpGate execution — strictly warps the exact units allocated by
         #    ProductionAllocator so SpawnController NEVER overrides deficits or starves gas units.
-        if decision.train_gateway:
-            ordered_counts: dict[UnitID, int] = {}
-            for u in decision.train_gateway:
-                ordered_counts[u] = ordered_counts.get(u, 0) + 1
-            for u, cnt in ordered_counts.items():
-                macro.add(
-                    SpawnController(
-                        army_composition_dict={u: {"proportion": 1.0, "priority": 0}},
-                        freeflow_mode=True,
-                        maximum=cnt,
-                    )
-                )
+        if decision.train_gateway and not decision.prioritize_gateway_spawn:
+            _add_gateway_spawns()
 
         # 10. Secondary tech structures strictly from remaining unreserved budget
         if decision.allow_secondary_tech:
@@ -234,6 +232,7 @@ class MacroExecutor:
         total_stargates = bot.structures(UnitID.STARGATE).amount + int(bot.already_pending(UnitID.STARGATE))
         has_cyber = bool(bot.structures(UnitID.CYBERNETICSCORE)) or bool(bot.already_pending(UnitID.CYBERNETICSCORE))
         has_ready_gate = bool(bot.structures({UnitID.GATEWAY, UnitID.WARPGATE}).ready)
+        existing_batteries = bot.structures(UnitID.SHIELDBATTERY).amount + int(bot.already_pending(UnitID.SHIELDBATTERY))
 
         return ProductionState(
             minerals=bot.minerals,
@@ -254,6 +253,7 @@ class MacroExecutor:
             total_stargates=total_stargates,
             has_cyber=has_cyber,
             has_ready_gate=has_ready_gate,
+            existing_batteries=existing_batteries,
         )
 
     def _morph_archons(self, bot) -> None:

@@ -98,6 +98,7 @@ class ProductionState:
     total_stargates: int = 0
     has_cyber: bool = True
     has_ready_gate: bool = True
+    existing_batteries: int = 0
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,8 @@ class AllocationDecision:
     reserved_vespene: int
     remaining_minerals: int
     remaining_vespene: int
+    allow_shield_battery: bool = True
+    prioritize_gateway_spawn: bool = False
 
 
 def _effective_count(u: UnitID, counts: dict[UnitID, int]) -> int:
@@ -459,10 +462,37 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
             for u in train_stargate:
                 counts[u] = counts.get(u, 0) + 1
 
+    # Generic survival law (L025 — 12PoolBot / who): when army is critically thin (<4 units,
+    # or <10 units while actively defending home), allocate existing idle Gateways BEFORE
+    # building extra Gateways, extra Shield Batteries (#2/#3), or replacement Probes.
+    critical_army_shortage = (
+        (not natural_reserved)
+        and state.idle_gates > 0
+        and (total_army < 4 or (plan.posture == Posture.DEFEND and total_army < 10))
+    )
+    train_gateway: list[UnitID] = []
+    if critical_army_shortage:
+        train_gateway, avail_m, avail_g, avail_s, rm, rg = _allocate_facility(
+            GATEWAY_UNITS,
+            state.idle_gates,
+            plan,
+            state.ready_tech,
+            counts,
+            avail_m,
+            avail_g,
+            avail_s,
+            allow_reserve=allow_tech_reserve,
+            is_gateway=True,
+        )
+        res_m += rm
+        res_g += rg
+        for u in train_gateway:
+            counts[u] = counts.get(u, 0) + 1
+
     # Tier 2b: Planned production infrastructure scaling (Stargate, Robo, Gateway) BEFORE
-    # Gateway unit spending so Zealots/Stalkers never starve Stargate #2, Robo #2, or Gateways #4-6.
+    # normal Gateway unit spending so Zealots/Stalkers never starve Stargate #2, Robo #2, or Gateways #4-6.
     cyber_ready = UnitID.CYBERNETICSCORE in state.ready_tech
-    infra_can_reserve = allow_tech_reserve and tech_reserved_m == 0 and not natural_reserved
+    infra_can_reserve = allow_tech_reserve and tech_reserved_m == 0 and not natural_reserved and not critical_army_shortage
 
     effective_sgs = max(state.total_stargates, state.idle_stargates)
     need_sg = (not natural_reserved) and cyber_ready and (effective_sgs < plan.target_stargates)
@@ -524,25 +554,52 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
             res_m += 150
             avail_m = max(0, avail_m - 150)
 
-    # Tier 2c: 3rd+ Expansion vs Gateway capacity balance (generic income-capacity law)
+    # Shield Battery gating: build Battery #1 immediately when planned; only build Battery #2/#3
+    # once we have >=3 combat units alive (or >=225m surplus) so batteries never starve initial units.
+    battery_target = max(
+        plan.shield_batteries_target,
+        1 if (plan.want_shield_battery_at_nat and state.total_bases >= 2) else 0,
+    )
+    allow_shield_battery = (
+        cyber_ready
+        and state.existing_batteries < min(3, battery_target)
+        and (state.existing_batteries == 0 or total_army >= 3 or avail_m >= 225)
+    )
+
+    # Tier 2c: 3rd+ Expansion vs Gateway capacity balance (generic income-capacity law).
+    # Once all safety & capacity gates are met (not DEFEND, total_gates >= required_gates,
+    # total_army >= 8, no active Tier 1 tech reserve), reserve 400m so 100m/125m WarpGates
+    # cannot starve 3rd/4th Nexus indefinitely (fixes mini-puck 2-base stall), while leaving
+    # surplus above 400m free so a temporarily blocked expansion never deadlocks production.
     if plan.allow_expand and state.total_bases >= 2:
         required_gates = 3 if state.total_bases == 2 else (state.total_bases - 1) * 3
         if state.total_gates >= required_gates or state.minerals >= 700:
             allow_expand = True
-            if avail_m >= 320 and plan.posture != Posture.DEFEND:
+            expand_reserve_ready = (
+                plan.posture != Posture.DEFEND
+                and tech_reserved_m == 0
+                and total_army >= 8
+            )
+            if expand_reserve_ready:
                 avail_m = max(0, avail_m - 400)
                 res_m += 400
 
     # Unified Worker coordination: always build probes unless a brief Tier 1 tech reservation
-    # needs the last few minerals (and we already have >=26 workers).
+    # needs the last few minerals, OR we are actively defending home with a tiny army (<10).
+    defend_worker_pause = (
+        plan.posture == Posture.DEFEND
+        and total_army < 10
+        and state.workers >= 14
+        and avail_m < 150
+    )
     allow_workers = (
         state.workers < plan.target_workers
+        and not defend_worker_pause
         and (tech_reserved_m == 0 or state.workers < 26 or avail_m >= 50)
     )
 
-    # Tier 3: Unified Gateway/WarpGate allocation using the SAME deficit + anti-starvation engine
-    train_gateway: list[UnitID] = []
-    if not natural_reserved and state.idle_gates > 0:
+    # Tier 3: Unified Gateway/WarpGate allocation (when not already run in critical_army_shortage)
+    if not critical_army_shortage and not natural_reserved and state.idle_gates > 0:
         train_gateway, avail_m, avail_g, avail_s, rm, rg = _allocate_facility(
             GATEWAY_UNITS,
             state.idle_gates,
@@ -596,4 +653,6 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         reserved_vespene=res_g,
         remaining_minerals=avail_m,
         remaining_vespene=avail_g,
+        allow_shield_battery=allow_shield_battery,
+        prioritize_gateway_spawn=critical_army_shortage and bool(train_gateway),
     )

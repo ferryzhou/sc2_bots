@@ -92,6 +92,7 @@ CLOAK_ENABLERS = {
     UnitID.DARKSHRINE,
     UnitID.DARKTEMPLAR,
     UnitID.BANSHEE,
+    UnitID.STARPORTTECHLAB,
     UnitID.GHOST,
     UnitID.GHOSTACADEMY,
     UnitID.WIDOWMINE,
@@ -259,7 +260,8 @@ class IntelTracker:
         stargate_or_spire = sum(
             1 for s in enemy_structs if s.type_id in {UnitID.STARGATE, UnitID.SPIRE, UnitID.GREATERSPIRE}
         )
-        self._seen_air_tech_count = max(self._seen_air_tech_count, stargate_or_spire)
+        non_bio_starports = enemy_starports if (enemy_starports >= 2 and not self._seen_bio) else 0
+        self._seen_air_tech_count = max(self._seen_air_tech_count, stargate_or_spire, non_bio_starports)
 
         enemy_army_val = 0.0
         enemy_air_val = 0.0
