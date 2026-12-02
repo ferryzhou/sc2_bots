@@ -1,14 +1,14 @@
 """PhoenixBot - modular Protoss bot built on ares-sc2.
 
 Architecture:
-- `bot.consts`: shared compositions, unit-type sets, and timing/supply constants.
-- `bot.intel`: enemy scouting, expansion verification, composition supply reads,
-  and rush / 2-base anti-all-in / emergency posture.
-- `bot.strategy`: reactive army composition, base pacing, and engage geometry.
-- `bot.macro`: unified priority budget allocator, Robo/Stargate/Archon training,
-  tech progression, upgrades, and Chrono Boost.
-- `bot.micro`: combat-units-first micro, Observer positioning, Probe safety,
-  and home-defense splitting.
+- `bot.consts`: compositions, unit-type sets, and timing/supply constants.
+- `bot.helpers`: shared unit/structure/upgrade/micro query helpers.
+- `bot.intel`: enemy scouting, expansion verification, supply reads, and posture.
+- `bot.strategy`: reactive composition, base pacing, engage geometry, and push gate.
+- `bot.production`: Robo/Stargate/Observer/Archon training, research, and Chrono.
+- `bot.macro`: decomposed priority budget allocator for supply, tech, and gateways.
+- `bot.defense`: Probe safety, Observer control, and multi-front home defense.
+- `bot.micro`: combat-units-first targeting, Blink/splash micro, and cohesion.
 """
 
 import json
@@ -19,30 +19,33 @@ from typing import Optional
 
 import bot.compat  # noqa: F401 - 4.10 linux client compatibility patches
 from ares import AresBot
-from ares.consts import (
-    ALL_STRUCTURES,
-    LOSS_CLOSE_OR_WORSE,
-    TIE_OR_BETTER,
-    WORKER_TYPES,
-    UnitRole,
-)
+from ares.consts import WORKER_TYPES, UnitRole
 from loguru import logger
-from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
-from sc2.ids.upgrade_id import UpgradeId
 from sc2.position import Point2
 from sc2.unit import Unit
 from sc2.units import Units
 
-from bot.consts import COMMON_UNIT_IGNORE_TYPES
+from bot.defense import DefenseMixin
+from bot.helpers import BotHelpersMixin
 from bot.intel import IntelMixin
 from bot.macro import MacroMixin
 from bot.micro import MicroMixin
+from bot.production import ProductionMixin
 from bot.strategy import StrategyMixin
 from bot.tuning import Tuner
 
 
-class PhoenixBot(IntelMixin, StrategyMixin, MacroMixin, MicroMixin, AresBot):
+class PhoenixBot(
+    BotHelpersMixin,
+    IntelMixin,
+    StrategyMixin,
+    ProductionMixin,
+    MacroMixin,
+    DefenseMixin,
+    MicroMixin,
+    AresBot,
+):
     expansions_generator: cycle
     current_base_target: Point2
 
@@ -87,8 +90,7 @@ class PhoenixBot(IntelMixin, StrategyMixin, MacroMixin, MicroMixin, AresBot):
 
         self._tuner = Tuner(Path("data"))
         p = self._tuner.ask()
-        override = os.environ.get("PHOENIX_PARAM_OVERRIDE")
-        if override:
+        if override := os.environ.get("PHOENIX_PARAM_OVERRIDE"):
             p.update(json.loads(override))
         self._attack_at_supply: float = p["attack_at_supply"]
         self._pressure_valve_supply: float = p["pressure_valve_supply"]
@@ -169,170 +171,9 @@ class PhoenixBot(IntelMixin, StrategyMixin, MacroMixin, MicroMixin, AresBot):
             if handled:
                 return
 
-        enemy_army: Units = self.enemy_units.filter(
-            lambda u: u.type_id not in COMMON_UNIT_IGNORE_TYPES
-            and u.type_id not in WORKER_TYPES
-            and not u.is_memory
-            and not u.is_hallucination
-        )
-        sim_enemy_army: Units = self.mediator.get_all_enemy.filter(
-            lambda u: u.type_id not in ALL_STRUCTURES
-            and u.type_id not in COMMON_UNIT_IGNORE_TYPES
-            and u.type_id not in WORKER_TYPES
-            and not u.is_hallucination
-        )
-        fight = (
-            self.mediator.can_win_fight(
-                own_units=forces,
-                enemy_units=sim_enemy_army,
-                workers_do_no_damage=True,
-            )
-            if (forces and sim_enemy_army)
-            else None
-        )
-
-        shredded_cnt = sum(
-            1
-            for u in forces
-            if u.has_buff(BuffId.RAVENSHREDDERMISSILEARMORREDUCTION)
-        )
-        army_shredded = bool(forces) and shredded_cnt >= max(
-            4, int(0.35 * len(forces))
-        )
-
-        blind_to_cloak = False
-        if forces and enemy_army:
-            unrevealed_dps = [
-                u
-                for u in enemy_army
-                if (u.is_cloaked or u.is_burrowed)
-                and not u.is_revealed
-                and u.type_id
-                not in (UnitID.WIDOWMINE, UnitID.WIDOWMINEBURROWED)
-                and forces.closest_distance_to(u) < 10.0
-            ]
-            if unrevealed_dps:
-                observers = self.units(UnitID.OBSERVER)
-                blind_to_cloak = not any(
-                    any(obs.distance_to(u) < 14.0 for obs in observers)
-                    for u in unrevealed_dps
-                )
-
-        sim_enemy_supply = sum(
-            self.calculate_supply_cost(u.type_id) for u in sim_enemy_army
-        )
-        vis_enemy_supply = sum(
-            self.calculate_supply_cost(u.type_id) for u in enemy_army
-        )
-        shredded_retreat = (
-            army_shredded
-            and bool(enemy_army)
-            and forces_supply < 1.8 * max(vis_enemy_supply, 1.0)
-        )
-        heavy_siege = sum(
-            1
-            for u in sim_enemy_army
-            if u.type_id
-            in (
-                UnitID.SIEGETANK,
-                UnitID.SIEGETANKSIEGED,
-                UnitID.LIBERATORAG,
-                UnitID.THOR,
-                UnitID.THORAP,
-            )
-        )
-        has_tank_breakers = (
-            forces_supply >= 44.0
-            or (
-                UpgradeId.CHARGE in self.state.upgrades
-                and forces(UnitID.ZEALOT).amount >= 4
-            )
-            or (
-                forces(UnitID.IMMORTAL).amount
-                + forces(UnitID.COLOSSUS).amount
-                + forces(UnitID.ARCHON).amount
-                >= 3
-            )
-            or (
-                forces(UnitID.VOIDRAY).amount + forces(UnitID.TEMPEST).amount
-                >= 2
-            )
-        )
-        siege_tank_hold = (
-            heavy_siege >= 2
-            and not has_tank_breakers
-            and forces_supply < self._pressure_valve_supply
-        )
+        enemy_army = self.enemy_units.filter(self._is_real_enemy_combat)
         atk_pos = self.attack_target
-        target_static_sup = self._fortified_static_supply(atk_pos, 18.0)
-        bypass_static = (
-            forces_supply >= self._pressure_valve_supply
-            or self.supply_used >= 180
-            or forces(UnitID.TEMPEST).amount >= 2
-        )
-        fortified_hold = (
-            target_static_sup >= 5.0
-            and not bypass_static
-            and forces_supply
-            < 1.35
-            * (max(sim_enemy_supply, vis_enemy_supply) + target_static_sup)
-        )
-        fortified_abort = (
-            target_static_sup >= 6.0
-            and not bypass_static
-            and forces_supply < 0.95 * (vis_enemy_supply + target_static_sup)
-        )
-
-        effective_attack_supply = self._attack_at_supply
-        effective_regroup_supply = self._regroup_below_supply
-        if self._unexpanded_two_base_hold and self.supply_used < 180:
-            effective_attack_supply = max(effective_attack_supply, 38.0)
-        elif self._enemy_has_expanded and self.supply_used < 180:
-            if self.time >= 660.0 and len(self.townhalls) >= 4:
-                effective_attack_supply = max(effective_attack_supply, 68.0)
-                effective_regroup_supply = max(effective_regroup_supply, 34.0)
-            elif self.time >= 480.0 and len(self.townhalls) >= 3:
-                effective_attack_supply = max(effective_attack_supply, 46.0)
-                effective_regroup_supply = max(effective_regroup_supply, 22.0)
-            elif self.time >= 390.0 and len(self.townhalls) >= 3:
-                effective_attack_supply = max(effective_attack_supply, 38.0)
-                effective_regroup_supply = max(effective_regroup_supply, 18.0)
-
-        if self._commenced_attack:
-            if (
-                forces_supply < effective_regroup_supply
-                or (fight is not None and fight in LOSS_CLOSE_OR_WORSE)
-                or shredded_retreat
-                or (
-                    blind_to_cloak
-                    and forces_supply < self._pressure_valve_supply
-                )
-                or (siege_tank_hold and bool(enemy_army))
-                or fortified_abort
-            ):
-                self._commenced_attack = False
-        elif (
-            not shredded_retreat
-            and not blind_to_cloak
-            and not siege_tank_hold
-            and not fortified_hold
-            and (
-                forces_supply >= effective_attack_supply
-                or self.supply_used >= 180
-                or (
-                    forces_supply >= 18.0
-                    and not self._enemy_has_expanded
-                    and self._won_the_hold()
-                )
-            )
-            and (
-                fight is None
-                or fight in TIE_OR_BETTER
-                or forces_supply >= self._pressure_valve_supply
-            )
-        ):
-            if not self._all_in_read or self._won_the_hold():
-                self._commenced_attack = True
+        self._update_attack_decision(forces, forces_supply, enemy_army, atk_pos)
 
         self._micro_observers(all_forces)
         if self._commenced_attack:

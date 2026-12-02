@@ -1,13 +1,20 @@
-"""Macro-strategy decisions: composition selection, base pacing, and engage geometry."""
+"""Macro-strategy decisions: composition, base pacing, engage geometry, and attack state."""
 
 from typing import Optional
 
-from ares.consts import WORKER_TYPES
+from ares.consts import (
+    ALL_STRUCTURES,
+    LOSS_CLOSE_OR_WORSE,
+    TIE_OR_BETTER,
+    WORKER_TYPES,
+)
 from cython_extensions import cy_closest_to
+from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.ids.upgrade_id import UpgradeId
 from sc2.position import Point2
 from sc2.unit import Unit
+from sc2.units import Units
 
 from bot.consts import (
     AIR_TRIGGER,
@@ -26,6 +33,7 @@ from bot.consts import (
     CHARGELOT_MIXED_COMP,
     COLOSSUS_COMP,
     COMMON_UNIT_IGNORE_TYPES,
+    HEAVY_SIEGE_TYPES,
     IMMORTAL_COMP,
     LATE_COMP,
     LIGHT_TRIGGER,
@@ -35,15 +43,14 @@ from bot.consts import (
 
 
 class StrategyMixin:
-    """Army composition, expansion pacing, base selection, and engage geometry."""
+    """Army composition, expansion pacing, base selection, and attack/regroup decisions."""
 
     def _production_base(self) -> Point2:
         """Return a live, safe base location for macro building placement."""
         ready_th = self.townhalls.ready
         if not ready_th:
             return self.start_location
-        main_th = ready_th.closer_than(10.0, self.start_location)
-        if main_th:
+        if ready_th.closer_than(10.0, self.start_location):
             if len(ready_th) == 1:
                 return self.start_location
             enemy_ground_in_main = self.enemy_units.filter(
@@ -57,16 +64,8 @@ class StrategyMixin:
                 22.0, self.start_location
             )
             main_has_space = (
-                self.structures.closer_than(22.0, self.start_location).amount
-                < 14
-                or self.mediator.request_building_placement(
-                    base_location=self.start_location,
-                    structure_type=UnitID.GATEWAY,
-                    within_psionic_matrix=True,
-                    reserve_placement=False,
-                    production=True,
-                )
-                is not None
+                self.structures.closer_than(22.0, self.start_location).amount < 14
+                or self._has_psionic_3x3_slot(self.start_location, True)
                 or self.mediator.request_building_placement(
                     base_location=self.start_location,
                     structure_type=UnitID.PYLON,
@@ -90,17 +89,14 @@ class StrategyMixin:
         if not enemy_combat:
             return ready_th.closest_to(self.start_location).position
         return max(
-            ready_th,
-            key=lambda th: enemy_combat.closest_distance_to(th.position),
+            ready_th, key=lambda th: enemy_combat.closest_distance_to(th.position)
         ).position
 
     @property
     def attack_target(self) -> Point2:
         if self.enemy_structures:
             near_home = self.enemy_structures.filter(
-                lambda s: any(
-                    s.distance_to(th) < 40.0 for th in self.townhalls
-                )
+                lambda s: any(s.distance_to(th) < 40.0 for th in self.townhalls)
             )
             if near_home:
                 return cy_closest_to(self.start_location, near_home).position
@@ -117,59 +113,28 @@ class StrategyMixin:
         return self.current_base_target
 
     def _desired_bases(self, army_supply: float) -> int:
-        """Healthy target Nexus count based on game clock, worker saturation,
-        enemy expansion read, and army safety."""
-        target = 1
-        if self.time >= 160.0 or self.supply_workers >= 18:
-            target = 2
-        gates_total = (
-            self.structures(UnitID.GATEWAY).amount
-            + self.structures(UnitID.WARPGATE).amount
-            + self.already_pending(UnitID.GATEWAY)
-        )
+        """Healthy target Nexus count based on clock, workers, enemy expansion, and army."""
+        target = 2 if (self.time >= 160.0 or self.supply_workers >= 18) else 1
         safe_for_third = (
-            self._enemy_has_expanded
-            or self.time >= 390.0
-            or army_supply >= 36.0
+            self._enemy_has_expanded or self.time >= 390.0 or army_supply >= 36.0
         )
+        w = self.supply_workers
         if (
             safe_for_third
-            and gates_total >= 3
+            and self._gate_total() >= 3
             and (
-                (
-                    self.time >= 285.0
-                    and self.supply_workers >= 34
-                    and army_supply >= 14.0
-                )
-                or (
-                    self.time >= 330.0
-                    and self.supply_workers >= 38
-                    and army_supply >= 10.0
-                )
+                (self.time >= 285.0 and w >= 34 and army_supply >= 14.0)
+                or (self.time >= 330.0 and w >= 38 and army_supply >= 10.0)
             )
         ):
             target = 3
-        if (
-            self.time >= 450.0
-            and self.supply_workers >= 52
-            and army_supply >= 22.0
-        ) or (
-            self.time >= 510.0
-            and self.supply_workers >= 58
-            and army_supply >= 16.0
+        if (self.time >= 450.0 and w >= 52 and army_supply >= 22.0) or (
+            self.time >= 510.0 and w >= 58 and army_supply >= 16.0
         ):
             target = 4
-        if (
-            self.time >= 600.0
-            and self.supply_workers >= 66
-            and army_supply >= 28.0
-        ):
+        if self.time >= 600.0 and w >= 66 and army_supply >= 28.0:
             target = 5
-        if (
-            self.time >= 480.0
-            and self.supply_workers >= 54
-            and army_supply >= 20.0
-        ):
+        if self.time >= 480.0 and w >= 54 and army_supply >= 20.0:
             healthy_ths = sum(
                 1
                 for th in self.townhalls.ready
@@ -203,86 +168,65 @@ class StrategyMixin:
             for s in self.enemy_structures
         ):
             self._seen_capital_air = True
-        capital_air_tech = self._seen_capital_air or voidray_supply >= 12.0
-        if capital_air_tech:
+        if self._seen_capital_air or voidray_supply >= 12.0:
             return (
                 CHARGELOT_CAPITAL_AIR_COMP
                 if (has_charge and ground >= 8.0)
                 else CAPITAL_AIR_COMP
             )
-        own_aa_supply = (
-            2.0
-            * (
-                self.units(UnitID.STALKER).amount
-                + self.already_pending(UnitID.STALKER)
-            )
-            + 4.0
-            * (
-                self.units(UnitID.VOIDRAY).amount
-                + self.already_pending(UnitID.VOIDRAY)
-            )
-            + 5.0
-            * (
-                self.units(UnitID.TEMPEST).amount
-                + self.already_pending(UnitID.TEMPEST)
-            )
+
+        own_aa = (
+            2.0 * self._unit_total(UnitID.STALKER)
+            + 4.0 * self._unit_total(UnitID.VOIDRAY)
+            + 5.0 * self._unit_total(UnitID.TEMPEST)
             + 4.0 * self.units(UnitID.ARCHON).amount
         )
+        need_more_aa = ground < 8.0 or own_aa < 2.2 * air
         if (
-            (
-                air >= AIR_TRIGGER
-                and air > max(armored, light)
-                and (ground < 8.0 or own_aa_supply < 2.2 * air)
-            )
-            or (
-                air >= 9.0
-                and air >= 0.75 * max(armored, light)
-                and (ground < 8.0 or own_aa_supply < 2.2 * air)
-            )
-            or (
-                air >= 16.0
-                and air >= 0.5 * ground
-                and (ground < 8.0 or own_aa_supply < 2.2 * air)
-            )
-            or (air >= 6.0 and own_aa_supply < 1.5 * air)
+            (air >= AIR_TRIGGER and air > max(armored, light) and need_more_aa)
+            or (air >= 9.0 and air >= 0.75 * max(armored, light) and need_more_aa)
+            or (air >= 16.0 and air >= 0.5 * ground and need_more_aa)
+            or (air >= 6.0 and own_aa < 1.5 * air)
         ):
             return (
-                CHARGELOT_AA_COMP
-                if (has_charge and ground >= 10.0)
-                else ARMY_COMP
+                CHARGELOT_AA_COMP if (has_charge and ground >= 10.0) else ARMY_COMP
             )
 
-        # Never run 45%-Zealot ground comps into 2+ enemy Colossi (DemsToss) or
-        # 2+ enemy Archons (ArchonBot: +10 bio splash vaporizes clumped Zealots).
         enemy_colossi = len(enemy_dict[UnitID.COLOSSUS])
         enemy_archons = len(enemy_dict[UnitID.ARCHON])
         low_air = air < 6.0 and enemy_colossi < 2 and enemy_archons < 2
+        want_splash_colossus = (
+            self.time >= 420.0
+            and len(self.townhalls.ready) >= 3
+            and self._unit_total(UnitID.IMMORTAL) >= 4
+            and (enemy_colossi >= 1 or enemy_archons >= 2)
+        )
 
         if armored >= ARMORED_TRIGGER and light >= LIGHT_TRIGGER:
-            if has_charge:
-                return (
-                    CHARGELOT_GROUND_MIXED_COMP
-                    if low_air
-                    else CHARGELOT_MIXED_COMP
-                )
-            return MIXED_ROBO_COMP
+            if not has_charge:
+                return MIXED_ROBO_COMP
+            return CHARGELOT_GROUND_MIXED_COMP if low_air else CHARGELOT_MIXED_COMP
         if armored >= ARMORED_TRIGGER and armored >= light:
-            if has_charge:
-                return (
-                    CHARGELOT_GROUND_IMMORTAL_COMP
-                    if low_air
-                    else CHARGELOT_IMMORTAL_COMP
-                )
-            return IMMORTAL_COMP
+            if want_splash_colossus:
+                return CHARGELOT_MIXED_COMP if has_charge else MIXED_ROBO_COMP
+            if not has_charge:
+                return IMMORTAL_COMP
+            return (
+                CHARGELOT_GROUND_IMMORTAL_COMP
+                if low_air
+                else CHARGELOT_IMMORTAL_COMP
+            )
         if light >= LIGHT_TRIGGER and light > armored:
-            if has_charge:
-                return (
-                    CHARGELOT_GROUND_COLOSSUS_COMP
-                    if low_air
-                    else CHARGELOT_COLOSSUS_COMP
-                )
-            return COLOSSUS_COMP
+            if not has_charge:
+                return COLOSSUS_COMP
+            return (
+                CHARGELOT_GROUND_COLOSSUS_COMP
+                if low_air
+                else CHARGELOT_COLOSSUS_COMP
+            )
         if enemy_archons >= 2:
+            if want_splash_colossus:
+                return CHARGELOT_MIXED_COMP if has_charge else MIXED_ROBO_COMP
             return CHARGELOT_IMMORTAL_COMP if has_charge else IMMORTAL_COMP
         if (
             self.time > 300.0
@@ -303,21 +247,15 @@ class StrategyMixin:
     def _ground_engage_pos(
         self, flyer_pos: Point2, ref_pos: Point2, max_range: float = 6.8
     ) -> Optional[Point2]:
-        """Return a pathable ground tile within `max_range` of `flyer_pos`
-        preferring the same terrain plateau as `ref_pos`."""
+        """Return pathable ground tile within `max_range` of `flyer_pos` on `ref_pos` plateau."""
         ref_h = self.get_terrain_height(ref_pos)
         flyer_pathable = self.in_pathing_grid(flyer_pos)
-        if (
-            flyer_pathable
-            and abs(self.get_terrain_height(flyer_pos) - ref_h) <= 4.0
-        ):
+        if flyer_pathable and abs(self.get_terrain_height(flyer_pos) - ref_h) <= 4.0:
             return flyer_pos
 
-        anchors: list[Point2] = [ref_pos]
-        for th in self.townhalls:
-            if th.distance_to(flyer_pos) < 26.0:
-                anchors.append(th.position)
-
+        anchors = [ref_pos] + [
+            th.position for th in self.townhalls if th.distance_to(flyer_pos) < 26.0
+        ]
         same_level: list[Point2] = []
         any_level: list[Point2] = []
         steps = [
@@ -330,58 +268,62 @@ class StrategyMixin:
             if dist_anc < 0.5:
                 continue
             for d in steps:
-                if d > dist_anc + 2.0:
-                    continue
-                cand = flyer_pos.towards(anc, d)
-                if self.in_pathing_grid(cand):
-                    if abs(self.get_terrain_height(cand) - ref_h) <= 4.0:
-                        same_level.append(cand)
-                    else:
-                        any_level.append(cand)
+                if d <= dist_anc + 2.0:
+                    cand = flyer_pos.towards(anc, d)
+                    if self.in_pathing_grid(cand):
+                        bucket = (
+                            same_level
+                            if abs(self.get_terrain_height(cand) - ref_h) <= 4.0
+                            else any_level
+                        )
+                        bucket.append(cand)
 
         if not same_level:
             radii = (
-                (min(max_range, 5.2), max_range)
-                if max_range > 5.3
-                else (max_range,)
+                (min(max_range, 5.2), max_range) if max_range > 5.3 else (max_range,)
+            )
+            dirs = (
+                (1.0, 0.0),
+                (-1.0, 0.0),
+                (0.0, 1.0),
+                (0.0, -1.0),
+                (0.707, 0.707),
+                (0.707, -0.707),
+                (-0.707, 0.707),
+                (-0.707, -0.707),
+            )
+            map_w, map_h = (
+                self.game_info.map_size.width,
+                self.game_info.map_size.height,
             )
             for r in radii:
-                for dx, dy in (
-                    (r, 0.0),
-                    (-r, 0.0),
-                    (0.0, r),
-                    (0.0, -r),
-                    (0.707 * r, 0.707 * r),
-                    (0.707 * r, -0.707 * r),
-                    (-0.707 * r, 0.707 * r),
-                    (-0.707 * r, -0.707 * r),
-                ):
-                    cand = Point2((flyer_pos.x + dx, flyer_pos.y + dy))
+                for ux, uy in dirs:
+                    cand = Point2((flyer_pos.x + ux * r, flyer_pos.y + uy * r))
                     if (
-                        0 <= cand.x < self.game_info.map_size.width
-                        and 0 <= cand.y < self.game_info.map_size.height
+                        0 <= cand.x < map_w
+                        and 0 <= cand.y < map_h
                         and self.in_pathing_grid(cand)
                     ):
-                        if abs(self.get_terrain_height(cand) - ref_h) <= 4.0:
-                            same_level.append(cand)
-                        else:
-                            any_level.append(cand)
+                        bucket = (
+                            same_level
+                            if abs(self.get_terrain_height(cand) - ref_h) <= 4.0
+                            else any_level
+                        )
+                        bucket.append(cand)
 
         if same_level:
             return min(same_level, key=lambda p: p.distance_to(ref_pos))
         if flyer_pathable:
             return flyer_pos
-        if any_level:
-            return min(any_level, key=lambda p: p.distance_to(ref_pos))
-        return None
+        return (
+            min(any_level, key=lambda p: p.distance_to(ref_pos))
+            if any_level
+            else None
+        )
 
     def _is_engageable_home_raider(self, u: Unit) -> bool:
-        """Ignore enemy flyers parked out in unreachable void space (>6.5 tiles
-        beyond our cliff edge and not actively in weapon range of our workers
-        or structures)."""
-        if not u.is_flying:
-            return True
-        if self.units.of_type(
+        """Ignore enemy flyers parked in unreachable void space beyond weapon reach."""
+        if not u.is_flying or self.units.of_type(
             {UnitID.VOIDRAY, UnitID.TEMPEST, UnitID.PHOENIX, UnitID.CARRIER}
         ):
             return True
@@ -399,3 +341,155 @@ class StrategyMixin:
         return any(u.distance_to(w) <= reach for w in self.workers) or any(
             u.distance_to(s) <= reach for s in self.structures
         )
+
+    def _effective_attack_thresholds(self) -> tuple[float, float]:
+        """Lanchester staging thresholds for 2-base hold and 3-4 base macro."""
+        atk_sup, reg_sup = self._attack_at_supply, self._regroup_below_supply
+        if self._unexpanded_two_base_hold and self.supply_used < 180:
+            atk_sup = max(atk_sup, 38.0)
+        elif self._enemy_has_expanded and self.supply_used < 180:
+            if self.time >= 570.0 and len(self.townhalls) >= 4:
+                atk_sup, reg_sup = max(atk_sup, 68.0), max(reg_sup, 34.0)
+            elif self.time >= 480.0 and len(self.townhalls) >= 3:
+                atk_sup, reg_sup = max(atk_sup, 46.0), max(reg_sup, 22.0)
+            elif len(self.townhalls) >= 3:
+                atk_sup, reg_sup = max(atk_sup, 38.0), max(reg_sup, 18.0)
+        return atk_sup, reg_sup
+
+    def _evaluate_push_hazards(
+        self,
+        forces: Units,
+        forces_supply: float,
+        enemy_army: Units,
+        sim_enemy_army: Units,
+        atk_pos: Point2,
+    ) -> tuple[bool, bool, bool, bool, bool]:
+        """Evaluate shredder armor debuff, cloak blindness, siege tanks, and static fortification."""
+        shredded_cnt = sum(
+            1
+            for u in forces
+            if u.has_buff(BuffId.RAVENSHREDDERMISSILEARMORREDUCTION)
+        )
+        army_shredded = bool(forces) and shredded_cnt >= max(
+            4, int(0.35 * len(forces))
+        )
+        blind_to_cloak = False
+        if forces and enemy_army:
+            unrevealed_dps = [
+                u
+                for u in self._unrevealed_non_mine(enemy_army)
+                if forces.closest_distance_to(u) < 10.0
+            ]
+            if unrevealed_dps:
+                observers = self.units(UnitID.OBSERVER)
+                blind_to_cloak = not any(
+                    any(obs.distance_to(u) < 14.0 for obs in observers)
+                    for u in unrevealed_dps
+                )
+
+        sim_sup = sum(self.calculate_supply_cost(u.type_id) for u in sim_enemy_army)
+        vis_sup = sum(self.calculate_supply_cost(u.type_id) for u in enemy_army)
+        shredded_retreat = (
+            army_shredded
+            and bool(enemy_army)
+            and forces_supply < 1.8 * max(vis_sup, 1.0)
+        )
+        heavy_siege = sum(
+            1 for u in sim_enemy_army if u.type_id in HEAVY_SIEGE_TYPES
+        )
+        has_breakers = (
+            forces_supply >= 44.0
+            or (
+                UpgradeId.CHARGE in self.state.upgrades
+                and forces(UnitID.ZEALOT).amount >= 4
+            )
+            or forces.of_type(
+                {UnitID.IMMORTAL, UnitID.COLOSSUS, UnitID.ARCHON}
+            ).amount
+            >= 3
+            or forces.of_type({UnitID.VOIDRAY, UnitID.TEMPEST}).amount >= 2
+        )
+        siege_hold = (
+            heavy_siege >= 2
+            and not has_breakers
+            and forces_supply < self._pressure_valve_supply
+        )
+        static_sup = self._fortified_static_supply(atk_pos, 18.0)
+        bypass_static = (
+            forces_supply >= self._pressure_valve_supply
+            or self.supply_used >= 180
+            or forces(UnitID.TEMPEST).amount >= 2
+        )
+        fort_hold = (
+            static_sup >= 5.0
+            and not bypass_static
+            and forces_supply < 1.35 * (max(sim_sup, vis_sup) + static_sup)
+        )
+        fort_abort = (
+            static_sup >= 6.0
+            and not bypass_static
+            and forces_supply < 0.95 * (vis_sup + static_sup)
+        )
+        return shredded_retreat, blind_to_cloak, siege_hold, fort_hold, fort_abort
+
+    def _update_attack_decision(
+        self,
+        forces: Units,
+        forces_supply: float,
+        enemy_army: Units,
+        atk_pos: Point2,
+    ) -> None:
+        """Update `self._commenced_attack` from combat sim and push-hazard gates."""
+        sim_enemy_army: Units = self.mediator.get_all_enemy.filter(
+            lambda u: u.type_id not in ALL_STRUCTURES
+            and self._is_real_enemy_combat(u, allow_memory=True)
+        )
+        fight = (
+            self.mediator.can_win_fight(
+                own_units=forces,
+                enemy_units=sim_enemy_army,
+                workers_do_no_damage=True,
+            )
+            if (forces and sim_enemy_army)
+            else None
+        )
+        (
+            shredded_retreat,
+            blind_to_cloak,
+            siege_hold,
+            fort_hold,
+            fort_abort,
+        ) = self._evaluate_push_hazards(
+            forces, forces_supply, enemy_army, sim_enemy_army, atk_pos
+        )
+        eff_atk_sup, eff_reg_sup = self._effective_attack_thresholds()
+
+        if self._commenced_attack:
+            if (
+                forces_supply < eff_reg_sup
+                or (fight is not None and fight in LOSS_CLOSE_OR_WORSE)
+                or shredded_retreat
+                or (blind_to_cloak and forces_supply < self._pressure_valve_supply)
+                or (siege_hold and bool(enemy_army))
+                or fort_abort
+            ):
+                self._commenced_attack = False
+        elif (
+            not (shredded_retreat or blind_to_cloak or siege_hold or fort_hold)
+            and (
+                forces_supply >= eff_atk_sup
+                or self.supply_used >= 180
+                or (
+                    forces_supply >= 18.0
+                    and not self._enemy_has_expanded
+                    and self._won_the_hold()
+                )
+            )
+            and (
+                fight is None
+                or fight in TIE_OR_BETTER
+                or forces_supply >= self._pressure_valve_supply
+            )
+            and (not self._all_in_read or self._won_the_hold())
+        ):
+            self._commenced_attack = True
