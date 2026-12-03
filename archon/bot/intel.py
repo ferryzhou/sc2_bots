@@ -215,6 +215,7 @@ class IntelTracker:
         self._peak_air_units = 0
         self._seen_air_tech_count = 0
         self._peak_roach_ravager = 0
+        self._peak_lings = 0
         self._threat_ema: dict[str, float] = {
             "light_ground": 0.0,
             "armored_ground": 0.0,
@@ -376,16 +377,29 @@ class IntelTracker:
         elif ling_hydra_now >= 12 and ling_hydra_now > roach_ravager_now * 2.0:
             self._seen_mass_roach = False
 
-        # Early Spawning Pool detection (12-Pool / 13-12 / 3-Hatch Ling Flood, Lesson L009/L016)
+        seen_bases = max(1, len(self._seen_base_positions))
+        self._peak_lings = max(self._peak_lings, ling_hydra_now)
+
+        # Early Spawning Pool detection (12-Pool / 13-12 / 3-Hatch Ling Flood, L009/L016/L028).
+        # Standard 16-Hatch/17-Pool hits 75% around 90s and finishes ~100s; require >=90% before
+        # 90s (or 3-Hatch fast pool before 115s) so normal macro Zerg never traps us on 1 base.
         early_pool = any(
-            s.type_id == UnitID.SPAWNINGPOOL and getattr(s, "build_progress", 1.0) >= 0.75
+            s.type_id == UnitID.SPAWNINGPOOL
+            and (
+                (getattr(s, "build_progress", 1.0) >= 0.90 and bot.time < 90.0)
+                or (seen_bases >= 3 and getattr(s, "build_progress", 1.0) >= 0.85 and bot.time < 115.0)
+            )
             for s in enemy_structs
-        ) and bot.time < 115.0
+        )
 
         if early_pool or (bot.time < 270.0 and ling_hydra_now >= 12) or (
             bot.time < 180.0 and home_threat_val >= 150.0 and ling_hydra_now >= 4
         ):
             self._seen_ling_flood = True
+        elif self._seen_ling_flood and bot.time >= 195.0 and self._peak_lings < 6 and home_threat_val <= 0.0:
+            # L028 (who): unlatch false-positive early_pool if no ling wave actually arrived by 03:15
+            self._seen_ling_flood = False
+            self._seen_one_base_allin = False
 
         # Early aggression: meaningful enemy combat force near our side before 4:30
         # (or early Zergling wave arriving at our base before 3:00 — L009)
@@ -393,8 +407,6 @@ class IntelTracker:
             bot.time < 180.0 and home_threat_val >= 150.0 and ling_hydra_now >= 4
         ) or early_pool:
             self._seen_early_aggression = True
-
-        seen_bases = max(1, len(self._seen_base_positions))
 
         # Proactive 1-base all-in detection (Lesson L008 / L009)
         if bot.time < 330.0 and seen_bases <= 1:
