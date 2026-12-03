@@ -3,6 +3,7 @@
 from typing import Optional
 
 from ares.consts import ID, TARGET
+from sc2.data import Race
 from sc2.ids.ability_id import AbilityId
 from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
@@ -223,7 +224,7 @@ class ProductionMixin:
 
         target_unit: Optional[UnitID] = None
         if need_col and need_imm:
-            if light_sup >= LIGHT_TRIGGER and colossi == 0:
+            if light_sup >= LIGHT_TRIGGER and colossi < 2:
                 target_unit = UnitID.COLOSSUS
             elif (
                 armored_sup >= 1.5 * max(light_sup, 1.0)
@@ -242,6 +243,11 @@ class ProductionMixin:
                     else UnitID.COLOSSUS
                 )
         elif need_col or (
+            has_bay
+            and colossi < 3
+            and immortals >= 3
+            and self._enemy_air_supply() < 12.0
+        ) or (
             want_imm
             and has_bay
             and immortals >= 2
@@ -261,23 +267,33 @@ class ProductionMixin:
             self._robo_save_since = 0.0
             return (0, 0)
 
-        min_gas = 120 if target_unit == UnitID.COLOSSUS else 50
+        is_col = target_unit == UnitID.COLOSSUS
+        min_gas = 120 if is_col else 50
+        # Reserve for 6-supply Colossi even while the next Pylon is warping so
+        # SpawnController doesn't consume supply_left and deadlock Colossus production.
+        supply_ok = self.supply_left >= supply_need or (
+            is_col
+            and self.supply_cap < 200
+            and (self.already_pending(UnitID.PYLON) > 0 or self.supply_left >= 2)
+        )
         if not (
             self._army_supply() >= 12.0
             and (stalkers + zealots) >= 5
             and self.vespene >= min_gas
-            and self.supply_left >= supply_need
+            and supply_ok
             and self.time >= self._robo_save_cooldown_until
         ):
             self._robo_save_since = 0.0
             return (0, 0)
+        max_wait = 14.0 if is_col else 8.0
+        cooldown = 6.0 if is_col else 10.0
         if self._robo_save_since == 0.0:
             self._robo_save_since = self.time
-        elif self.time - self._robo_save_since > 8.0:
+        elif self.time - self._robo_save_since > max_wait:
             self._robo_save_since = 0.0
-            self._robo_save_cooldown_until = self.time + 10.0
+            self._robo_save_cooldown_until = self.time + cooldown
             return (0, 0)
-        return (300, 200) if target_unit == UnitID.COLOSSUS else (275, 100)
+        return (300, 200) if is_col else (275, 100)
 
     def _train_stargate_units(self, comp: dict[UnitID, dict]) -> tuple[int, int]:
         """Train Tempests or Void Rays directly from idle Stargates."""
@@ -459,6 +475,50 @@ class ProductionMixin:
         if idle_bays:
             idle_bays.first.research(UpgradeId.EXTENDEDTHERMALLANCE)
 
+    def _next_twilight_upgrade(self) -> Optional[UpgradeId]:
+        """Choose next Twilight Council upgrade, prioritizing Charge vs Bio/Mech/PvP ground."""
+        need_blink = self._upgrade_needed(UpgradeId.BLINKTECH)
+        need_charge = (
+            self._upgrade_needed(UpgradeId.CHARGE)
+            and len(self.townhalls) >= 2
+            and (
+                self._enemy_air_supply() < 16.0
+                or self._enemy_armored_light_supply()[0] >= 12.0
+            )
+        )
+        if not (need_blink or need_charge):
+            return None
+        enemy_army = self.mediator.get_enemy_army_dict
+        bio_cnt = len(enemy_army[UnitID.MARINE]) + len(
+            enemy_army[UnitID.MARAUDER]
+        )
+        tank_cnt = len(enemy_army[UnitID.SIEGETANK]) + len(
+            enemy_army[UnitID.SIEGETANKSIEGED]
+        )
+        pvp_ground = (
+            len(enemy_army[UnitID.IMMORTAL])
+            + len(enemy_army[UnitID.COLOSSUS])
+            + len(enemy_army[UnitID.ARCHON])
+            >= 1
+            or len(enemy_army[UnitID.ZEALOT]) >= 4
+        )
+        air_sup = self._enemy_air_supply()
+        prefer_charge = (
+            len(self.townhalls) >= 2
+            and air_sup < 12.0
+            and tank_cnt == 0
+            and (
+                len(enemy_army[UnitID.MARAUDER]) >= 3
+                or bio_cnt >= 12
+                or pvp_ground
+            )
+        )
+        if prefer_charge and need_charge:
+            return UpgradeId.CHARGE
+        if need_blink:
+            return UpgradeId.BLINKTECH
+        return UpgradeId.CHARGE if need_charge else None
+
     def _research_forge_and_twilight(self) -> None:
         """Keep already-constructed Twilight Council and Forges researching."""
         if self._home_threat() and self._army_supply() < 12.0:
@@ -467,33 +527,7 @@ class ProductionMixin:
             return
         idle_twilights = self.structures(UnitID.TWILIGHTCOUNCIL).ready.idle
         if idle_twilights:
-            enemy_army = self.mediator.get_enemy_army_dict
-            heavy_anti_armored = (
-                len(self.townhalls) >= 2
-                and self._enemy_air_supply() < 12.0
-                and (
-                    len(enemy_army[UnitID.MARAUDER]) >= 4
-                    or len(enemy_army[UnitID.SIEGETANK])
-                    + len(enemy_army[UnitID.SIEGETANKSIEGED])
-                    >= 2
-                )
-            )
-            need_blink = self._upgrade_needed(UpgradeId.BLINKTECH)
-            need_charge = (
-                self._upgrade_needed(UpgradeId.CHARGE)
-                and len(self.townhalls) >= 2
-                and (
-                    self._enemy_air_supply() < 16.0
-                    or self._enemy_armored_light_supply()[0] >= 12.0
-                )
-            )
-            target_upg: Optional[UpgradeId] = None
-            if heavy_anti_armored and need_charge:
-                target_upg = UpgradeId.CHARGE
-            elif need_blink:
-                target_upg = UpgradeId.BLINKTECH
-            elif need_charge:
-                target_upg = UpgradeId.CHARGE
+            target_upg = self._next_twilight_upgrade()
             if target_upg is not None and self.can_afford(target_upg):
                 idle_twilights.first.research(target_upg)
 

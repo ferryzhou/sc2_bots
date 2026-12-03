@@ -401,7 +401,7 @@ class StrategyMixin:
             forces_supply >= 44.0
             or (
                 UpgradeId.CHARGE in self.state.upgrades
-                and forces(UnitID.ZEALOT).amount >= 4
+                and forces(UnitID.ZEALOT).amount >= 8
             )
             or forces.of_type(
                 {UnitID.IMMORTAL, UnitID.COLOSSUS, UnitID.ARCHON}
