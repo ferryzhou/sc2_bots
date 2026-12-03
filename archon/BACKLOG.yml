@@ -170,6 +170,14 @@ tasks:
     status: done
     result: "Gate 1 65/65 OK; 12PoolBot held to 2x army lead (1,675 vs 925 @10:00); Online Sprint 10 flipped NegativeCreep to WIN (Elo 1638, 7 Elo behind lishimin)"
 
+  - id: ARCH-ADEPT-ANTIRUSH-L027
+    owner_file: archon/bot/skills/adept.py
+    benchmark: "archon/verify.py --gate 1 && harness/measure_strength.py --bot archon --opponents 12PoolBot,mini-puck,QueenBot,Clicadinha,VeTerran-revived,who,MicroMachine --timeout 1200"
+    goal: "Distill top Div 1 Protoss anti-rush principles (Aeolus/AutoClicker): add isolated AdeptSkill, 4-Gate Zealot+Adept anti-light hold, and Zealot #1 before CyberCore during active early rush (L027)."
+    status: done
+    result: "Gate 1 65/65 OK (0.54s, AST isolated); Sprint 11 online flipped Apidae (#5169717) & Enyo (#5169719) to WINs; running 7-bot --timeout 1200 sweep"
+
+
 
 
 

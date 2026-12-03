@@ -302,6 +302,19 @@ lessons:
       - "archon/tests/test_allocator.py (L026 Gate 1 tests: ProbeSkill rush pull, splash-timing threshold, proxy-cannon home threat)"
     status: codified
 
+  - id: L027
+    date: "2026-12-02"
+    source: "Study of top Div 1 Protoss win replays vs 12PoolBot (#5075269 Aeolus 6.8m WIN, #5074884 AutoClicker 8.4m WIN)"
+    layer: strategy
+    symptom: "Against 12PoolBot, CyberCore + Gateway #2/#3 delayed Zealot #1 to 172s (29s behind Aeolus's 143s), and 3-Gate Zealot/Stalker lacked ranged anti-light DPS while spending 800m on premature Robo/Forge tech."
+    root_cause: "No isolated AdeptSkill or ranged anti-light Adept (22 dmg vs Light, 2-shots Zerglings at 25g) in ling_flood_defense; CyberCore rebuild ran ahead of Zealot #1 when total_army == 0 during freeze_gas_and_tech."
+    safeguards:
+      - "archon/bot/skills/adept.py + registry.py (isolated AdeptSkill: focus-fires Light targets + melee kiting on cooldown)"
+      - "archon/bot/strategy.py (4-Gate Zealot+Adept [50/40/10] with 2 Shield Batteries during ling_flood_defense until >=20 army supply)"
+      - "archon/bot/allocator.py (start first defender before 150m CyberCore when freeze_gas_and_tech & total_army == 0)"
+    status: codified
+
+
 
 
 
