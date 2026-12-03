@@ -76,8 +76,12 @@ class PhoenixBot(
 
     async def on_start(self) -> None:
         await super(PhoenixBot, self).on_start()
-        self.current_base_target = self.enemy_start_locations[0]
-        sweep_points: list[Point2] = list(self.expansion_locations_list)
+        enemy_main = self.enemy_start_locations[0]
+        self.current_base_target = enemy_main
+        sweep_points: list[Point2] = sorted(
+            self.expansion_locations_list,
+            key=lambda p: p.distance_to(enemy_main),
+        )
         area = self.game_info.playable_area
         for x in range(int(area.x) + 8, int(area.x + area.width) - 4, 24):
             for y in range(int(area.y) + 8, int(area.y + area.height) - 4, 24):
@@ -177,6 +181,7 @@ class PhoenixBot(
 
         self._micro_observers(all_forces)
         if self._commenced_attack:
+            forces = self._dispatch_cleanup_scouts(forces, atk_pos)
             self._micro(forces, target=atk_pos)
         else:
             self._stage_or_retreat_forces(forces, enemy_army)

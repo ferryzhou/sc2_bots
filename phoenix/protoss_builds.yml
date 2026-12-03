@@ -116,7 +116,9 @@ Builds:
             - 16 gas
             - 17 gas
             - 18 core @ ramp
+            - 19 zealot
             - 20 pylon
-            - 21 gateway
+            - 21 stalker
             - 22 gateway
-            - 23 gateway
+            - 24 stalker
+            - 26 gateway
