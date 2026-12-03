@@ -273,6 +273,20 @@ class IntelTracker:
         tick_threat: dict[str, float] = {k: 0.0 for k in self._threat_ema}
 
         townhalls = bot.townhalls
+        # L026 (Apidae / Enyo): detect proxy / cannon-rush / natural-block structures near our base
+        if bot.time < 270.0 and townhalls:
+            proxy_types = {
+                UnitID.PHOTONCANNON,
+                UnitID.PYLON,
+                UnitID.BUNKER,
+                UnitID.SPINECRAWLER,
+                UnitID.BARRACKS,
+                UnitID.GATEWAY,
+                UnitID.HATCHERY,
+            }
+            for s in enemy_structs:
+                if s.type_id in proxy_types and townhalls.closest_distance_to(s) < 28.0:
+                    home_threat_val += 250.0 if s.type_id in {UnitID.PHOTONCANNON, UnitID.BUNKER, UnitID.SPINECRAWLER} else 150.0
         for e in enemies:
             if e.type_id in CLOAK_ENABLERS or e.is_cloaked or e.is_burrowed:
                 self._seen_cloak_or_burrow = True

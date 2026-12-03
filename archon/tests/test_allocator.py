@@ -459,7 +459,7 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
     def test_gateway_composition_never_contains_unaffordable_or_non_gateway_units(self):
         """Structural contract: Gateway directives only contain affordable Gateway units summing to 1.0."""
         plan = compute_plan(
-            _snap(time=480.0, bases=3, workers=45, minerals=200, vespene=20, has_robo_bay=True, has_templar=True),
+            _snap(time=480.0, bases=3, workers=40, minerals=200, vespene=20, has_robo_bay=True, has_templar=True),
             EnemyRead(race="Protoss", seen_bases=3),
         )
         state = ProductionState(
@@ -600,6 +600,112 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
         self.assertGreaterEqual(plan.target_robos, 1)
         self.assertGreaterEqual(plan.want_observers, 2)
         self.assertGreaterEqual(plan.target_stargates, 1)
+
+    def test_probe_skill_pulls_healthy_probes_vs_early_rush_and_evacuates_injured(self):
+        """L026 (12PoolBot): ProbeSkill pulls healthy Probes vs mineral-line rush, evacuates injured, and refuses splash."""
+        from sc2.position import Point2
+        from bot.skills.probe import ProbeSkill
+        from bot.types import Posture, SkillContext
+
+        class FakeUnit:
+            def __init__(self, tag, uid, pos, shield=1.0, hp=1.0, can_ground=True):
+                self.tag = tag
+                self.type_id = uid
+                self.position = Point2(pos)
+                self.shield_percentage = shield
+                self.health_percentage = hp
+                self.health = 20.0 * hp
+                self.shield = 20.0 * shield
+                self.can_attack_ground = can_ground
+                self.is_cloaked = False
+                self.is_revealed = True
+                self.orders_issued = []
+
+            def distance_to(self, other):
+                p = other.position if hasattr(other, "position") else other
+                return self.position.distance_to(p)
+
+            def attack(self, target):
+                self.orders_issued.append(("attack", target.tag))
+
+            def move(self, dest):
+                self.orders_issued.append(("move", dest))
+
+        home = Point2((20.0, 20.0))
+        probes = [FakeUnit(i, UnitID.PROBE, (20.0 + (i % 5), 20.0 + (i // 5))) for i in range(1, 13)]
+        probes[0].shield_percentage = 0.2  # injured probe must evacuate
+        lings = [FakeUnit(100 + i, UnitID.ZERGLING, (22.0 + i * 0.5, 21.0)) for i in range(4)]
+        zealot = FakeUnit(200, UnitID.ZEALOT, (21.0, 21.0))
+
+        ctx = SkillContext(
+            bot=None,
+            units=probes,
+            allies=[zealot],
+            enemies=lings,
+            target=home,
+            retreat_point=home,
+            posture=Posture.DEFEND,
+            grid=None,
+            air_grid=None,
+        )
+        ProbeSkill().execute(ctx)
+        self.assertTrue(any(o[0] == "move" for o in probes[0].orders_issued), "Injured probe must evacuate")
+        attackers = [p for p in probes[1:] if any(o[0] == "attack" for o in p.orders_issued)]
+        self.assertGreaterEqual(len(attackers), 4, "Healthy probes must pull to defend mineral line")
+        self.assertLessEqual(len(attackers), 7, "Must leave >=4 probes mining")
+
+        # Must NEVER pull Probes against Banelings
+        probes2 = [FakeUnit(i, UnitID.PROBE, (20.0 + i * 0.2, 20.0)) for i in range(1, 11)]
+        banes = [FakeUnit(300 + i, UnitID.BANELING, (22.0, 21.0)) for i in range(3)]
+        ctx2 = SkillContext(
+            bot=None, units=probes2, allies=[zealot], enemies=banes,
+            target=home, retreat_point=home, posture=Posture.DEFEND, grid=None, air_grid=None,
+        )
+        ProbeSkill().execute(ctx2)
+        self.assertEqual(sum(1 for p in probes2 if any(o[0] == "attack" for o in p.orders_issued)), 0)
+
+    def test_heavy_light_swarm_waits_for_splash_or_higher_supply_before_attacking(self):
+        """L026 (12PoolBot / Crawler / Bio): don't throw 36-supply non-splash army into massive light swarm."""
+        intel = EnemyRead(
+            race="Zerg",
+            seen_bases=3,
+            threat=ThreatProfile(light_ground=0.90, armored_ground=0.10),
+        )
+        plan_no_splash = compute_plan(
+            _snap(time=480.0, bases=2, army_supply=40.0, has_robo_bay=True, unit_counts={UnitID.ZEALOT: 16}),
+            intel,
+        )
+        self.assertEqual(plan_no_splash.attack_supply, 52)
+        plan_with_colossus = compute_plan(
+            _snap(time=480.0, bases=2, army_supply=40.0, has_robo_bay=True, unit_counts={UnitID.ZEALOT: 14, UnitID.COLOSSUS: 1}),
+            intel,
+        )
+        self.assertEqual(plan_with_colossus.attack_supply, 36)
+
+    def test_proxy_cannon_or_natural_block_triggers_home_defense(self):
+        """L026 (Apidae / Enyo): proxy Pylon+PhotonCannon within 28 range triggers lethal_home_threat -> DEFEND."""
+        from types import SimpleNamespace
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+
+        class FakeTownhalls(list):
+            def closest_distance_to(self, u):
+                return min(th.position.distance_to(u.position) for th in self)
+
+        tracker = IntelTracker()
+        bot = SimpleNamespace(
+            time=135.0,
+            enemy_race=SimpleNamespace(name="Protoss"),
+            townhalls=FakeTownhalls([SimpleNamespace(position=Point2((20.0, 20.0)))]),
+            enemy_units=[],
+            enemy_structures=[
+                SimpleNamespace(type_id=UnitID.PYLON, position=Point2((36.0, 20.0))),
+                SimpleNamespace(type_id=UnitID.PHOTONCANNON, position=Point2((37.0, 20.0))),
+            ],
+        )
+        intel = tracker.update(bot)
+        self.assertTrue(intel.lethal_home_threat)
+        self.assertGreaterEqual(intel.home_threat_value, 400.0)
 
 
 if __name__ == "__main__":

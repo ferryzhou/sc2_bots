@@ -163,6 +163,14 @@ tasks:
     status: done
     result: "Gate 1 62/62 OK (1.27s); Chance Victory (456.6s); mini-puck out-macro'd 70w vs 59w (+31w jump from 39w 2-base stall); 12PoolBot Zealots +57% (7->11); survived Div 1 who (2044) & Div 2 VeTerran-revived (1932)"
 
+  - id: ARCH-PROBE-PROXY-SPLASH-L026
+    owner_file: archon/bot/skills/probe.py
+    benchmark: "archon/verify.py --gate 1"
+    goal: "Fix opening-stall natural-block freeze (Apidae/Enyo), proxy/cannon structure defense, generic early-rush Probe pull, splash-timing attack discipline vs heavy light swarms, and 4th-Nexus 44-worker scaling (L026)."
+    status: done
+    result: "Gate 1 65/65 OK; 12PoolBot held to 2x army lead (1,675 vs 925 @10:00); Online Sprint 10 flipped NegativeCreep to WIN (Elo 1638, 7 Elo behind lishimin)"
+
+
 
 
 

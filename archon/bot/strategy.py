@@ -45,7 +45,7 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     elif t < 420.0:
         desired_bases = 3 if (snap.workers >= 34 or snap.minerals >= 600) else 2
     elif t < 660.0:
-        desired_bases = 4 if (snap.workers >= 50 or snap.minerals >= 700) else 3
+        desired_bases = 4 if (snap.workers >= 44 or snap.minerals >= 700) else 3
     else:
         desired_bases = min(6, max(4, 3 + int((t - 480.0) // 180.0)))
 
@@ -290,6 +290,13 @@ def _attack_supply_threshold(snap: MacroSnapshot, intel: EnemyRead) -> int:
         return 56
     if intel.seen_mass_air or intel.seen_greater_spire_or_broodlord or intel.seen_tempest:
         return 46
+    # Generic splash-timing discipline (L026): against heavy light-ground swarms (Ling/Marine)
+    # wait for either 1+ splash unit (Colossus/Archon) or 52 supply before marching across the map.
+    splash_count = snap.unit_counts.get(UnitID.COLOSSUS, 0) + snap.unit_counts.get(UnitID.ARCHON, 0)
+    if intel.threat.light_ground >= 0.60 and splash_count == 0 and (
+        snap.has_robo_bay or snap.has_templar or snap.time >= 360.0
+    ):
+        return 52
     if snap.bases >= 3:
         return 52
     return 36

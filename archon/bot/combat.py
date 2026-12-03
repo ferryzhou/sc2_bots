@@ -350,6 +350,10 @@ class CombatCoordinator:
             by_type[u.type_id].append(u)
 
         enemies = list(bot.enemy_units)
+        if bot.townhalls and bot.enemy_structures:
+            near_structs = [s for s in bot.enemy_structures if bot.townhalls.closest_distance_to(s) < 28.0]
+            if near_structs:
+                enemies.extend(near_structs)
         if self._attack_committed and not enemies:
             enemies = list(bot.enemy_structures)
 
@@ -480,6 +484,13 @@ class CombatCoordinator:
             ]
             if near_base:
                 return min(near_base, key=lambda e: bot.townhalls.closest_distance_to(e)).position
+        if bot.townhalls and bot.enemy_structures:
+            near_structs = [
+                s for s in bot.enemy_structures
+                if bot.townhalls.closest_distance_to(s) < 28.0
+            ]
+            if near_structs:
+                return min(near_structs, key=lambda s: bot.townhalls.closest_distance_to(s)).position
 
         # 2. Hold rally if not committed to attacking
         if not self._attack_committed:
