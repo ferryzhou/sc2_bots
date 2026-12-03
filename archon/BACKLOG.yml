@@ -177,6 +177,14 @@ tasks:
     status: done
     result: "Gate 1 65/65 OK (0.54s, AST isolated); Sprint 11 online flipped Apidae (#5169717) & Enyo (#5169719) to WINs; running 7-bot --timeout 1200 sweep"
 
+  - id: ARCH-EARLYPOOL-UNLATCH-L028
+    owner_file: archon/bot/intel.py
+    benchmark: "archon/verify.py --gate 1"
+    goal: "Eliminate early_pool false positive on standard 16-Hatch/17-Pool macro Zerg and add 03:15 unlatch when <6 Zerglings appear (L028 — caught by Div 1 who replay)."
+    status: done
+    result: "Gate 1 66/66 OK; ArchonBot surpassed lishimin on live AI Arena ladder (Elo 1642 vs 1641, beat lishimin #5171542 WIN)"
+
+
 
 
 

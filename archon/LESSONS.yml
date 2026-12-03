@@ -314,6 +314,18 @@ lessons:
       - "archon/bot/allocator.py (start first defender before 150m CyberCore when freeze_gas_and_tech & total_army == 0)"
     status: codified
 
+  - id: L028
+    date: "2026-12-02"
+    source: "Local downloaded-bot --timeout 1200 sweep (ArchonBot vs who [Div 1 2044] TorchesAIE_v4)"
+    layer: intel
+    symptom: "Against who's 6-Hatchery macro Swarm Host build (0 Zerglings built!), ArchonBot stayed trapped on 1 base (22 workers, 15 Adepts) until 07:30."
+    root_cause: "early_pool checked SpawningPool build_progress >= 0.75 before 115s, which false-triggered on standard 16-Hatch/17-Pool macro Zerg builds (~75% at 90s) and never unlatched even when 0 Zerglings arrived."
+    safeguards:
+      - "archon/bot/intel.py (require >=90% before 90s or 3-Hatch fast pool before 115s; unlatch seen_ling_flood & seen_one_base_allin at 195s if peak_lings < 6 and home_threat == 0)"
+      - "archon/tests/test_allocator.py::test_standard_macro_zerg_pool_does_not_false_trigger_ling_flood_and_unlatches"
+    status: codified
+
+
 
 
 

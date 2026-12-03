@@ -707,6 +707,52 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
         self.assertTrue(intel.lethal_home_threat)
         self.assertGreaterEqual(intel.home_threat_value, 400.0)
 
+    def test_standard_macro_zerg_pool_does_not_false_trigger_ling_flood_and_unlatches(self):
+        """L028 (who): 16-Hatch/17-Pool at 95s must NOT trigger seen_ling_flood, and early_pool unlatches at 195s if 0 Lings arrive."""
+        from types import SimpleNamespace
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+
+        tracker = IntelTracker()
+        # Standard 16-Hatch / 17-Pool at 95s (2 Hatcheries, Pool 80%)
+        bot_macro = SimpleNamespace(
+            time=95.0,
+            enemy_race=SimpleNamespace(name="Zerg"),
+            townhalls=[],
+            enemy_units=[],
+            enemy_structures=[
+                SimpleNamespace(type_id=UnitID.HATCHERY, position=Point2((90.0, 90.0))),
+                SimpleNamespace(type_id=UnitID.HATCHERY, position=Point2((110.0, 90.0))),
+                SimpleNamespace(type_id=UnitID.SPAWNINGPOOL, position=Point2((92.0, 92.0)), build_progress=0.80),
+            ],
+        )
+        read_macro = tracker.update(bot_macro)
+        self.assertFalse(read_macro.seen_ling_flood, "Standard 16-Hatch/17-Pool must not trigger ling flood defense")
+
+        # Even if early_pool latched at 80s, if 0 Lings arrive by 200s it must unlatch
+        tracker2 = IntelTracker()
+        tracker2.update(SimpleNamespace(
+            time=80.0,
+            enemy_race=SimpleNamespace(name="Zerg"),
+            townhalls=[],
+            enemy_units=[],
+            enemy_structures=[
+                SimpleNamespace(type_id=UnitID.HATCHERY, position=Point2((90.0, 90.0))),
+                SimpleNamespace(type_id=UnitID.SPAWNINGPOOL, position=Point2((92.0, 92.0)), build_progress=0.95),
+            ],
+        ))
+        read_unlatch = tracker2.update(SimpleNamespace(
+            time=200.0,
+            enemy_race=SimpleNamespace(name="Zerg"),
+            townhalls=[],
+            enemy_units=[],
+            enemy_structures=[
+                SimpleNamespace(type_id=UnitID.HATCHERY, position=Point2((90.0, 90.0))),
+                SimpleNamespace(type_id=UnitID.HATCHERY, position=Point2((110.0, 90.0))),
+            ],
+        ))
+        self.assertFalse(read_unlatch.seen_ling_flood, "False-positive early_pool must unlatch at 200s when 0 Lings arrived")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
