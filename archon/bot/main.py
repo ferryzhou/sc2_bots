@@ -42,11 +42,11 @@ class ArchonBot(AresBot):
         # 3. Compute declarative strategic Plan (pure function)
         plan = compute_plan(snap, enemy_read)
 
-        # L009: If Strategy switches to HOLD/DEFEND during opening (e.g. 12-Pool or proxy rush),
-        # abort the ares build runner so it does not spend 400m on an exposed natural Nexus.
-        if (
-            not self.build_order_runner.build_completed
-            and plan.posture in (Posture.HOLD, Posture.DEFEND)
+        # L009 / L026: Abort the ares build runner if Strategy switches to HOLD/DEFEND, OR if
+        # the opening stalls (natural blocked by cannon/pylon/hatchery -> banking >=500m or >=175s).
+        opening_stalled = (self.time >= 175.0) or (self.time >= 110.0 and self.minerals >= 500)
+        if not self.build_order_runner.build_completed and (
+            plan.posture in (Posture.HOLD, Posture.DEFEND) or opening_stalled
         ):
             self.build_order_runner.set_build_completed()
 
@@ -61,7 +61,11 @@ class ArchonBot(AresBot):
         army_value = sum(unit_value(self, u) for u in combat_units)
         army_supply = sum(self.calculate_supply_cost(u.type_id) for u in combat_units)
         counts = Counter(u.type_id for u in combat_units)
-        opening_complete = bool(self.build_order_runner.build_completed) or self.time >= 240.0
+        opening_complete = (
+            bool(self.build_order_runner.build_completed)
+            or self.time >= 175.0
+            or (self.time >= 110.0 and self.minerals >= 500)
+        )
 
         return MacroSnapshot(
             time=self.time,

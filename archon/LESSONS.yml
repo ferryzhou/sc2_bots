@@ -288,6 +288,21 @@ lessons:
       - "archon/tests/test_allocator.py (L025 Gate 1 tests: defending thin-army priority, 3rd-Nexus fine-grained reservation, 2-Starport+TechLab detection)"
     status: codified
 
+  - id: L026
+    date: "2026-12-02"
+    source: "Online Sprint 10 verify (#5169714 Apidae cannon-block [1190m/0 army @06:00], #5169713 Osiris 4th-base stall) + local 12PoolBot (Div 2 1821)"
+    layer: macro
+    symptom: "Natural-blocking enemy structures (Apidae PhotonCannons / Enyo Hatchery block) stalled ares.build_order_runner past 04:00 (1,190m banked, 0 army). Against 12PoolBot, ProbeSkill never pulled healthy Probes vs early mineral-line rushes and non-splash army marched into 274 Speedlings before first Colossus/Archon. Against Osiris, 4th Nexus waited for 50 workers while plateauing at 47."
+    root_cause: "Missing opening-stall watchdog (build_order_runner never force-completed at >=175s or >=500m), enemy proxy/cannon structures ignored by home_threat_val and combat defense, passive ProbeSkill during early rushes, and premature non-splash attacks into heavy light-ground swarms."
+    safeguards:
+      - "archon/bot/main.py (force-complete build_order_runner at >=175s or >=500m)"
+      - "archon/bot/intel.py + combat.py (detect & immediately clear proxy/cannon/natural-block structures within 28 range)"
+      - "archon/bot/skills/probe.py (generic early-rush Probe defense pull with splash-unit safety & injured-probe evacuation)"
+      - "archon/bot/strategy.py (splash-timing attack discipline vs light_ground >= 0.60; 4th Nexus at 44 workers)"
+      - "archon/tests/test_allocator.py (L026 Gate 1 tests: ProbeSkill rush pull, splash-timing threshold, proxy-cannon home threat)"
+    status: codified
+
+
 
 
 
