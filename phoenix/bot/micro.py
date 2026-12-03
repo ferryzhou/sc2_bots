@@ -964,3 +964,36 @@ class MicroMixin:
                 clean_grid,
                 air_grid,
             )
+
+    def _dispatch_cleanup_scouts(
+        self, forces: Units, main_target: Point2
+    ) -> Units:
+        """When hunting hidden buildings, peel 3 fast units to sweep distinct expansions."""
+        if (
+            self.enemy_structures
+            or self.time < 360.0
+            or len(forces) < 12
+        ):
+            return forces
+        unseen_exps = [
+            p
+            for p in self.expansion_locations_list
+            if not self.is_visible(p) and p.distance_to(main_target) > 12.0
+        ]
+        if not unseen_exps:
+            return forces
+        fast = [
+            u
+            for u in forces
+            if u.type_id in (UnitID.STALKER, UnitID.ZEALOT)
+        ]
+        if len(fast) < 6:
+            return forces
+        # Deterministic rotation every 15s so scouts fan out across unseen bases.
+        offset = int(self.time // 15) % len(unseen_exps)
+        rotated = unseen_exps[offset:] + unseen_exps[:offset]
+        scout_tags: set[int] = set()
+        for scout, dest in zip(fast[-3:], rotated[:3]):
+            scout_tags.add(scout.tag)
+            scout.attack(dest)
+        return forces.filter(lambda u: u.tag not in scout_tags)

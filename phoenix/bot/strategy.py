@@ -463,10 +463,28 @@ class StrategyMixin:
             forces, forces_supply, enemy_army, sim_enemy_army, atk_pos
         )
         eff_atk_sup, eff_reg_sup = self._effective_attack_thresholds()
+        sim_enemy_sup = sum(
+            self.calculate_supply_cost(u.type_id) for u in sim_enemy_army
+        )
+        known_heavy_siege = sum(
+            1 for u in sim_enemy_army if u.type_id in HEAVY_SIEGE_TYPES
+        )
+        overwhelming_lead = (
+            known_heavy_siege == 0
+            and sim_enemy_sup >= 6.0
+            and forces_supply >= 32.0
+            and forces_supply >= 2.2 * sim_enemy_sup
+            and (fight is None or fight in TIE_OR_BETTER)
+        )
+        dominant_push = (
+            known_heavy_siege == 0
+            and forces_supply >= 22.0
+            and forces_supply >= 2.0 * max(sim_enemy_sup, 2.0)
+        )
 
         if self._commenced_attack:
             if (
-                forces_supply < eff_reg_sup
+                (forces_supply < eff_reg_sup and not dominant_push)
                 or (fight is not None and fight in LOSS_CLOSE_OR_WORSE)
                 or shredded_retreat
                 or (blind_to_cloak and forces_supply < self._pressure_valve_supply)
@@ -478,6 +496,7 @@ class StrategyMixin:
             not (shredded_retreat or blind_to_cloak or siege_hold or fort_hold)
             and (
                 forces_supply >= eff_atk_sup
+                or overwhelming_lead
                 or self.supply_used >= 180
                 or (
                     forces_supply >= 18.0

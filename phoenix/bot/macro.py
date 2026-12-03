@@ -468,19 +468,31 @@ class MacroMixin:
                 )
             )
 
+    def _desired_worker_target(
+        self, army_supply: float, two_base_hold: bool
+    ) -> int:
+        """Compute target Probe count, staging workers during 2-base anti-all-in hold."""
+        if two_base_hold:
+            if army_supply < 16.0:
+                return 28
+            if army_supply < 26.0:
+                return 34
+            return 38
+        bonus = 6 if (len(self.townhalls) >= 3 and self.time >= 420.0) else 0
+        return min(80, 22 * len(self.townhalls) + bonus)
+
     def _plan_workers_and_expansions(
         self, macro_plan: MacroPlan, army_supply: float, two_base_hold: bool
     ) -> tuple[int, bool]:
         """Queue Probes and natural/3rd/4th expansions, returning `(desired_bases, need_expand)`."""
         if not (self._serious_home_threat() and self.supply_workers >= 36):
-            if two_base_hold and army_supply < 30.0:
-                worker_target = 38
-            else:
-                bonus = (
-                    6 if (len(self.townhalls) >= 3 and self.time >= 420.0) else 0
+            macro_plan.add(
+                BuildWorkers(
+                    to_count=self._desired_worker_target(
+                        army_supply, two_base_hold
+                    )
                 )
-                worker_target = min(80, 22 * len(self.townhalls) + bonus)
-            macro_plan.add(BuildWorkers(to_count=worker_target))
+            )
 
         desired_bases = self._desired_bases(army_supply)
         need_expand = (
@@ -746,7 +758,12 @@ class MacroMixin:
         if need_expand and not urgent_tech:
             reserve_m = max(reserve_m, 400)
 
-        min_army = 4.0 if (macro_robo_ready and not has_robo) else 6.0
+        if self._unexpanded_two_base_hold and not self._need_detection:
+            min_army = 12.0
+        elif macro_robo_ready and not has_robo:
+            min_army = 4.0
+        else:
+            min_army = 6.0
         if (
             (not need_expand or urgent_tech)
             and not self._all_in_read

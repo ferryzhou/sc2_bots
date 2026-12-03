@@ -52,6 +52,8 @@ class FakeUnits(list):
         tset = {types} if isinstance(types, UnitID) else set(types)
         return FakeUnits([u for u in self if u.type_id in tset])
 
+    __call__ = of_type
+
     def closest_to(self, pos):
         return min(self, key=lambda u: u.distance_to(pos))
 
@@ -522,6 +524,64 @@ def test_modular_architecture_symbols_and_method_size_budget():
                 missing.append((py_file.name, node.attr))
     assert missing == [], f"Undefined self._* references: {missing}"
     assert oversized == [], f"Methods exceeding 125 lines: {oversized}"
+
+
+# ---------------------------------------------------------------------------
+# 8. Early Victory Conversion & 1-Base Hold Invariants (Iteration 37)
+# ---------------------------------------------------------------------------
+def test_overwhelming_lead_pushes_immediately_and_does_not_regroup():
+    from ares.consts import EngagementResult
+
+    ths4 = [make_unit(UnitID.NEXUS) for _ in range(4)]
+    forces = FakeUnits([make_unit(UnitID.STALKER) for _ in range(18)])  # 36 supply
+    enemy = FakeUnits([make_unit(UnitID.STALKER) for _ in range(5)])  # 10 supply
+    bot = make_bot(time=600.0, supply_used=110, townhalls=ths4)
+    bot._enemy_has_expanded = True
+    bot._attack_at_supply = 25.0
+    bot._regroup_below_supply = 12.0
+    bot._pressure_valve_supply = 72.0
+    bot._t_mediator.get_all_enemy = enemy
+    bot._t_mediator.can_win_fight = lambda **kw: EngagementResult.VICTORY_EMPHATIC
+    bot._fortified_static_supply = lambda pos, r: 0.0
+
+    # On 4 bases at 10:00, normal threshold is 68 supply, but 36 vs 10 (3.6:1) must push NOW!
+    bot._commenced_attack = False
+    bot._update_attack_decision(forces, 36.0, enemy, Point2((120.0, 120.0)))
+    assert bot._commenced_attack is True
+
+    # Even if forces dip to 24 supply (below 34 regroup floor) while still dominating 24 vs 6, keep pushing!
+    small_enemy = FakeUnits([make_unit(UnitID.STALKER) for _ in range(3)])
+    bot._t_mediator.get_all_enemy = small_enemy
+    bot._update_attack_decision(forces, 24.0, small_enemy, Point2((120.0, 120.0)))
+    assert bot._commenced_attack is True
+
+    # Must NOT fire into fog-of-war (sim_enemy_sup == 0) before staging threshold
+    bot._commenced_attack = False
+    empty_enemy = FakeUnits([])
+    bot._t_mediator.get_all_enemy = empty_enemy
+    bot._update_attack_decision(forces, 36.0, empty_enemy, Point2((120.0, 120.0)))
+    assert bot._commenced_attack is False
+
+    # Must NOT fire against known Siege Tanks even with 36 vs 6 supply
+    tanks = FakeUnits([make_unit(UnitID.SIEGETANKSIEGED) for _ in range(2)])
+    bot._t_mediator.get_all_enemy = tanks
+    bot._update_attack_decision(forces, 36.0, tanks, Point2((120.0, 120.0)))
+    assert bot._commenced_attack is False
+
+
+def test_two_base_hold_stages_worker_cap_by_army_supply():
+    bot = make_bot(time=220.0)
+    assert bot._desired_worker_target(army_supply=8.0, two_base_hold=True) == 28
+    assert bot._desired_worker_target(army_supply=20.0, two_base_hold=True) == 34
+    assert bot._desired_worker_target(army_supply=30.0, two_base_hold=True) == 38
+
+
+def test_one_base_defense_builds_units_before_extra_gateways():
+    builds_txt = (PHOENIX_DIR / "protoss_builds.yml").read_text()
+    section = builds_txt.split("OneBaseDefense:", 1)[1]
+    assert "- 19 zealot" in section
+    assert "- 21 stalker" in section
+    assert section.index("- 19 zealot") < section.index("- 22 gateway")
 
 
 if __name__ == "__main__":
