@@ -703,10 +703,21 @@ class DefenseMixin:
             and any(u.distance_to(th) < 35.0 for th in self.townhalls)
         )
         local_enemy_supply = self.get_total_supply(local_enemy)
-        shelling = any(
+        shelling_nexus = any(
+            any(u.distance_to(th) < 13.5 for th in self.townhalls)
+            for u in local_enemy
+        )
+        shelling_outer = any(
             any(u.distance_to(s) < 14.5 for s in self.structures)
             for u in local_enemy
         )
+        # Do not trickle 1-2 units into a heavy Tank/Lib contain just because an outer
+        # Pylon/Battery is being shelled; wait until we have >= 75% of their local supply.
+        severe_outnumber = (
+            local_enemy_supply >= 10.0
+            and forces_supply < 0.75 * local_enemy_supply
+        )
+        shelling = shelling_nexus or (shelling_outer and not severe_outnumber)
         air_harassing = any(
             u.is_flying
             and (

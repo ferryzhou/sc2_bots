@@ -1,0 +1,536 @@
+"""Unit & invariant tests for PhoenixBot macro, production, intel, and defense logic.
+
+Run with:
+    /home/antigravity/venv312/bin/python -m pytest phoenix/tests/test_invariants.py -v
+"""
+
+import ast
+import pathlib
+import sys
+from collections import defaultdict
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+PHOENIX_DIR = pathlib.Path(__file__).resolve().parent.parent
+if str(PHOENIX_DIR) not in sys.path:
+    sys.path.insert(0, str(PHOENIX_DIR))
+
+from ares.behaviors.macro import BuildStructure  # noqa: E402
+from ares.behaviors.macro.macro_plan import MacroPlan  # noqa: E402
+from sc2.data import Race  # noqa: E402
+from sc2.ids.unit_typeid import UnitTypeId as UnitID  # noqa: E402
+from sc2.ids.upgrade_id import UpgradeId  # noqa: E402
+from sc2.position import Point2  # noqa: E402
+
+from bot.consts import CAPITAL_AIR_COMP, MIXED_ROBO_COMP  # noqa: E402
+from bot.main import PhoenixBot  # noqa: E402
+
+
+class FakeUnits(list):
+    """Minimal python-sc2 Units stub supporting .amount, .ready, .idle, .filter, .of_type."""
+
+    @property
+    def amount(self) -> int:
+        return len(self)
+
+    @property
+    def ready(self) -> "FakeUnits":
+        return FakeUnits([u for u in self if getattr(u, "is_ready", True)])
+
+    @property
+    def idle(self) -> "FakeUnits":
+        return FakeUnits([u for u in self if getattr(u, "is_idle", True)])
+
+    @property
+    def first(self):
+        return self[0]
+
+    def filter(self, fn) -> "FakeUnits":
+        return FakeUnits([u for u in self if fn(u)])
+
+    def of_type(self, types) -> "FakeUnits":
+        tset = {types} if isinstance(types, UnitID) else set(types)
+        return FakeUnits([u for u in self if u.type_id in tset])
+
+    def closest_to(self, pos):
+        return min(self, key=lambda u: u.distance_to(pos))
+
+    def closest_distance_to(self, pos) -> float:
+        return min(u.distance_to(pos) for u in self)
+
+
+def make_unit(
+    type_id: UnitID,
+    pos: tuple[float, float] = (50.0, 50.0),
+    *,
+    is_ready: bool = True,
+    is_idle: bool = True,
+    is_cloaked: bool = False,
+    is_burrowed: bool = False,
+    is_revealed: bool = False,
+    is_flying: bool = False,
+    is_memory: bool = False,
+    is_hallucination: bool = False,
+) -> MagicMock:
+    u = MagicMock()
+    u.type_id = type_id
+    u.position = Point2(pos)
+    u.is_ready = is_ready
+    u.is_idle = is_idle
+    u.is_cloaked = is_cloaked
+    u.is_burrowed = is_burrowed
+    u.is_revealed = is_revealed
+    u.is_flying = is_flying
+    u.is_memory = is_memory
+    u.is_hallucination = is_hallucination
+    u.distance_to.side_effect = lambda other: u.position.distance_to(
+        other.position if hasattr(other, "position") else other
+    )
+    return u
+
+
+def make_bot(
+    *,
+    time: float = 360.0,
+    minerals: int = 200,
+    vespene: int = 400,
+    supply_used: int = 75,
+    supply_cap: int = 86,
+    supply_workers: int = 46,
+    townhalls: list | None = None,
+    structures: list | None = None,
+    units: list | None = None,
+    enemy_units: list | None = None,
+    enemy_structures: list | None = None,
+    enemy_army_dict: dict | None = None,
+    upgrades: set | None = None,
+    pending_units: dict | None = None,
+    pending_upgrades: set | None = None,
+    enemy_race: Race = Race.Terran,
+) -> PhoenixBot:
+    """Create a headless PhoenixBot with controllable mock game state."""
+    bot = PhoenixBot()
+    bot._all_in_read = False
+
+    ths = FakeUnits(
+        townhalls
+        if townhalls is not None
+        else [make_unit(UnitID.NEXUS, (20.0, 20.0)), make_unit(UnitID.NEXUS, (35.0, 25.0))]
+    )
+    all_structs = FakeUnits(structures if structures is not None else [])
+    all_units = FakeUnits(units if units is not None else [])
+    e_units = FakeUnits(enemy_units if enemy_units is not None else [])
+    e_structs = FakeUnits(enemy_structures if enemy_structures is not None else [])
+    p_units = pending_units or {}
+    p_upgs = pending_upgrades or set()
+
+    class TestBot(PhoenixBot):
+        @property
+        def time(self) -> float:
+            return self._t_time
+
+        @property
+        def time_formatted(self) -> str:
+            return f"{int(self._t_time // 60):02d}:{int(self._t_time % 60):02d}"
+
+        @property
+        def start_location(self) -> Point2:
+            return Point2((20.0, 20.0))
+
+        @property
+        def main_base_ramp(self):
+            return SimpleNamespace(top_center=Point2((28.0, 28.0)))
+
+        @property
+        def mediator(self):
+            return self._t_mediator
+
+    def _wrap_callable(flist: FakeUnits):
+        class CallableUnits(FakeUnits):
+            def __call__(self, uid):
+                return self.of_type(uid)
+
+        return CallableUnits(flist)
+
+    tb = TestBot()
+    tb._all_in_read = False
+    tb._t_time = time
+    tb.minerals = minerals
+    tb.vespene = vespene
+    tb.supply_used = supply_used
+    tb.supply_cap = supply_cap
+    tb.supply_left = supply_cap - supply_used
+    tb.supply_workers = supply_workers
+    tb.townhalls = ths
+    tb.structures = _wrap_callable(all_structs)
+    tb.units = _wrap_callable(all_units)
+    tb.enemy_units = _wrap_callable(e_units)
+    tb.enemy_structures = _wrap_callable(e_structs)
+    tb.enemy_race = enemy_race
+
+    tb.state = SimpleNamespace(upgrades=set(upgrades or set()))
+    tb.already_pending = lambda uid: p_units.get(uid, 0)
+    tb.already_pending_upgrade = lambda upg: 1.0 if upg in p_upgs else 0.0
+    tb.structure_present_or_pending = (
+        lambda uid: bool(tb.structures(uid)) or tb.already_pending(uid) > 0
+    )
+    tb.not_started_but_in_building_tracker = lambda uid: False
+    tb.in_pathing_grid = lambda pos: True
+
+    supply_costs = {
+        UnitID.COLOSSUS: 6.0,
+        UnitID.IMMORTAL: 4.0,
+        UnitID.STALKER: 2.0,
+        UnitID.ZEALOT: 2.0,
+        UnitID.SIEGETANKSIEGED: 3.0,
+        UnitID.MARINE: 1.0,
+        UnitID.MARAUDER: 2.0,
+    }
+    tb.calculate_supply_cost = lambda uid: supply_costs.get(uid, 2.0)
+    tb.get_total_supply = lambda us: sum(
+        tb.calculate_supply_cost(u.type_id) for u in us
+    )
+    unit_costs = {
+        UnitID.COLOSSUS: (300, 200),
+        UnitID.IMMORTAL: (275, 100),
+        UnitID.OBSERVER: (25, 75),
+    }
+    tb.can_afford = lambda item: (
+        tb.minerals >= unit_costs[item][0] and tb.vespene >= unit_costs[item][1]
+        if item in unit_costs
+        else tb.minerals >= 150 and tb.vespene >= 150
+    )
+
+    ea_dict = defaultdict(list)
+    for k, v in (enemy_army_dict or {}).items():
+        ea_dict[k] = list(v)
+    tb._t_mediator = SimpleNamespace(
+        get_enemy_army_dict=ea_dict,
+        get_building_tracker_dict={},
+    )
+    return tb
+
+
+# ---------------------------------------------------------------------------
+# 1. Gas / Mineral Economy Balance Invariants (Root Cause 1)
+# ---------------------------------------------------------------------------
+def test_gas_worker_throttling_prevents_mineral_starvation():
+    bot = make_bot(vespene=200)
+    assert bot._desired_workers_per_gas() == 3
+
+    bot.vespene = 400
+    assert bot._desired_workers_per_gas() == 2
+
+    bot.vespene = 650
+    assert bot._desired_workers_per_gas() == 1
+
+
+def test_assimilator_cap_scales_with_worker_saturation():
+    ths3 = [make_unit(UnitID.NEXUS) for _ in range(3)]
+    ths4 = [make_unit(UnitID.NEXUS) for _ in range(4)]
+
+    # 30 workers on 2 bases -> max 2 Assimilators (not 4)
+    assert make_bot(supply_workers=30)._desired_gas_buildings() == 2
+    # 48 workers on 3 bases -> max 4 Assimilators (not 6!)
+    assert make_bot(supply_workers=48, townhalls=ths3)._desired_gas_buildings() == 4
+    # 60 workers on 3 bases -> 6 Assimilators
+    assert make_bot(supply_workers=60, townhalls=ths3)._desired_gas_buildings() == 6
+    # 70 workers on 4 bases -> 8 Assimilators
+    assert make_bot(supply_workers=70, townhalls=ths4)._desired_gas_buildings() == 8
+
+
+# ---------------------------------------------------------------------------
+# 2. Colossus Supply-Left & Save-Timeout Deadlock Invariants (Root Cause 2)
+# ---------------------------------------------------------------------------
+def test_colossus_reserves_even_when_supply_left_below_6_with_pending_pylon():
+    robo = make_unit(UnitID.ROBOTICSFACILITY)
+    bay = make_unit(UnitID.ROBOTICSBAY)
+    stalkers = [make_unit(UnitID.STALKER) for _ in range(8)]
+    bot = make_bot(
+        time=400.0,
+        minerals=220,
+        vespene=450,
+        supply_used=83,
+        supply_cap=86,  # supply_left == 3 (< 6!)
+        supply_workers=48,
+        structures=[robo, bay],
+        units=stalkers,
+        pending_units={UnitID.PYLON: 1},
+    )
+    bot._enemy_armored_light_supply = lambda: (18.0, 20.0)
+
+    res_m, res_g = bot._train_robo_units(MIXED_ROBO_COMP)
+    assert (res_m, res_g) == (300, 200), (
+        "Colossus must reserve (300, 200) while a Pylon is warping so "
+        "SpawnController cannot steal the 6 supply on completion"
+    )
+
+
+def test_colossus_save_window_survives_10_seconds_without_aborting():
+    robo = make_unit(UnitID.ROBOTICSFACILITY)
+    bay = make_unit(UnitID.ROBOTICSBAY)
+    stalkers = [make_unit(UnitID.STALKER) for _ in range(8)]
+    bot = make_bot(
+        time=400.0,
+        minerals=240,
+        vespene=450,
+        supply_used=76,
+        supply_cap=86,
+        supply_workers=48,
+        structures=[robo, bay],
+        units=stalkers,
+    )
+    bot._enemy_armored_light_supply = lambda: (18.0, 20.0)
+
+    assert bot._train_robo_units(MIXED_ROBO_COMP) == (300, 200)
+    # 10s later (past the old 8s timeout), Colossus must STILL hold its reservation
+    bot._t_time = 410.0
+    assert bot._train_robo_units(MIXED_ROBO_COMP) == (300, 200)
+    # Once minerals hit 300, Colossus trains immediately
+    bot.minerals = 300
+    assert bot._train_robo_units(MIXED_ROBO_COMP) == (0, 0)
+    robo.train.assert_called_once_with(UnitID.COLOSSUS)
+
+
+def test_ready_robotics_bay_trains_colossus_even_in_immortal_comp():
+    from bot.consts import IMMORTAL_COMP
+
+    robo = make_unit(UnitID.ROBOTICSFACILITY)
+    bay = make_unit(UnitID.ROBOTICSBAY)
+    units = [make_unit(UnitID.STALKER) for _ in range(8)] + [
+        make_unit(UnitID.IMMORTAL) for _ in range(3)
+    ]
+    bot = make_bot(
+        time=420.0,
+        minerals=320,
+        vespene=300,
+        supply_used=80,
+        supply_cap=94,
+        structures=[robo, bay],
+        units=units,
+    )
+    bot._enemy_armored_light_supply = lambda: (16.0, 4.0)
+    bot._enemy_air_supply = lambda: 0.0
+    assert bot._train_robo_units(IMMORTAL_COMP) == (0, 0)
+    robo.train.assert_called_once_with(UnitID.COLOSSUS)
+
+
+# ---------------------------------------------------------------------------
+# 3. TwilightCouncil / Forge Unstarvation & Charge-First Invariants (Root Cause 3)
+# ---------------------------------------------------------------------------
+def test_charge_prioritized_before_blink_vs_terran_bio_and_pvp_ground():
+    # Marauder Bio without Tanks prioritizes Charge first
+    bio_bot = make_bot(
+        enemy_race=Race.Terran,
+        enemy_army_dict={
+            UnitID.MARINE: [make_unit(UnitID.MARINE) for _ in range(8)],
+            UnitID.MARAUDER: [make_unit(UnitID.MARAUDER) for _ in range(3)],
+        },
+    )
+    bio_bot._enemy_air_supply = lambda: 0.0
+    bio_bot._enemy_armored_light_supply = lambda: (6.0, 8.0)
+    assert bio_bot._next_twilight_upgrade() == UpgradeId.CHARGE
+
+    # Siege Tank Terran keeps Blink first to avoid feeding Chargelots into Tanks
+    tank_bot = make_bot(
+        enemy_race=Race.Terran,
+        enemy_army_dict={
+            UnitID.MARINE: [make_unit(UnitID.MARINE) for _ in range(10)],
+            UnitID.SIEGETANKSIEGED: [make_unit(UnitID.SIEGETANKSIEGED) for _ in range(2)],
+        },
+    )
+    tank_bot._enemy_air_supply = lambda: 0.0
+    tank_bot._enemy_armored_light_supply = lambda: (6.0, 10.0)
+    assert tank_bot._next_twilight_upgrade() == UpgradeId.BLINKTECH
+
+    pvp_bot = make_bot(
+        enemy_race=Race.Protoss,
+        enemy_army_dict={UnitID.IMMORTAL: [make_unit(UnitID.IMMORTAL)]},
+    )
+    pvp_bot._enemy_air_supply = lambda: 0.0
+    pvp_bot._enemy_armored_light_supply = lambda: (4.0, 0.0)
+    assert pvp_bot._next_twilight_upgrade() == UpgradeId.CHARGE
+
+    air_bot = make_bot()
+    air_bot._enemy_air_supply = lambda: 14.0
+    air_bot._enemy_armored_light_supply = lambda: (0.0, 0.0)
+    assert air_bot._next_twilight_upgrade() == UpgradeId.BLINKTECH
+
+
+def test_idle_twilight_and_forge_reserve_even_when_other_reserve_active():
+    twi = make_unit(UnitID.TWILIGHTCOUNCIL)
+    forge = make_unit(UnitID.FORGE)
+    core = make_unit(UnitID.CYBERNETICSCORE)
+    robo = make_unit(UnitID.ROBOTICSFACILITY)
+    bot = make_bot(
+        time=310.0,
+        minerals=110,
+        vespene=300,
+        structures=[core, robo, twi, forge],
+        enemy_army_dict={UnitID.MARAUDER: [make_unit(UnitID.MARAUDER)] * 3},
+    )
+    bot._enemy_air_supply = lambda: 0.0
+    bot._enemy_armored_light_supply = lambda: (6.0, 0.0)
+    bot._serious_home_threat = lambda: False
+
+    # Even with an existing 50m/50g reserve, idle Twilight/Forge must reserve >= 100m/100g
+    res_m, res_g = bot._plan_tech_progression(
+        MacroPlan(),
+        MIXED_ROBO_COMP,
+        Point2((20.0, 20.0)),
+        True,
+        False,
+        24.0,
+        50,
+        50,
+    )
+    assert res_m >= 100 and res_g >= 100
+
+
+# ---------------------------------------------------------------------------
+# 4. Robo Scaling Invariants (No 3rd Robo on 2-3 Bases / No Extra Robo vs VoidRays)
+# ---------------------------------------------------------------------------
+def test_no_extra_robo_vs_voidray_comp_or_3rd_robo_on_3base_gas_float():
+    ths3 = [make_unit(UnitID.NEXUS) for _ in range(3)]
+    robos2 = [make_unit(UnitID.ROBOTICSFACILITY) for _ in range(2)]
+    bot = make_bot(
+        time=380.0,
+        minerals=200,
+        vespene=650,
+        supply_workers=48,
+        townhalls=ths3,
+        structures=robos2,
+    )
+    bot._enemy_air_supply = lambda: 0.0
+    bot._enemy_armored_light_supply = lambda: (12.0, 12.0)
+    bot._serious_home_threat = lambda: False
+
+    plan = MacroPlan()
+    bot._plan_scaling_and_late_tech(
+        plan, MIXED_ROBO_COMP, Point2((20.0, 20.0)), True, False, True, 30.0, 0, 0
+    )
+    queued_robos = [
+        b
+        for b in plan.macros
+        if isinstance(b, BuildStructure) and b.structure_id == UnitID.ROBOTICSFACILITY
+    ]
+    assert not queued_robos, "Should not build 3rd Robo on 3 bases with only 48 workers"
+
+    # Also never queue 2nd Robo when CAPITAL_AIR_COMP (VOIDRAY) is active
+    bot_vr = make_bot(
+        time=380.0,
+        minerals=250,
+        vespene=600,
+        supply_workers=52,
+        townhalls=ths3,
+        structures=[make_unit(UnitID.ROBOTICSFACILITY)],
+    )
+    bot_vr._enemy_air_supply = lambda: 12.0
+    bot_vr._enemy_armored_light_supply = lambda: (0.0, 0.0)
+    bot_vr._serious_home_threat = lambda: False
+    plan_vr = MacroPlan()
+    bot_vr._plan_scaling_and_late_tech(
+        plan_vr, CAPITAL_AIR_COMP, Point2((20.0, 20.0)), True, False, True, 30.0, 0, 0
+    )
+    assert not [
+        b
+        for b in plan_vr.macros
+        if isinstance(b, BuildStructure) and b.structure_id == UnitID.ROBOTICSFACILITY
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 5. PvP Unarmed Observer Cloak-Latch Invariant (Iter 35 Fix)
+# ---------------------------------------------------------------------------
+def test_enemy_observer_does_not_latch_detection_but_banshee_does():
+    obs = make_unit(UnitID.OBSERVER, is_cloaked=True)
+    tumor = make_unit(UnitID.CREEPTUMORBURROWED, is_burrowed=True)
+    bot = make_bot(enemy_units=[obs, tumor])
+    bot._update_detection()
+    assert bot._need_detection is False
+    assert bot._unrevealed_non_mine([obs, tumor]) == []
+
+    banshee = make_unit(UnitID.BANSHEE, is_cloaked=True)
+    bot.enemy_units.append(banshee)
+    bot._update_detection()
+    assert bot._need_detection is True
+    assert bot._unrevealed_non_mine([obs, banshee]) == [banshee]
+
+
+# ---------------------------------------------------------------------------
+# 6. Anti-Trickle Tank-Contain Leash Invariant (Root Cause 5)
+# ---------------------------------------------------------------------------
+def test_leash_prevents_trickle_into_sieged_tanks_shelling_outer_pylon():
+    # Nexus at (20,20), outer Pylon at (36,20), 6 sieged Tanks (18 supply) at (42,20)
+    # Distance to Nexus = 22 (> 13.5), distance to Pylon = 6 (< 14.5)
+    nexus = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    pylon = make_unit(UnitID.PYLON, (36.0, 20.0))
+    tanks = [make_unit(UnitID.SIEGETANKSIEGED, (42.0, 20.0)) for _ in range(6)]
+    bot = make_bot(
+        townhalls=[nexus],
+        structures=[nexus, pylon],
+        enemy_units=tanks,
+    )
+    bot._fortified_static_supply = lambda pos, r: 0.0
+
+    # With only 4 supply (< 75% of 18), keep the defensive leash instead of trickling!
+    leash = bot._compute_single_front_leash(tanks[0], bot.townhalls.ready, forces_supply=4.0)
+    assert leash is not None
+
+    # If the enemy is actually shelling our Nexus (< 13.5), break leash immediately!
+    close_tanks = [make_unit(UnitID.SIEGETANKSIEGED, (30.0, 20.0)) for _ in range(6)]
+    bot.enemy_units[:] = close_tanks
+    leash_nexus = bot._compute_single_front_leash(
+        close_tanks[0], bot.townhalls.ready, forces_supply=4.0
+    )
+    assert leash_nexus is None
+
+
+# ---------------------------------------------------------------------------
+# 7. Architecture & Symbol Integrity Invariant
+# ---------------------------------------------------------------------------
+def test_modular_architecture_symbols_and_method_size_budget():
+    bot = PhoenixBot()
+    known_attrs = set(dir(bot)) | {
+        "_tuner",
+        "_attack_at_supply",
+        "_pressure_valve_supply",
+        "_regroup_below_supply",
+        "_emergency_exit_seconds",
+        "_emergency_comp",
+        "_all_in_read",
+        "current_base_target",
+        "expansions_generator",
+    }
+    missing = []
+    oversized = []
+    for py_file in sorted((PHOENIX_DIR / "bot").glob("*.py")):
+        tree = ast.parse(py_file.read_text(), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                length = node.end_lineno - node.lineno + 1
+                if length > 125:
+                    oversized.append((py_file.name, node.name, length))
+            if (
+                py_file.name != "tuning.py"
+                and isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "self"
+                and node.attr.startswith("_")
+                and node.attr not in known_attrs
+            ):
+                missing.append((py_file.name, node.attr))
+    assert missing == [], f"Undefined self._* references: {missing}"
+    assert oversized == [], f"Methods exceeding 125 lines: {oversized}"
+
+
+if __name__ == "__main__":
+    tests = [
+        (name, fn)
+        for name, fn in sorted(globals().items())
+        if name.startswith("test_") and callable(fn)
+    ]
+    for name, fn in tests:
+        fn()
+        print(f"PASS  {name}")
+    print(f"\n{len(tests)}/{len(tests)} invariant tests passed.")

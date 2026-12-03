@@ -179,11 +179,15 @@ class MacroMixin:
             and self.supply_used >= 44
             and self.minerals >= 100
         ):
+            bay_bonus = (
+                4 if self.structure_present_or_pending(UnitID.ROBOTICSBAY) else 0
+            )
             supply_buf = min(
-                16,
+                20,
                 4
                 + 2 * len(self.townhalls.ready)
-                + 2 * self.structures(UnitID.ROBOTICSFACILITY).ready.amount,
+                + 2 * self.structures(UnitID.ROBOTICSFACILITY).ready.amount
+                + bay_bonus,
             )
             if self.supply_left + 8 * pend_pylons < supply_buf and pend_pylons < 2:
                 pylon_base = (
@@ -615,7 +619,7 @@ class MacroMixin:
             if reserve_m == 0 and can_pause:
                 reserve_m, reserve_g = 150, max(reserve_g, 100)
 
-        want_multi_robo = (
+        want_multi_robo = UnitID.VOIDRAY not in comp and (
             UnitID.IMMORTAL in comp
             or UnitID.COLOSSUS in comp
             or (
@@ -628,11 +632,18 @@ class MacroMixin:
         target_robos = 1
         if (
             len(self.townhalls.ready) >= 2
+            and self.supply_workers >= 44
             and (self.time >= 345.0 or len(self.townhalls) >= 3)
             and (army_supply >= 18.0 or self.vespene >= 300)
         ):
             target_robos = 2
-        if len(self.townhalls) >= 3 and (army_supply >= 44.0 or self.vespene >= 500):
+        if (
+            len(self.townhalls) >= 4 and (army_supply >= 44.0 or self.vespene >= 450)
+        ) or (
+            len(self.townhalls) >= 3
+            and self.supply_workers >= 66
+            and army_supply >= 48.0
+        ):
             target_robos = 3
         if (
             not need_expand
@@ -765,26 +776,26 @@ class MacroMixin:
                 reserve_g,
             )
 
-        need_blink = self._upgrade_needed(UpgradeId.BLINKTECH)
-        need_charge = (
-            UpgradeId.BLINKTECH in self.state.upgrades
-            and self._upgrade_needed(UpgradeId.CHARGE)
-            and len(self.townhalls) >= 2
-            and (
-                self._enemy_air_supply() < 16.0
-                or self._enemy_armored_light_supply()[0] >= 12.0
-            )
-        )
+        next_twi = self._next_twilight_upgrade()
         if (
-            reserve_m == 0
-            and bool(self.structures(UnitID.TWILIGHTCOUNCIL).ready.idle)
-            and (need_blink or need_charge)
-            and self.vespene >= 125
+            bool(self.structures(UnitID.TWILIGHTCOUNCIL).ready.idle)
+            and next_twi is not None
+            and self.vespene >= 100
             and army_supply >= 10.0
             and not self._serious_home_threat()
         ):
-            twi_cost = 150 if need_blink else 100
+            twi_cost = 150 if next_twi == UpgradeId.BLINKTECH else 100
             reserve_m, reserve_g = max(reserve_m, twi_cost), max(reserve_g, twi_cost)
+
+        if (
+            bool(self.structures(UnitID.FORGE).ready.idle)
+            and self._upgrade_needed(UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1)
+            and self.time >= 280.0
+            and self.vespene >= 100
+            and army_supply >= 12.0
+            and not self._serious_home_threat()
+        ):
+            reserve_m, reserve_g = max(reserve_m, 100), max(reserve_g, 100)
 
         fresh_upg_bldg = any(
             info.get(ID) in (UnitID.FORGE, UnitID.TWILIGHTCOUNCIL)
@@ -1070,15 +1081,11 @@ class MacroMixin:
                     to_count=min(6, desired_bases + extra), max_pending=1
                 )
             )
-        gas_cap = (
-            2
-            if (self.supply_workers < 30 and self.vespene >= 100)
-            else min(8, len(self.townhalls) * 2)
-        )
+        gas_cap = self._desired_gas_buildings()
         if (
             (not early_gate_priority or self.gas_buildings.amount < 2)
             and (free_m >= 75 or self.vespene < 150)
-            and self.vespene < 500
+            and self.vespene < 350
         ):
             macro_plan.add(GasBuildingController(to_count=gas_cap))
 
@@ -1226,15 +1233,32 @@ class MacroMixin:
             )
         return robo_u_g
 
+    def _desired_workers_per_gas(self) -> int:
+        """Throttle gas workers earlier so mineral saturation isn't starved by 600+ gas banks."""
+        if self.vespene > 600:
+            return 1
+        if self.vespene > 350:
+            return 2
+        return 3
+
+    def _desired_gas_buildings(self) -> int:
+        """Cap Assimilators by worker saturation instead of immediately saturating 2 per Nexus."""
+        w = self.supply_workers
+        max_by_bases = len(self.townhalls) * 2
+        if w < 32:
+            return min(2, max_by_bases)
+        if w < 52:
+            return min(4, max_by_bases)
+        if w < 66:
+            return min(6, max_by_bases)
+        return min(8, max_by_bases)
+
     def _macro(self) -> None:
         """Top-level macro coordinator run every step."""
         self._check_build_order_watchdog()
-        workers_per_gas = (
-            1 if self.vespene > 1100 else (2 if self.vespene > 650 else 3)
-        )
         self.register_behavior(
             Mining(
-                workers_per_gas=workers_per_gas,
+                workers_per_gas=self._desired_workers_per_gas(),
                 vespene_boost=False,
                 flee_at_health_perc=0.75,
                 weight_safety_limit=8.0,
@@ -1269,7 +1293,7 @@ class MacroMixin:
 
         self._research_warpgate()
         self._research_thermal_lance()
-        if robo_u_g == 0 or self.vespene - robo_u_g >= 150:
+        if robo_u_g == 0 or self.vespene - robo_u_g >= 100:
             self._research_forge_and_twilight()
         self.register_behavior(macro_plan)
         self._chrono_production()
