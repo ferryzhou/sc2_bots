@@ -1,6 +1,6 @@
 # PhoenixBot Benchmark Scorecard, Modular Architecture & Iteration Progression
 
-> **Live Snapshot:** Iteration 37 shipped on `main` (uploaded to AI Arena `bot-id 772`) | **Unit Tests:** **`14/14` passing** ([`phoenix/tests/test_invariants.py`](./tests/test_invariants.py)) | **Online Season 2 (Comp 38, post-Iter 36):** **Division 5**, Elo **`1644`** (`86W–73L–3T`, `53.09%` WR, `0` crashes; `3W–2L` on Iter 36) | **Sparring Suite:** **`10W–0L`** (`9` core + `TankLibBot`) | **`ArchonBot` Mirror:** **Victory `10:49`** (`83v0` wk, `9,200v200` army, `3.21x` trade)
+> **Live Snapshot:** Iteration 38 shipped on `main` (uploaded to AI Arena `bot-id 772`) | **Unit Tests:** **`15/15` passing** ([`phoenix/tests/test_invariants.py`](./tests/test_invariants.py)) | **Online Verification:** **`#5171880 saycheese` (Elo `1696`) WIN `11:26`** | **Sparring Suite:** **`10W–0L`** (`9` core + `TankLibBot`) | **`ArchonBot` Mirror:** **Victory `10:49`** (`83v0` wk, `9,200v200` army, `3.21x` trade)
 
 ---
 
@@ -70,3 +70,6 @@ Decomposed the remaining giant methods (`_macro` at `1,308` lines / `155` `if`s,
      - **Sparring Suite:** **`10W–0L`** (`fourgate`, `stalker`, `twelvepool`, `massling`, `banshee`, `voidray`, `macroterran`, `macroroach`, `macroprotoss`, `tanklib`).
      - **`ArchonBot` Mirror:** **Victory `10:49`** (`83v0` wk, `9,200v200` army, `9,075/2,825` `3.21x` trade — faster than Iter 36 `11:05` and Iter 35 `13:18`).
      - **`1800s` Strong Opponents (Next Late-Game Frontiers):** `VeTerran-revived` (`22:25` Defeat: led `82v65` wk & `3` Colossi at `14:00` before `3` Banshees killed `71` units across 5 unprotected bases); `who` (`22:15` Timeout: positive `24,500/20,475` `1.20x` trade vs SwarmHost/Spine turtle); `Clicadinha` (`1800s` wall timeout).
+- **Iteration 38 (`OneBaseDefense` Watchdog Deadlock Fix from Online Match Verification):**
+  1. **Online Match Verification:** `#5171880 saycheese` (Elo `1696`, 1-base 6-Gate) flipped to **WIN (`11:26`)**; `#5171879 PerilousProtossBot` (Proxy 3-Gate Zealot + Forge) exposed a `01:19–03:15` build-order deadlock where Probe/Zealot losses dropped supply below `21` while `and not self._defense_opening` in `_check_build_order_watchdog` blocked handoff to `_macro()` until `BUILD_ORDER_DEADLINE` (`195s`).
+  2. **Watchdog Fix (`macro.py`, `test_invariants.py`):** Removed `not self._defense_opening` from `emergency_handoff` when `in_main_breach` and `CyberneticsCore` is started, and added `defense_stalled` handoff (`time >= 115s` or `minerals >= 240` with `CyberneticsCore`). Verified **`15/15` unit tests PASS** + `fourgate` & `twelvepool` **Victories**.

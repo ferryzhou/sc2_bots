@@ -584,6 +584,40 @@ def test_one_base_defense_builds_units_before_extra_gateways():
     assert section.index("- 19 zealot") < section.index("- 22 gateway")
 
 
+def test_one_base_defense_hands_off_to_macro_when_stalled_or_breached():
+    class FakeRunner:
+        def __init__(self):
+            self.build_completed = False
+
+        def set_build_completed(self):
+            self.build_completed = True
+
+    core = make_unit(UnitID.CYBERNETICSCORE)
+    proxy_zealots = [make_unit(UnitID.ZEALOT, (25.0, 20.0)) for _ in range(2)]
+
+    # Case 1: main breached during OneBaseDefense with CyberCore -> immediate handoff
+    bot = make_bot(
+        time=100.0,
+        minerals=100,
+        supply_used=16,
+        structures=[core],
+        enemy_units=proxy_zealots,
+    )
+    bot._defense_opening = True
+    bot._emergency = True
+    bot.build_order_runner = FakeRunner()
+    bot._check_build_order_watchdog()
+    assert bot.build_order_runner.build_completed is True
+
+    # Case 2: supply dropped below 21 after proxy skirmish at t=118s -> hands off instead of deadlocking
+    bot2 = make_bot(time=118.0, minerals=120, supply_used=15, structures=[core])
+    bot2._defense_opening = True
+    bot2._emergency = True
+    bot2.build_order_runner = FakeRunner()
+    bot2._check_build_order_watchdog()
+    assert bot2.build_order_runner.build_completed is True
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

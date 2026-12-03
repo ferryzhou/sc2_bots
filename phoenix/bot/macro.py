@@ -63,17 +63,19 @@ class MacroMixin:
             )
             >= 2
         )
-        emergency_handoff = (
-            self._emergency
-            and not self._defense_opening
-            and in_main_breach
-            and bool(self.structure_present_or_pending(UnitID.CYBERNETICSCORE))
+        has_cyber = bool(self.structure_present_or_pending(UnitID.CYBERNETICSCORE))
+        emergency_handoff = self._emergency and in_main_breach and has_cyber
+        defense_stalled = (
+            self._defense_opening
+            and has_cyber
+            and (self.time >= 115.0 or self.minerals >= 240)
         )
         if (
             self.time > BUILD_ORDER_DEADLINE
             or self.supply_used >= BUILD_ORDER_SUPPLY_CAP
             or cyber_stalled
             or emergency_handoff
+            or defense_stalled
         ):
             logger.warning(
                 f"{self.time_formatted} build-order watchdog: forcing "
