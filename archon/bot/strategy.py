@@ -17,8 +17,8 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     t = snap.time
     total_bases = snap.bases + snap.pending_bases
 
-    # Strategic mode flags (L003, L006, L007, L008, L014, L016)
-    ling_flood_defense = intel.seen_ling_flood and t < 330.0
+    # Strategic mode flags (L003, L006, L007, L008, L014, L016, L027)
+    ling_flood_defense = intel.seen_ling_flood and (t < 330.0 or (total_bases <= 1 and snap.army_supply < 20.0))
     one_base_defense = (intel.seen_one_base_allin and t < 360.0 and total_bases <= 2) or ling_flood_defense
     skytoss_needed = intel.seen_greater_spire_or_broodlord
     mass_air = intel.seen_mass_air
@@ -150,10 +150,10 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     if not one_base_defense and total_bases >= 2 and t >= 280.0:
         target_forges = 2 if (total_bases >= 3 or t >= 420.0) else 1
 
-    # Gateway scaling: ~3 gates per base + extra when floating minerals (or 3-4+ vs 1-base all-in)
+    # Gateway scaling: ~3 gates per base + extra when floating minerals (or 4-Gate vs ling flood)
     if one_base_defense:
-        base_gates = 4 if total_bases >= 2 else 3
-        if snap.minerals >= 400:
+        base_gates = 4 if (total_bases >= 2 or ling_flood_defense) else 3
+        if snap.minerals >= 350:
             base_gates += 1
         target_gateways = min(14, base_gates)
     else:
@@ -176,7 +176,7 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         want_observers = 0
 
     if one_base_defense:
-        shield_batteries_target = 3
+        shield_batteries_target = 2 if ling_flood_defense else 3
     elif total_bases >= 2 and (intel.seen_early_aggression or t >= 220.0):
         shield_batteries_target = 1
     else:
@@ -314,11 +314,18 @@ def _choose_composition(
     """Return normalized unit weights driven by enemy read + bank feedback."""
     if one_base_defense:
         if intel.seen_ling_flood and intel.race == "Zerg":
-            # L009/L016: Zealots shred Zergling floods efficiently at ramp/battery
-            weights: dict[UnitID, float] = {
-                UnitID.ZEALOT: 0.72,
-                UnitID.STALKER: 0.28,
-            }
+            # L009/L016/L027 (Aeolus / AutoClicker): Zealots + ranged Adepts (22 dmg vs Light,
+            # 2-shotting Zerglings at 25g each) shred Zergling floods cleanly behind Shield Batteries.
+            if snap.has_cyber:
+                weights: dict[UnitID, float] = {
+                    UnitID.ZEALOT: 0.50,
+                    UnitID.ADEPT: 0.40,
+                    UnitID.STALKER: 0.10,
+                }
+            else:
+                weights = {
+                    UnitID.ZEALOT: 1.0,
+                }
         elif snap.robos > 0:
             weights = {
                 UnitID.STALKER: 0.52,

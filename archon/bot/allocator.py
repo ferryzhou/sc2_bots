@@ -349,8 +349,16 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
             res_g += og
             idle_robos -= 1
 
-    # Tier 0c: Urgent CyberneticsCore rebuild if sniped (unlocks Stalker/Robo/Stargate)
-    need_cyber = (not state.has_cyber) and state.has_ready_gate
+    # Tier 0c: Urgent CyberneticsCore rebuild if sniped (unlocks Stalker/Robo/Stargate).
+    # Exception: during an active early rush with 0 standing army and an idle Gateway,
+    # start Zealot #1 (100m) first so the first wave never hits an empty base (L027).
+    counts = dict(state.unit_counts)
+    total_army = sum(_effective_count(k, counts) for k in plan.composition)
+    need_cyber = (
+        (not state.has_cyber)
+        and state.has_ready_gate
+        and not (plan.freeze_gas_and_tech and total_army == 0 and state.idle_gates > 0)
+    )
     allow_cyber_rebuild, avail_m, avail_g, rm, rg = _budget_building(
         need_cyber,
         150,
@@ -377,8 +385,6 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
     # Tier 1: High-tech facility direct training + decoupled reservation
     # Guard: never hold mineral/gas reservations during low-eco recovery or critical army shortage
     # (prevents LoveBuzz-style recovery freeze when natural is lost).
-    counts = dict(state.unit_counts)
-    total_army = sum(_effective_count(k, counts) for k in plan.composition)
     allow_tech_reserve = (not plan.freeze_gas_and_tech) and state.workers >= 26 and total_army >= 5
     train_robo: list[UnitID] = []
     train_stargate: list[UnitID] = []

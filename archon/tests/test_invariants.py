@@ -536,7 +536,10 @@ class StrategyInvariantTests(unittest.TestCase):
         plan = compute_plan(_snap(time=180.0, bases=2, gateways=2, opening_complete=True), read)
         self.assertEqual(plan.posture, Posture.HOLD)
         self.assertTrue(plan.freeze_gas_and_tech)
-        self.assertGreaterEqual(plan.composition.get(UnitID.ZEALOT, 0.0), 0.60)
+        self.assertGreaterEqual(
+            plan.composition.get(UnitID.ZEALOT, 0.0) + plan.composition.get(UnitID.ADEPT, 0.0),
+            0.85,
+        )
         self.assertGreaterEqual(plan.target_gateways, 4)
         self.assertGreaterEqual(plan.shield_batteries_target, 2)
 
