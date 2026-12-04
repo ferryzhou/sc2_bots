@@ -61,7 +61,15 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     if one_base_defense:
         desired_bases = min(desired_bases, max(1, total_bases))
 
-    allow_expand = (not intel.lethal_home_threat) and (total_bases < desired_bases)
+    # L029 (MicroMachine / VeTerran): in mid/late game (t >= 360s) with a standing army (>=1200),
+    # small harass squads (e.g. 2 Banshees or a single Medivac drop) must NOT freeze 3rd/4th Nexus
+    # expansion while the opponent scales to 70+ workers.
+    major_home_threat = intel.lethal_home_threat and (
+        t < 360.0
+        or snap.army_value < 1200.0
+        or intel.home_threat_value >= max(800.0, snap.army_value * 0.45)
+    )
+    allow_expand = (not major_home_threat) and (total_bases < desired_bases)
     # Scale workers cleanly to full saturation (~22/base, capped at 74)
     target_workers = min(74, max(22, total_bases * 22))
     if one_base_defense:

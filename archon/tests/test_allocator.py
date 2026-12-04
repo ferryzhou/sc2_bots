@@ -753,6 +753,44 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
         ))
         self.assertFalse(read_unlatch.seen_ling_flood, "False-positive early_pool must unlatch at 200s when 0 Lings arrived")
 
+    def test_minor_midgame_harass_does_not_freeze_third_nexus_expansion(self):
+        """L029 (MicroMachine / VeTerran): 2 Banshees (500 val) at 07:30 must not freeze 3rd Nexus when army_value=1800."""
+        plan = compute_plan(
+            _snap(time=450.0, bases=2, workers=44, gateways=6, army_value=1800.0, army_supply=36.0),
+            EnemyRead(race="Terran", seen_bases=3, lethal_home_threat=True, home_threat_value=500.0),
+        )
+        self.assertTrue(plan.allow_expand, "Minor harass (500 vs 1800 army) must not freeze 3rd Nexus")
+        # Genuine major attack (1500 vs 1800 army) MUST still pause expansion
+        plan_major = compute_plan(
+            _snap(time=450.0, bases=2, workers=44, gateways=6, army_value=1800.0, army_supply=36.0),
+            EnemyRead(race="Terran", seen_bases=3, lethal_home_threat=True, home_threat_value=1500.0),
+        )
+        self.assertFalse(plan_major.allow_expand)
+
+    def test_one_base_does_not_build_third_gateway_ahead_of_first_four_combat_units(self):
+        """L029 (12PoolBot): on 1 base with 2 Gateways and 1 Zealot, don't spend 150m on Gate #3 before 4 units."""
+        plan = compute_plan(
+            _snap(time=160.0, bases=1, workers=20, gateways=2, minerals=160, vespene=60, opening_complete=True),
+            EnemyRead(race="Zerg", seen_bases=2, seen_ling_flood=True),
+        )
+        state = ProductionState(
+            minerals=160,
+            vespene=60,
+            supply_left=10,
+            idle_robos=0,
+            idle_stargates=0,
+            idle_gates=1,
+            total_gates=2,
+            pending_gates=0,
+            total_bases=1,
+            workers=20,
+            unit_counts={UnitID.ZEALOT: 1},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE}),
+        )
+        d = allocate_production(state, plan)
+        self.assertFalse(d.allow_gateway_build, "Gate #3 must wait until >=4 combat units or >=250m on 1 base")
+        self.assertTrue(d.train_gateway, "Idle Gateway must train defender immediately")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
