@@ -532,9 +532,13 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
 
     # Gateway capacity scaling: guarantee at least ~2*bases+1 Gateways (up to plan.target_gateways)
     # without letting 100m Zealot warps starve Gateway construction indefinitely.
+    # L029: On 1 base with >=2 Gateways, never build Gate #3/#4 ahead of our first 4 combat units
+    # unless banking >=250m (2 Gates already spend 100% of 1-base income).
+    one_base_gate_cap = state.total_bases <= 1 and state.total_gates >= 2 and total_army < 4 and state.minerals < 250
     gate_under_cap = (
         state.total_gates < min(plan.target_gateways, max(3, state.total_bases * 2 + 1))
         and state.pending_gates == 0
+        and not one_base_gate_cap
     )
     min_gate_buf = (
         150
@@ -544,6 +548,7 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
     allow_gateway_build = False
     if (
         not natural_reserved
+        and not one_base_gate_cap
         and state.total_gates < plan.target_gateways
         and state.pending_gates < 2
     ):
@@ -573,18 +578,17 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
     )
 
     # Tier 2c: 3rd+ Expansion vs Gateway capacity balance (generic income-capacity law).
-    # Once all safety & capacity gates are met (not DEFEND, total_gates >= required_gates,
+    # Once Strategy approves plan.allow_expand and capacity/army gates are met (total_gates >= required_gates,
     # total_army >= 8, no active Tier 1 tech reserve), reserve 400m so 100m/125m WarpGates
-    # cannot starve 3rd/4th Nexus indefinitely (fixes mini-puck 2-base stall), while leaving
-    # surplus above 400m free so a temporarily blocked expansion never deadlocks production.
+    # cannot starve 3rd/4th Nexus indefinitely (fixes mini-puck / MicroMachine / VeTerran 2-base stall).
     if plan.allow_expand and state.total_bases >= 2:
         required_gates = 3 if state.total_bases == 2 else (state.total_bases - 1) * 3
         if state.total_gates >= required_gates or state.minerals >= 700:
             allow_expand = True
             expand_reserve_ready = (
-                plan.posture != Posture.DEFEND
-                and tech_reserved_m == 0
+                tech_reserved_m == 0
                 and total_army >= 8
+                and (plan.posture != Posture.DEFEND or total_army >= 12)
             )
             if expand_reserve_ready:
                 avail_m = max(0, avail_m - 400)

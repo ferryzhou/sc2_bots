@@ -184,6 +184,14 @@ tasks:
     status: done
     result: "Gate 1 66/66 OK; ArchonBot surpassed lishimin on live AI Arena ladder (Elo 1642 vs 1641, beat lishimin #5171542 WIN)"
 
+  - id: ARCH-HARASS-EXPAND-1BGATE-L029
+    owner_file: archon/bot/strategy.py
+    benchmark: "archon/verify.py --gate 1 && harness/measure_strength.py --bot archon --opponents mini-puck,QueenBot,12PoolBot,VeTerran-revived,who,MicroMachine --timeout 2400"
+    goal: "Prevent minor mid/late-game harass from freezing 3rd/4th Nexus expansion (MicroMachine/VeTerran) and prevent 1-base Gate #3/#4 from starving first 4 defenders (12PoolBot) (L029)."
+    status: done
+    result: "Gate 1 68/68 OK; beat Div 3 Clicadinha (1731) Victory 531.4s; Online Elo 1666 (59W-41L, +26 Elo ahead of lishimin 1640); launching --timeout 2400 sweep of remaining 6 bots"
+
+
 
 
 

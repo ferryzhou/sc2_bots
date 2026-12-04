@@ -325,6 +325,18 @@ lessons:
       - "archon/tests/test_allocator.py::test_standard_macro_zerg_pool_does_not_false_trigger_ling_flood_and_unlatches"
     status: codified
 
+  - id: L029
+    date: "2026-12-03"
+    source: "Local --timeout 1200 sweep (MicroMachine Div 1 [2111], VeTerran-revived Div 2 [1932], 12PoolBot Div 2 [1821])"
+    layer: macro
+    symptom: "Out-macro'd MicroMachine (+10w @07:30) and VeTerran (+14w @06:00), then plateaued at 44-45w (2-3 Nexus) while minor Banshee/AutoTurret harass kept lethal_home_threat active. Against 12PoolBot, building Gate #3 (156s) and Gate #4 (246s) on 1 base starved our 2 existing Gateways of 300m."
+    root_cause: "Fixed 450-value lethal_home_threat froze 3rd/4th Nexus expansion during minor mid/late-game harass, and 1-base Gateway scaling built Gate #3/#4 ahead of our first 4 combat units."
+    safeguards:
+      - "archon/bot/strategy.py + allocator.py (major_home_threat scales with army_value >= max(800, 0.45*army) past 06:00 so minor harass never freezes 3rd/4th Nexus; 1-base Gate #3+ waits for >=4 combat units or >=250m)"
+      - "archon/tests/test_allocator.py (L029 Gate 1 tests: minor harass expansion resilience & 1-base Gate #3 cap)"
+    status: codified
+
+
 
 
 
