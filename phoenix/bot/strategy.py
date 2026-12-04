@@ -181,12 +181,18 @@ class StrategyMixin:
             + 5.0 * self._unit_total(UnitID.TEMPEST)
             + 4.0 * self.units(UnitID.ARCHON).amount
         )
+        air_raiders = (
+            len(enemy_dict[UnitID.BANSHEE])
+            + len(enemy_dict[UnitID.ORACLE])
+            + len(enemy_dict[UnitID.MUTALISK])
+        )
         need_more_aa = ground < 8.0 or own_aa < 2.2 * air
         if (
             (air >= AIR_TRIGGER and air > max(armored, light) and need_more_aa)
             or (air >= 9.0 and air >= 0.75 * max(armored, light) and need_more_aa)
             or (air >= 16.0 and air >= 0.5 * ground and need_more_aa)
             or (air >= 6.0 and own_aa < 1.5 * air)
+            or (air_raiders >= 2 and own_aa < 2.8 * max(air, 6.0))
         ):
             return (
                 CHARGELOT_AA_COMP if (has_charge and ground >= 10.0) else ARMY_COMP

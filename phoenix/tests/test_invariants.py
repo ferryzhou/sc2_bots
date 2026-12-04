@@ -618,6 +618,96 @@ def test_one_base_defense_hands_off_to_macro_when_stalled_or_breached():
     assert bot2.build_order_runner.build_completed is True
 
 
+# ---------------------------------------------------------------------------
+# 9. Pre-CyberCore Emergency Zealots, Lead Observer Escort & Banshee AA (Iter 39)
+# ---------------------------------------------------------------------------
+def test_emergency_trains_zealots_before_cybercore_ready():
+    from bot.macro import ZEALOT_DUMP_COMP
+
+    gw = make_unit(UnitID.GATEWAY, is_ready=True)
+    core_pending = make_unit(UnitID.CYBERNETICSCORE, is_ready=False)
+    bot = make_bot(time=85.0, structures=[gw, core_pending])
+    bot._emergency = True
+    bot._defense_opening = True
+    bot._enemy_air_supply = lambda: 0.0
+    bot._enemy_armored_light_supply = lambda: (0.0, 4.0)
+    assert bot._select_macro_comp(enemy_cannons_near_home=False) is ZEALOT_DUMP_COMP
+
+
+def test_lead_observer_stays_with_army_during_detection_regroup():
+    obs0 = make_unit(UnitID.OBSERVER, (80.0, 80.0))
+    obs1 = make_unit(UnitID.OBSERVER, (50.0, 50.0))
+    moved = {}
+    for idx, obs in enumerate((obs0, obs1)):
+        obs.has_buff = lambda b: False
+        obs.shield_percentage = 1.0
+        obs.move = lambda p, i=idx: moved.__setitem__(i, p)
+
+    th = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    forces = FakeUnits([make_unit(UnitID.STALKER, (100.0, 100.0))])
+    lurker = make_unit(UnitID.LURKERMPBURROWED, (108.0, 100.0), is_burrowed=True)
+    bot = make_bot(time=750.0, townhalls=[th], structures=[th])
+    bot._need_detection = True
+    bot._commenced_attack = False
+
+    # Observer 0 must stay with the army near (100,100), NOT fly back to Nexus (20,20)
+    bot._step_single_observer(
+        idx=0,
+        obs=obs0,
+        observers=FakeUnits([obs0, obs1]),
+        forces=forces,
+        army_center=Point2((100.0, 100.0)),
+        enemy_nat=Point2((140.0, 140.0)),
+        base_obs_dest={},
+        home_assign={},
+        army_hidden=FakeUnits([]),
+        ready_ths_exposed=[th],
+        aa_threats=FakeUnits([]),
+        mobile_detectors=FakeUnits([]),
+        aa_structures=FakeUnits([]),
+        widow_mines=FakeUnits([]),
+        air_grid=None,
+    )
+    assert moved[0].distance_to(Point2((100.0, 100.0))) < 5.0
+
+    # Observer 1 guards the exposed home Nexus
+    bot._step_single_observer(
+        idx=1,
+        obs=obs1,
+        observers=FakeUnits([obs0, obs1]),
+        forces=forces,
+        army_center=Point2((100.0, 100.0)),
+        enemy_nat=Point2((140.0, 140.0)),
+        base_obs_dest={},
+        home_assign={},
+        army_hidden=FakeUnits([]),
+        ready_ths_exposed=[th],
+        aa_threats=FakeUnits([]),
+        mobile_detectors=FakeUnits([]),
+        aa_structures=FakeUnits([]),
+        widow_mines=FakeUnits([]),
+        air_grid=None,
+    )
+    assert moved[1].distance_to(Point2((20.0, 20.0))) < 1.0
+
+
+def test_late_game_banshee_raiders_trigger_aa_comp():
+    from bot.consts import CHARGELOT_AA_COMP
+
+    bot = make_bot(
+        time=840.0,
+        upgrades={UpgradeId.CHARGE},
+        units=[make_unit(UnitID.STALKER) for _ in range(4)],
+        enemy_army_dict={
+            UnitID.BANSHEE: [make_unit(UnitID.BANSHEE) for _ in range(3)],
+            UnitID.MARINE: [make_unit(UnitID.MARINE) for _ in range(10)],
+        },
+    )
+    bot._enemy_air_supply = lambda: 15.0
+    bot._enemy_armored_light_supply = lambda: (18.0, 10.0)
+    assert bot._choose_army_comp() is CHARGELOT_AA_COMP
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

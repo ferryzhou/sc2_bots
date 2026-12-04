@@ -394,17 +394,22 @@ class DefenseMixin:
             self._need_detection
             and not self._commenced_attack
             and ready_ths_exposed
+            and (idx > 0 or not forces)
         ):
             dest = ready_ths_exposed[idx % len(ready_ths_exposed)].position
         elif (
             idx == 0 or (home_assign and obs.tag not in home_assign)
         ) and forces:
             near_aa = any(army_center.distance_to(u) < 14.0 for u in aa_threats)
-            trail = (
-                9.5
-                if (near_aa and not self._need_detection)
-                else (7.5 if near_aa else 4.0)
-            )
+            near_hidden = any(army_center.distance_to(u) < 16.0 for u in army_hidden)
+            if near_hidden:
+                trail = 3.0
+            elif near_aa and not self._need_detection:
+                trail = 9.5
+            elif near_aa:
+                trail = 6.5
+            else:
+                trail = 4.0
             dest = army_center.towards(self.start_location, trail)
         elif ready_ths_exposed:
             dest = ready_ths_exposed[0].position

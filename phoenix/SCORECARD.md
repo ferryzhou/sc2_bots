@@ -1,6 +1,6 @@
 # PhoenixBot Benchmark Scorecard, Modular Architecture & Iteration Progression
 
-> **Live Snapshot:** Iteration 38 shipped on `main` (uploaded to AI Arena `bot-id 772`) | **Unit Tests:** **`15/15` passing** ([`phoenix/tests/test_invariants.py`](./tests/test_invariants.py)) | **Online Verification:** **`#5171880 saycheese` (Elo `1696`) WIN `11:26`** | **Sparring Suite:** **`10W–0L`** (`9` core + `TankLibBot`) | **`ArchonBot` Mirror:** **Victory `10:49`** (`83v0` wk, `9,200v200` army, `3.21x` trade)
+> **Live Snapshot:** Iteration 39 shipped on `main` (uploaded to AI Arena `bot-id 772`) | **Unit Tests:** **`18/18` passing** ([`phoenix/tests/test_invariants.py`](./tests/test_invariants.py)) | **Online Verification:** **`#5171880 saycheese` WIN `11:26`**, **`#5171881 Pigeon` WIN `22:47`**, **`2W–0L`** post-Iter 38 ladder | **Sparring Suite:** **`10W–0L`** (`9` core + `TankLibBot`) | **`ArchonBot` Mirror:** **Victory `10:49`** (`83v0` wk, `3.21x` trade)
 
 ---
 
@@ -73,3 +73,8 @@ Decomposed the remaining giant methods (`_macro` at `1,308` lines / `155` `if`s,
 - **Iteration 38 (`OneBaseDefense` Watchdog Deadlock Fix from Online Match Verification):**
   1. **Online Match Verification:** `#5171880 saycheese` (Elo `1696`, 1-base 6-Gate) flipped to **WIN (`11:26`)**; `#5171879 PerilousProtossBot` (Proxy 3-Gate Zealot + Forge) exposed a `01:19–03:15` build-order deadlock where Probe/Zealot losses dropped supply below `21` while `and not self._defense_opening` in `_check_build_order_watchdog` blocked handoff to `_macro()` until `BUILD_ORDER_DEADLINE` (`195s`).
   2. **Watchdog Fix (`macro.py`, `test_invariants.py`):** Removed `not self._defense_opening` from `emergency_handoff` when `in_main_breach` and `CyberneticsCore` is started, and added `defense_stalled` handoff (`time >= 115s` or `minerals >= 240` with `CyberneticsCore`). Verified **`15/15` unit tests PASS** + `fourgate` & `twelvepool` **Victories**.
+- **Iteration 39 (Pre-CyberCore Emergency Zealots, Lead Observer Escort & Late-Game Banshee AA):**
+  1. **Pre-CyberCore Emergency Zealots (`macro.py`):** `_select_macro_comp` now returns `ZEALOT_DUMP_COMP` while `not CyberneticsCore.ready` and a ready Gateway exists in `_emergency` instead of idling 37s on Stalker-only `ARMY_COMP` (fixes `PerilousProtossBot` `#5171882` `01:56–02:17` gap).
+  2. **Dedicated Lead Observer Army Escort (`defense.py`):** Reserved Observer `idx == 0` for army escort when `forces` exist instead of pulling all Observers back to home bases on regroup (`self._need_detection and not self._commenced_attack`), and tightened `trail` to `3.0` near `army_hidden` (breaks `Pigeon` `#5171881` 8-minute `blind_to_cloak` Lurker ping-pong stall).
+  3. **Late-Game Banshee AA & Base Defense (`strategy.py`, `macro.py`):** Triggered AA comp whenever `>= 2` enemy `Banshee`/`Oracle`/`Mutalisk` are active with `own_aa < 2.8 * air`, and scaled `ProtossStaticDefence` to `2` Photon Cannons per base on `3+` bases with `free_m >= 300` (fixes `VeTerran-revived` `71` late Banshee kills).
+  4. **Verification:** **`18/18` unit tests PASS** (+3 new tests), `banshee` & `fourgate` sparring **Victories**.

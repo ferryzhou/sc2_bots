@@ -107,6 +107,11 @@ class MacroMixin:
             emerg_armored >= 6.0 or enemy_cannons_near_home
         ):
             return IMMORTAL_COMP
+        if (
+            not self.structures(UnitID.CYBERNETICSCORE).ready
+            and bool(self.structures(UnitID.GATEWAY).ready)
+        ):
+            return ZEALOT_DUMP_COMP
         prefer_stalker = (
             (self._defense_opening and enemy_marauders < 2)
             or (self.enemy_race == Race.Terran and enemy_marauders < 2)
@@ -1075,6 +1080,11 @@ class MacroMixin:
         want_base_cannon = (
             bool(self.structures(UnitID.FORGE).ready) and want_harass_cannon
         )
+        cannons_per_base = (
+            2
+            if (want_base_cannon and len(self.townhalls.ready) >= 3 and free_m >= 300)
+            else (1 if want_base_cannon else 0)
+        )
         if (
             not early_gate_priority
             and free_m >= (150 if want_base_cannon else 100)
@@ -1083,7 +1093,7 @@ class MacroMixin:
             macro_plan.add(
                 ProtossStaticDefence(
                     pylons_per_base=1,
-                    photon_cannons_per_base=1 if want_base_cannon else 0,
+                    photon_cannons_per_base=cannons_per_base,
                     shield_batteries_per_base=1,
                 )
             )
