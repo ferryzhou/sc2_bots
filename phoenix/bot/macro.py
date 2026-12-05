@@ -595,9 +595,10 @@ class MacroMixin:
             and (
                 not self._seen_capital_air
                 or self.structure_present_or_pending(UnitID.FLEETBEACON)
+                or (self.minerals >= 300 and self.vespene >= 250)
             )
             and sgs_now + pend_sgs < target_sgs
-            and pend_sgs == 0
+            and pend_sgs < (2 if self._seen_capital_air else 1)
             and not self.not_started_but_in_building_tracker(UnitID.STARGATE)
             and self.vespene >= 150
         ):
