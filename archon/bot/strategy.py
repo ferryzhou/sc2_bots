@@ -68,7 +68,9 @@ def _classify_situation(snap: MacroSnapshot, intel: EnemyRead) -> _Situation:
     t = snap.time
     total_bases = snap.bases + snap.pending_bases
 
-    ling_flood_defense = intel.seen_ling_flood and (t < 330.0 or (total_bases <= 1 and snap.army_supply < 20.0))
+    # L037 (12PoolBot): Exit 1-base ling_flood_defense past 05:30 once we have >=14 army supply (7+ units)
+    # so we unlock Twilight/Archons (spending 350-500g) and expand instead of stalling on 1 base until 07:30.
+    ling_flood_defense = intel.seen_ling_flood and (t < 330.0 or (total_bases <= 1 and snap.army_supply < 14.0))
     one_base_defense = (intel.seen_one_base_allin and t < 360.0 and total_bases <= 2) or ling_flood_defense
     pure_light_melee_rush = ling_flood_defense or (
         intel.threat.light_ground >= 0.70
@@ -261,7 +263,7 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
 
     if sit.one_base_defense:
         shield_batteries_target = 2 if sit.ling_flood_defense else 3
-    elif total_bases >= 2 and (intel.seen_early_aggression or t >= 220.0):
+    elif total_bases >= 2 and (intel.seen_early_aggression or intel.lethal_home_threat or t >= 175.0):
         shield_batteries_target = 1
     else:
         shield_batteries_target = 0
@@ -574,7 +576,9 @@ def compute_plan(
         want_observers=tech.want_observers,
         upgrades=upgrades,
         attack_supply=attack_supply,
-        want_shield_battery_at_nat=sit.total_bases >= 2 and (intel.seen_early_aggression or sit.one_base_defense or snap.time >= 220.0),
+        want_shield_battery_at_nat=sit.total_bases >= 2 and (
+            intel.seen_early_aggression or intel.lethal_home_threat or sit.one_base_defense or snap.time >= 175.0
+        ),
         want_fleet_beacon=tech.want_fleet_beacon,
         want_templar_archive=tech.want_templar_archive,
         shield_batteries_target=tech.shield_batteries_target,

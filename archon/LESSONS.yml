@@ -416,6 +416,17 @@ lessons:
       - "archon/bot/main.py (stop Probes ordered to PROTOSSBUILD_NEXUS and cancel <75% Natural Nexus when HOLD/DEFEND + seen_ling_flood aborts opening)"
     status: codified
 
+  - id: L037
+    date: "2026-12-05"
+    source: "Final-3 Telemetry Sweep (12PoolBot PersephoneAIE_v4 & MicroMachine IncorporealAIE_v4)"
+    layer: strategy
+    symptom: "12PoolBot stayed trapped in 1-base HOLD_LING_FLOOD until 07:30 with 16-18 army supply and 512g banked (0 Twilight/Archons); MicroMachine's 02:41 Cyclone/Reaper pressure (homeT=250) didn't trigger Natural Shield Battery #1."
+    root_cause: "ling_flood_defense required army_supply >= 20.0 past 05:30 (freezing tech for 2 extra minutes), and want_shield_battery_at_nat required t >= 220s or homeT >= 350 instead of lethal_home_threat or t >= 175s."
+    safeguards:
+      - "archon/bot/strategy.py (ling_flood_defense exits past 330s once army_supply >= 14.0; Natural Shield Battery #1 triggers on lethal_home_threat or t >= 175s)"
+      - "archon/tests/test_allocator.py (L037 Gate 1 tests)"
+    status: codified
+
 
 
 
