@@ -946,6 +946,16 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
         self.assertGreaterEqual(plan.composition.get(UnitID.ADEPT, 0.0), 0.40)
         self.assertGreaterEqual(plan.composition.get(UnitID.STALKER, 0.0), 0.30)
 
+    def test_l033_mineral_first_gas_pacing(self) -> None:
+        """L033 (LoveBuzz / Mr.Moustache / taric): cap at 2 gases below 32w and pause new gas at >=450g."""
+        from bot.allocator import compute_target_gas_buildings
+
+        self.assertEqual(compute_target_gas_buildings(22, 2, 120, False), 2, "Never take 3rd/4th gas at 22w")
+        self.assertEqual(compute_target_gas_buildings(30, 2, 200, False), 2, "Keep 2 gases until 32w mineral saturation")
+        self.assertEqual(compute_target_gas_buildings(36, 2, 180, False), 4, "Unlock 4 gases at >=32w when gas < 300")
+        self.assertEqual(compute_target_gas_buildings(38, 3, 500, False), 0, "Pause new Assimilators at >=450g")
+        self.assertEqual(compute_target_gas_buildings(64, 4, 150, False), 8, "Scale to 8 gases on 4 bases when gas-hungry")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -672,3 +672,22 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         allow_shield_battery=allow_shield_battery,
         prioritize_gateway_spawn=critical_army_shortage and bool(train_gateway),
     )
+
+
+def compute_target_gas_buildings(workers: int, townhalls: int, vespene: int, freeze_gas: bool) -> int:
+    """Mineral-first Assimilator pacing (L033): never pull 12 Probes onto 4 gases at 22 workers.
+
+    Saturates mineral lines first so 2nd/3rd Nexus, Gateways, and Immortals are never starved
+    while floating 550-850 gas at 06:00 (LoveBuzz / Mr.Moustache / taric).
+    """
+    if freeze_gas or workers < 18 or townhalls <= 0 or vespene >= 450:
+        return 0
+    if workers < 32:
+        cap = 2
+    elif workers < 46:
+        cap = 4 if vespene < 300 else 3
+    elif workers < 60:
+        cap = 6 if vespene < 300 else 4
+    else:
+        cap = 8 if (townhalls >= 4 and vespene < 250) else 6
+    return min(townhalls * 2, cap)

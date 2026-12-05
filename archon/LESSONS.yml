@@ -372,6 +372,17 @@ lessons:
       - "archon/tests/test_allocator.py::test_l032_pure_zealot_rush_skips_robo_and_builds_adepts_stalkers"
     status: codified
 
+  - id: L033
+    date: "2026-12-04"
+    source: "Live AI Arena Div 4 (#5176090 LoveBuzz, #5176005 Mr.Moustache, #5176351 taric)"
+    layer: macro
+    symptom: "Led workers at 05:00-06:00 (37-38w vs 32w) yet floated 558-826 gas with only 45-80 minerals, delaying 3rd Nexus/Gateways and falling behind Terran Bio army by 08:00 (1,450 vs 2,150)."
+    root_cause: "GasBuildingController scaled to 4 Assimilators as soon as workers >= 20 and townhalls >= 2 (pulling 12 of 22-30 Probes onto gas, cutting mineral income by ~35%) and kept building gas until vespene >= 700."
+    safeguards:
+      - "archon/bot/allocator.py::compute_target_gas_buildings + archon/bot/macro.py (cap at 2 gases below 32w, 3-4 gases at 32-45w, 6 gases at 46-59w, 8 gases at 60w+ on 4 bases; pause new Assimilators at vespene >= 450)"
+      - "archon/tests/test_allocator.py::test_l033_mineral_first_gas_pacing"
+    status: codified
+
 
 
 

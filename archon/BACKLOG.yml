@@ -212,6 +212,13 @@ tasks:
     status: done
     result: "Gate 1 73/73 OK; rebuilt & uploaded to bot 1529"
 
+  - id: ARCH-MINERALFIRST-GAS-L033
+    owner_file: archon/bot/macro.py
+    benchmark: "archon/verify.py --gate 1"
+    goal: "Implement mineral-first Assimilator pacing (cap at 2 gases below 32w, pause at >=450g) to eliminate 06:00 558-826g float & mineral starvation across PvT/PvZ/PvP (L033 — LoveBuzz / Mr.Moustache / taric)."
+    status: done
+    result: "Gate 1 74/74 OK; rebuilt & uploaded to bot 1529"
+
 
 
 

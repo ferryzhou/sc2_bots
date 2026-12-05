@@ -109,11 +109,17 @@ class MacroExecutor:
         if decision.allow_gateway_build:
             macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.GATEWAY))
 
-        # 6. Gas assimilators — scale to 8 on 4+ bases when gas-hungry; pause when vespene >= 700
-        if not plan.freeze_gas_and_tech and bot.workers.amount >= 20 and bot.vespene < 700:
-            gas_cap = 8 if (bot.townhalls.amount >= 4 and bot.vespene < 250) else 6
-            max_gas = min(bot.townhalls.amount * 2, gas_cap)
-            macro.add(GasBuildingController(to_count=max_gas, max_pending=2))
+        # 6. Gas assimilators — mineral-first pacing (L033) so early 3rd/4th gas never starves minerals
+        from bot.allocator import compute_target_gas_buildings
+
+        max_gas = compute_target_gas_buildings(
+            workers=bot.workers.amount,
+            townhalls=bot.townhalls.amount,
+            vespene=bot.vespene,
+            freeze_gas=plan.freeze_gas_and_tech,
+        )
+        if max_gas > 0:
+            macro.add(GasBuildingController(to_count=max_gas, max_pending=1 if bot.workers.amount < 36 else 2))
 
         # 7. Shield Batteries at natural / choke (gated by unified allocator so #2/#3 never starve initial units)
         if decision.allow_shield_battery:
