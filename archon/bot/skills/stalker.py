@@ -161,27 +161,10 @@ class StalkerSkill(UnitSkill):
         self._last_hit_at: dict[int, float] = {}
         self._prev_enemy_pos: dict[int, tuple[Point2, float]] = {}
 
-    def execute(self, ctx: SkillContext) -> None:
-        units = list(ctx.units)
-        if not units:
-            return
-
-        enemies = [e for e in ctx.enemies if can_shoot_target(units[0], e)]
-        if not enemies:
-            for u in units:
-                if u.distance_to(ctx.target) > 4.0:
-                    u.attack(ctx.target)
-            return
-
-        bot = ctx.bot
-        now = bot.time
-        has_blink = bot.already_pending_upgrade(UpgradeId.BLINKTECH) >= 1.0
-        game_step = float(getattr(getattr(bot, "client", None), "game_step", 4))
-        melee_ready_cd = game_step + 2.5
-        ranged_ready_cd = game_step + 1.5
-        vr_ready_cd = max(2.0, game_step - 0.5)
-
-        # Prune dead unit state and update damage-taken tracking
+    def _update_tracking(
+        self, units: list[Unit], enemies: list[Unit], now: float
+    ) -> tuple[dict[int, float], dict[int, tuple[float, float]]]:
+        """Prune dead-unit state, track per-step damage taken, and estimate enemy velocities."""
         live_tags = {u.tag for u in units}
         for store in (self._blink_ready_at, self._prev_ehp, self._last_hit_at):
             for tag in list(store.keys()):
@@ -191,14 +174,12 @@ class StalkerSkill(UnitSkill):
         ehp_lost_map: dict[int, float] = {}
         for u in units:
             cur_ehp = float(u.health + u.shield)
-            prev_ehp = self._prev_ehp.get(u.tag, cur_ehp)
-            lost = max(0.0, prev_ehp - cur_ehp)
+            lost = max(0.0, self._prev_ehp.get(u.tag, cur_ehp) - cur_ehp)
             ehp_lost_map[u.tag] = lost
             self._prev_ehp[u.tag] = cur_ehp
             if lost >= 2.0:
                 self._last_hit_at[u.tag] = now
 
-        # Track enemy velocities to distinguish fleeing vs approaching enemies
         live_enemy_tags = {e.tag for e in enemies}
         for tag in list(self._prev_enemy_pos.keys()):
             if tag not in live_enemy_tags:
@@ -214,321 +195,359 @@ class StalkerSkill(UnitSkill):
                 if 0.05 <= dt <= 1.0:
                     raw_vx = (e.position.x - prev_pos.x) / dt
                     raw_vy = (e.position.y - prev_pos.y) / dt
-                    spd = math.hypot(raw_vx, raw_vy)
-                    max_spd = max(1.0, float(e.real_speed) + 1.5)
-                    if spd <= max_spd:
+                    if math.hypot(raw_vx, raw_vy) <= max(1.0, float(e.real_speed) + 1.5):
                         vx, vy = raw_vx, raw_vy
             enemy_vel[e.tag] = (vx, vy)
             self._prev_enemy_pos[e.tag] = (e.position, now)
 
-        def radial_speed(unit: Unit, enemy: Unit) -> float:
-            """Positive if enemy is moving away from unit, negative if approaching."""
-            vx, vy = enemy_vel.get(enemy.tag, (0.0, 0.0))
-            dx = enemy.position.x - unit.position.x
-            dy = enemy.position.y - unit.position.y
-            d = math.hypot(dx, dy)
-            if d < 0.05:
-                return 0.0
-            return (vx * dx + vy * dy) / d
+        return ehp_lost_map, enemy_vel
 
-        def intercept_point(enemy: Unit, lead_s: float = 0.55) -> Point2:
-            vx, vy = enemy_vel.get(enemy.tag, (0.0, 0.0))
-            cand = Point2((enemy.position.x + vx * lead_s, enemy.position.y + vy * lead_s))
-            if bot.in_pathing_grid(cand):
-                return cand
-            return enemy.position
+    @staticmethod
+    def _radial_speed(unit: Unit, enemy: Unit, enemy_vel: dict[int, tuple[float, float]]) -> float:
+        """Positive if enemy is moving away from unit, negative if approaching."""
+        vx, vy = enemy_vel.get(enemy.tag, (0.0, 0.0))
+        dx = enemy.position.x - unit.position.x
+        dy = enemy.position.y - unit.position.y
+        d = math.hypot(dx, dy)
+        return 0.0 if d < 0.05 else (vx * dx + vy * dy) / d
 
-        # Precompute squad centroid and per-enemy damage cache
+    @staticmethod
+    def _intercept_point(bot, enemy: Unit, enemy_vel: dict[int, tuple[float, float]], lead_s: float = 0.55) -> Point2:
+        vx, vy = enemy_vel.get(enemy.tag, (0.0, 0.0))
+        cand = Point2((enemy.position.x + vx * lead_s, enemy.position.y + vy * lead_s))
+        return cand if bot.in_pathing_grid(cand) else enemy.position
+
+    def _try_cleanup_blink(self, bot, u: Unit, lead_pt: Point2, preferred_hop: float, now: float) -> bool:
+        """Fan-search a pathable Blink landing toward a lone cleanup target."""
+        base_ang = math.atan2(lead_pt.y - u.position.y, lead_pt.x - u.position.x)
+        for hop in (preferred_hop, 7.5, 5.5):
+            for d_ang in (0.0, 0.45, -0.45):
+                cand = Point2(
+                    (u.position.x + hop * math.cos(base_ang + d_ang), u.position.y + hop * math.sin(base_ang + d_ang))
+                )
+                if bot.in_pathing_grid(cand):
+                    u(AbilityId.EFFECT_BLINK_STALKER, cand)
+                    self._blink_ready_at[u.tag] = now + 7.1
+                    return True
+        return False
+
+    def _try_defensive_blink(
+        self,
+        bot,
+        ctx: SkillContext,
+        u: Unit,
+        threats: list[Unit],
+        charged_vr: list[Unit],
+        near_vr: list[Unit],
+        *,
+        shield_frac: float,
+        hp_frac: float,
+        ehp_lost: float,
+        recently_hit: bool,
+        now: float,
+    ) -> bool:
+        """Damage-reactive defensive Blink away from lethal threats."""
+        blink_threats: list[Unit] | None = None
+        blink_dist = 4.5
+        if charged_vr and ((ehp_lost >= 8.0 and shield_frac < 0.80) or shield_frac < 0.58):
+            blink_threats, blink_dist = charged_vr, 7.5
+        elif near_vr and ((ehp_lost >= 10.0 and shield_frac < 0.50) or (shield_frac < 0.28 and hp_frac < 0.92)):
+            blink_threats, blink_dist = near_vr, 7.0
+        elif threats and (
+            (ehp_lost >= 20.0 and shield_frac < 0.45)
+            or (recently_hit and shield_frac < 0.28)
+            or (shield_frac < 0.18 and hp_frac < 0.90)
+        ):
+            close_threats = [e for e in threats if u.distance_to(e) <= effective_range(e, u) + 2.2]
+            blink_threats, blink_dist = (close_threats or threats), 4.5
+
+        if blink_threats is None:
+            return False
+        blink_pos = _weighted_retreat_point(
+            bot, u, blink_threats, distance=blink_dist, fallback=ctx.retreat_point, check_midpoint=False
+        )
+        u(AbilityId.EFFECT_BLINK_STALKER, blink_pos)
+        self._blink_ready_at[u.tag] = now + 7.1
+        self._last_hit_at[u.tag] = -10.0
+        return True
+
+    @staticmethod
+    def _try_survival_retreat(
+        bot,
+        ctx: SkillContext,
+        u: Unit,
+        danger_threats: list[Unit],
+        charged_vr: list[Unit],
+        *,
+        shield_frac: float,
+        hp_frac: float,
+        recently_hit: bool,
+        vr_ready_cd: float,
+        base_ready_cd: float,
+    ) -> bool:
+        """Walk wounded Stalker back when Blink is unavailable and survival is threatened."""
+        if charged_vr and shield_frac < 0.15 and hp_frac < 0.70 and recently_hit:
+            u.move(_weighted_retreat_point(bot, u, charged_vr, distance=5.0, fallback=ctx.retreat_point))
+            return True
+        if shield_frac < 0.05 and hp_frac < 0.50 and recently_hit:
+            u.move(_weighted_retreat_point(bot, u, danger_threats, distance=4.0, fallback=ctx.retreat_point))
+            return True
+        if shield_frac < 0.15 and hp_frac < 0.85 and u.weapon_cooldown > (vr_ready_cd if charged_vr else base_ready_cd):
+            u.move(_weighted_retreat_point(bot, u, danger_threats, distance=3.8, fallback=ctx.retreat_point))
+            return True
+        return False
+
+    def _try_offensive_blink(
+        self,
+        bot,
+        u: Unit,
+        target: Unit,
+        threats: list[Unit],
+        enemies: list[Unit],
+        charged_vr: list[Unit],
+        near_vr: list[Unit],
+        enemy_vel: dict[int, tuple[float, float]],
+        *,
+        shield_frac: float,
+        hp_frac: float,
+        recently_hit: bool,
+        is_lone_cleanup: bool,
+        target_rad: float,
+        dist: float,
+        rng: float,
+        target_e_rng: float,
+        now: float,
+    ) -> bool:
+        """Safe offensive chase Blink onto retreating out-ranged targets or lone cleanup enemies."""
+        if (
+            not charged_vr
+            and not near_vr
+            and not recently_hit
+            and target.type_id != UnitID.VOIDRAY
+            and target_e_rng < rng - 1.2
+            and shield_frac >= 0.88
+            and hp_frac >= 0.95
+            and target_rad > 1.6
+            and dist > rng + 1.2
+        ):
+            lead_pt = self._intercept_point(bot, target, enemy_vel, 0.6)
+            hop = min(6.5, max(2.5, dist - max(target_e_rng + 1.15, rng - 0.85)))
+            chase_blink = u.position.towards(lead_pt, hop)
+            if bot.in_pathing_grid(chase_blink) and all(
+                chase_blink.distance_to(e.position) > effective_range(e, u) + 1.0 for e in threats
+            ):
+                u(AbilityId.EFFECT_BLINK_STALKER, chase_blink)
+                self._blink_ready_at[u.tag] = now + 7.1
+                return True
+        elif is_lone_cleanup and shield_frac >= 0.30 and dist > rng + 0.4:
+            lead_pt = self._intercept_point(bot, target, enemy_vel, 0.65)
+            return self._try_cleanup_blink(bot, u, lead_pt, min(7.5, max(2.5, dist - (rng - 2.0))), now)
+        elif (
+            target_rad > 1.1
+            and not charged_vr
+            and len(enemies) <= 2
+            and shield_frac > 0.82
+            and hp_frac > 0.90
+            and dist > rng + 1.6
+        ):
+            lead_pt = self._intercept_point(bot, target, enemy_vel, 0.65)
+            chase_blink = u.position.towards(lead_pt, min(7.0, dist - rng + 2.5))
+            if bot.in_pathing_grid(chase_blink):
+                u(AbilityId.EFFECT_BLINK_STALKER, chase_blink)
+                self._blink_ready_at[u.tag] = now + 7.1
+                return True
+        return False
+
+    def _execute_cooldown_kite(
+        self,
+        bot,
+        ctx: SkillContext,
+        u: Unit,
+        target: Unit,
+        threats: list[Unit],
+        danger_threats: list[Unit],
+        charged_vr_kite: list[Unit],
+        enemy_vel: dict[int, tuple[float, float]],
+        *,
+        shield_frac: float,
+        recently_hit: bool,
+        is_lone_cleanup: bool,
+        dist: float,
+        rng: float,
+        target_e_rng: float,
+        target_fleeing: bool,
+        target_sprinting_away: bool,
+    ) -> None:
+        """Standoff kiting & forward stutter-step chase while weapon is on cooldown."""
+        if charged_vr_kite and not (is_lone_cleanup and shield_frac >= 0.40):
+            u.move(_weighted_retreat_point(bot, u, charged_vr_kite, distance=4.5, fallback=ctx.retreat_point))
+            return
+
+        shorter_too_close: list[Unit] = []
+        for e in threats:
+            e_rng = effective_range(e, u)
+            e_rad = self._radial_speed(u, e, enemy_vel)
+            if (e_rng < 2.5 and e_rad > 1.0) or (e.type_id != UnitID.VOIDRAY and e_rad > 2.2 and not recently_hit):
+                continue
+            u_rng = effective_range(u, e)
+            if e_rng < u_rng - 0.4:
+                desired = (
+                    min(u_rng - 0.9, e_rng + (3.9 if e.real_speed > 3.8 else 3.5))
+                    if e_rng < 2.5
+                    else min(u_rng - 0.65, e_rng + 0.95)
+                )
+                if u.distance_to(e) < desired:
+                    shorter_too_close.append(e)
+            elif e.type_id == UnitID.VOIDRAY and u.distance_to(e) < u_rng - 0.35:
+                if not (is_lone_cleanup and shield_frac >= 0.40):
+                    shorter_too_close.append(e)
+
+        if shorter_too_close:
+            u.move(_weighted_retreat_point(bot, u, shorter_too_close, distance=2.5, fallback=ctx.retreat_point))
+        elif target_fleeing and (
+            (target_e_rng < 2.5 and dist > 4.0)
+            or (is_lone_cleanup and dist > 4.5)
+            or (
+                target.type_id != UnitID.VOIDRAY
+                and target_sprinting_away
+                and not recently_hit
+                and dist > max(target_e_rng + 0.8, rng - 1.2)
+            )
+            or dist > rng - 0.2
+        ):
+            u.move(self._intercept_point(bot, target, enemy_vel, 0.6))
+        elif dist > rng - 0.25:
+            u.move(target.position)
+        elif shield_frac < 0.40 and danger_threats:
+            u.move(_weighted_retreat_point(bot, u, danger_threats, distance=2.2, fallback=ctx.retreat_point))
+        else:
+            u.attack(target)
+
+    def execute(self, ctx: SkillContext) -> None:
+        units = list(ctx.units)
+        if not units:
+            return
+        enemies = [e for e in ctx.enemies if can_shoot_target(units[0], e)]
+        if not enemies:
+            for u in units:
+                if u.distance_to(ctx.target) > 4.0:
+                    u.attack(ctx.target)
+            return
+
+        bot = ctx.bot
+        now = bot.time
+        has_blink = bot.already_pending_upgrade(UpgradeId.BLINKTECH) >= 1.0
+        game_step = float(getattr(getattr(bot, "client", None), "game_step", 4))
+        melee_ready_cd, ranged_ready_cd, vr_ready_cd = game_step + 2.5, game_step + 1.5, max(2.0, game_step - 0.5)
+
+        ehp_lost_map, enemy_vel = self._update_tracking(units, enemies, now)
         squad_center = Point2(
             (sum(u.position.x for u in units) / len(units), sum(u.position.y for u in units) / len(units))
         )
-        sample_u = units[0]
-        dmg_cache: dict[int, float] = {e.tag: _estimate_shot_damage(sample_u, e) for e in enemies}
+        dmg_cache = {e.tag: _estimate_shot_damage(units[0], e) for e in enemies}
         assigned_damage: dict[int, float] = {}
+        is_lone_cleanup = len(enemies) == 1 and len(units) >= 3
 
-        # Process ready-to-fire Stalkers first so anti-overkill target assignment is accurate
-        units_sorted = sorted(units, key=lambda s: (s.weapon_cooldown > melee_ready_cd, s.weapon_cooldown, s.tag))
-
-        for u in units_sorted:
+        for u in sorted(units, key=lambda s: (s.weapon_cooldown > melee_ready_cd, s.weapon_cooldown, s.tag)):
             nearby = [e for e in enemies if u.distance_to(e) <= 15.0]
             blink_off_cd = has_blink and now >= self._blink_ready_at.get(u.tag, 0.0)
             shield_frac = u.shield / max(1.0, u.shield_max)
             hp_frac = u.health / max(1.0, u.health_max)
             ehp_lost = ehp_lost_map.get(u.tag, 0.0)
             recently_hit = (now - self._last_hit_at.get(u.tag, -10.0)) <= 0.65
-            is_lone_cleanup = len(enemies) == 1 and len(units) >= 3
 
             if not nearby:
                 closest_e = min(enemies, key=lambda e: u.distance_to(e))
-                lead_pt = intercept_point(closest_e, 0.7) if radial_speed(u, closest_e) > 1.0 else closest_e.position
-                # Only Blink across terrain when cleaning up 1 lone enemy (preserve defensive Blink vs groups!)
+                fleeing = self._radial_speed(u, closest_e, enemy_vel) > 1.0
+                lead_pt = self._intercept_point(bot, closest_e, enemy_vel, 0.7) if fleeing else closest_e.position
                 if blink_off_cd and is_lone_cleanup and shield_frac >= 0.45 and not recently_hit:
-                    base_ang = math.atan2(lead_pt.y - u.position.y, lead_pt.x - u.position.x)
-                    blinked = False
-                    for hop in (min(7.5, max(2.5, u.distance_to(closest_e) - 5.0)), 7.5, 5.5):
-                        for d_ang in (0.0, 0.45, -0.45):
-                            cand = Point2(
-                                (u.position.x + hop * math.cos(base_ang + d_ang), u.position.y + hop * math.sin(base_ang + d_ang))
-                            )
-                            if bot.in_pathing_grid(cand):
-                                u(AbilityId.EFFECT_BLINK_STALKER, cand)
-                                self._blink_ready_at[u.tag] = now + 7.1
-                                blinked = True
-                                break
-                        if blinked:
-                            break
-                    if blinked:
+                    if self._try_cleanup_blink(bot, u, lead_pt, min(7.5, max(2.5, u.distance_to(closest_e) - 5.0)), now):
                         continue
-                if radial_speed(u, closest_e) > 1.0:
-                    u.move(lead_pt)
-                else:
-                    u.attack(closest_e.position)
+                u.move(lead_pt) if fleeing else u.attack(closest_e.position)
                 continue
 
             threats = [e for e in nearby if _is_threat(e)]
-            combat_nearby_count = len(threats)
             has_ranged_threat = any(effective_range(e, u) >= 2.5 for e in threats)
-
             charged_vr = [
                 e for e in threats
-                if e.type_id == UnitID.VOIDRAY
-                and e.has_buff(BuffId.VOIDRAYSWARMDAMAGEBOOST)
-                and u.distance_to(e) <= 8.5
+                if e.type_id == UnitID.VOIDRAY and e.has_buff(BuffId.VOIDRAYSWARMDAMAGEBOOST) and u.distance_to(e) <= 8.5
             ]
             charged_vr_kite = [e for e in charged_vr if u.distance_to(e) <= 8.2]
-            near_vr = [
-                e for e in threats
-                if e.type_id == UnitID.VOIDRAY and u.distance_to(e) <= 8.5
-            ]
+            near_vr = [e for e in threats if e.type_id == UnitID.VOIDRAY and u.distance_to(e) <= 8.5]
 
-            # 1. Damage-reactive Defensive Blink
-            if blink_off_cd:
-                blink_threats: list[Unit] | None = None
-                blink_dist = 4.5
+            # 1. Damage-reactive defensive Blink
+            if blink_off_cd and self._try_defensive_blink(
+                bot, ctx, u, threats, charged_vr, near_vr,
+                shield_frac=shield_frac, hp_frac=hp_frac, ehp_lost=ehp_lost, recently_hit=recently_hit, now=now,
+            ):
+                continue
 
-                if charged_vr and ((ehp_lost >= 8.0 and shield_frac < 0.80) or shield_frac < 0.58):
-                    blink_threats = charged_vr
-                    blink_dist = 7.5
-                elif near_vr and ((ehp_lost >= 10.0 and shield_frac < 0.50) or (shield_frac < 0.28 and hp_frac < 0.92)):
-                    blink_threats = near_vr
-                    blink_dist = 7.0
-                elif threats and (
-                    (ehp_lost >= 20.0 and shield_frac < 0.45)
-                    or (recently_hit and shield_frac < 0.28)
-                    or (shield_frac < 0.18 and hp_frac < 0.90)
-                ):
-                    close_threats = [e for e in threats if u.distance_to(e) <= effective_range(e, u) + 2.2]
-                    blink_threats = close_threats or threats
-                    blink_dist = 4.5
-
-                if blink_threats is not None:
-                    blink_pos = _weighted_retreat_point(
-                        bot, u, blink_threats, distance=blink_dist, fallback=ctx.retreat_point, check_midpoint=False
-                    )
-                    u(AbilityId.EFFECT_BLINK_STALKER, blink_pos)
-                    self._blink_ready_at[u.tag] = now + 7.1
-                    self._last_hit_at[u.tag] = -10.0
-                    continue
-
-            # 2. Critical survival retreat when Blink is unavailable (keep firing unless at lethal risk)
+            # 2. Critical survival retreat when Blink is unavailable
             base_ready_cd = ranged_ready_cd if has_ranged_threat else melee_ready_cd
             danger_threats = [e for e in threats if u.distance_to(e) <= effective_range(e, u) + 1.4]
-            if len(units) > 1 and danger_threats:
-                if charged_vr and shield_frac < 0.15 and hp_frac < 0.70 and recently_hit:
-                    pt = _weighted_retreat_point(bot, u, charged_vr, distance=5.0, fallback=ctx.retreat_point)
-                    u.move(pt)
-                    continue
-                if shield_frac < 0.05 and hp_frac < 0.50 and recently_hit:
-                    pt = _weighted_retreat_point(bot, u, danger_threats, distance=4.0, fallback=ctx.retreat_point)
-                    u.move(pt)
-                    continue
-                if shield_frac < 0.15 and hp_frac < 0.85 and u.weapon_cooldown > (
-                    vr_ready_cd if charged_vr else base_ready_cd
-                ):
-                    pt = _weighted_retreat_point(bot, u, danger_threats, distance=3.8, fallback=ctx.retreat_point)
-                    u.move(pt)
-                    continue
+            if len(units) > 1 and danger_threats and self._try_survival_retreat(
+                bot, ctx, u, danger_threats, charged_vr,
+                shield_frac=shield_frac, hp_frac=hp_frac, recently_hit=recently_hit,
+                vr_ready_cd=vr_ready_cd, base_ready_cd=base_ready_cd,
+            ):
+                continue
 
             # 3. Coordinated squad focus-fire with anti-overkill tracking
-            target = self._pick_squad_target(
-                u, nearby, squad_center, dmg_cache, assigned_damage, combat_nearby_count
-            )
+            target = self._pick_squad_target(u, nearby, squad_center, dmg_cache, assigned_damage, len(threats))
             if target is None:
                 closest_e = min(nearby, key=lambda e: u.distance_to(e))
-                lead_pt = intercept_point(closest_e, 0.7) if radial_speed(u, closest_e) > 1.0 else closest_e.position
+                fleeing = self._radial_speed(u, closest_e, enemy_vel) > 1.0
+                lead_pt = self._intercept_point(bot, closest_e, enemy_vel, 0.7) if fleeing else closest_e.position
                 if blink_off_cd and is_lone_cleanup and shield_frac >= 0.30 and u.distance_to(closest_e) > 8.0:
-                    base_ang = math.atan2(lead_pt.y - u.position.y, lead_pt.x - u.position.x)
-                    blinked = False
-                    for hop in (min(7.5, max(2.5, u.distance_to(closest_e) - 5.0)), 7.5, 5.5):
-                        for d_ang in (0.0, 0.45, -0.45):
-                            cand = Point2(
-                                (u.position.x + hop * math.cos(base_ang + d_ang), u.position.y + hop * math.sin(base_ang + d_ang))
-                            )
-                            if bot.in_pathing_grid(cand):
-                                u(AbilityId.EFFECT_BLINK_STALKER, cand)
-                                self._blink_ready_at[u.tag] = now + 7.1
-                                blinked = True
-                                break
-                        if blinked:
-                            break
-                    if blinked:
+                    if self._try_cleanup_blink(bot, u, lead_pt, min(7.5, max(2.5, u.distance_to(closest_e) - 5.0)), now):
                         continue
-                if radial_speed(u, closest_e) > 1.0:
-                    u.move(lead_pt)
-                else:
-                    u.attack(closest_e)
+                u.move(lead_pt) if fleeing else u.attack(closest_e)
                 continue
 
             dist = u.distance_to(target)
             rng = effective_range(u, target)
             target_e_rng = effective_range(target, u)
-            target_rad = radial_speed(u, target)
+            target_rad = self._radial_speed(u, target, enemy_vel)
             target_fleeing = target_rad > 1.1
             target_sprinting_away = target_rad > 2.2
 
-            # Safe offensive chase Blink ONLY onto retreating out-ranged ground enemies OR last 1-2 cleanup enemies
-            if blink_off_cd:
-                if (
-                    not charged_vr
-                    and not near_vr
-                    and not recently_hit
-                    and target.type_id != UnitID.VOIDRAY
-                    and target_e_rng < rng - 1.2
-                    and shield_frac >= 0.88
-                    and hp_frac >= 0.95
-                    and target_rad > 1.6
-                    and dist > rng + 1.2
-                ):
-                    lead_pt = intercept_point(target, 0.6)
-                    desired_land_dist = max(target_e_rng + 1.15, rng - 0.85)
-                    hop = min(6.5, max(2.5, dist - desired_land_dist))
-                    chase_blink = u.position.towards(lead_pt, hop)
-                    safe_landing = bot.in_pathing_grid(chase_blink) and all(
-                        chase_blink.distance_to(e.position) > effective_range(e, u) + 1.0
-                        for e in threats
-                    )
-                    if safe_landing:
-                        u(AbilityId.EFFECT_BLINK_STALKER, chase_blink)
-                        self._blink_ready_at[u.tag] = now + 7.1
-                        continue
-                elif is_lone_cleanup and shield_frac >= 0.30 and dist > rng + 0.4:
-                    lead_pt = intercept_point(target, 0.65)
-                    base_ang = math.atan2(lead_pt.y - u.position.y, lead_pt.x - u.position.x)
-                    blinked = False
-                    for hop in (min(7.5, max(2.5, dist - (rng - 2.0))), 7.5, 5.5):
-                        for d_ang in (0.0, 0.45, -0.45):
-                            cand = Point2(
-                                (u.position.x + hop * math.cos(base_ang + d_ang), u.position.y + hop * math.sin(base_ang + d_ang))
-                            )
-                            if bot.in_pathing_grid(cand):
-                                u(AbilityId.EFFECT_BLINK_STALKER, cand)
-                                self._blink_ready_at[u.tag] = now + 7.1
-                                blinked = True
-                                break
-                        if blinked:
-                            break
-                    if blinked:
-                        continue
-                elif (
-                    target_fleeing
-                    and not charged_vr
-                    and len(enemies) <= 2
-                    and shield_frac > 0.82
-                    and hp_frac > 0.90
-                    and dist > rng + 1.6
-                ):
-                    lead_pt = intercept_point(target, 0.65)
-                    hop = min(7.0, dist - rng + 2.5)
-                    chase_blink = u.position.towards(lead_pt, hop)
-                    if bot.in_pathing_grid(chase_blink):
-                        u(AbilityId.EFFECT_BLINK_STALKER, chase_blink)
-                        self._blink_ready_at[u.tag] = now + 7.1
-                        continue
+            if blink_off_cd and self._try_offensive_blink(
+                bot, u, target, threats, enemies, charged_vr, near_vr, enemy_vel,
+                shield_frac=shield_frac, hp_frac=hp_frac, recently_hit=recently_hit,
+                is_lone_cleanup=is_lone_cleanup, target_rad=target_rad, dist=dist, rng=rng,
+                target_e_rng=target_e_rng, now=now,
+            ):
+                continue
 
-            # Only delay shot for melee_danger if approaching melee is nearly touching AND shields worn
-            melee_danger = False
-            if threats and shield_frac < 0.50:
-                for e in threats:
-                    e_rng = effective_range(e, u)
-                    if e_rng < 2.5 and radial_speed(u, e) <= 0.8 and u.distance_to(e) < e_rng + 0.65:
-                        melee_danger = True
-                        break
-
-            # 4. Fire window: start turning/attacking just before cooldown hits 0 for max DPS
+            # 4. Fire window
+            melee_danger = shield_frac < 0.50 and any(
+                effective_range(e, u) < 2.5 and self._radial_speed(u, e, enemy_vel) <= 0.8 and u.distance_to(e) < effective_range(e, u) + 0.65
+                for e in threats
+            )
             vr_kite_active = bool(charged_vr) and not (is_lone_cleanup and shield_frac >= 0.40)
             unit_ready_cd = vr_ready_cd if vr_kite_active else (2.5 if melee_danger else base_ready_cd)
-            speed_per_loop = max(0.05, u.real_speed / 22.4)
-            approach_loops = max(0.0, dist - (rng - 0.15)) / speed_per_loop
+            approach_loops = max(0.0, dist - (rng - 0.15)) / max(0.05, u.real_speed / 22.4)
             can_fire_now = u.weapon_cooldown <= unit_ready_cd
-            should_step_in_to_fire = (
-                not vr_kite_active
-                and not melee_danger
-                and dist > rng
+            should_step_in = (
+                not vr_kite_active and not melee_danger and dist > rng
                 and u.weapon_cooldown <= base_ready_cd + min(approach_loops, 10.0)
             )
-
-            if can_fire_now or should_step_in_to_fire:
+            if can_fire_now or should_step_in:
                 if target_fleeing and dist > rng + (0.0 if target_e_rng >= 2.5 else -0.15):
-                    # Lead-intercept a fleeing out-of-range target instead of lagging behind it
-                    u.move(intercept_point(target, 0.6))
+                    u.move(self._intercept_point(bot, target, enemy_vel, 0.6))
                 else:
                     u.attack(target)
-                    if u.weapon_cooldown <= unit_ready_cd and dist <= rng + 0.35:
+                    if can_fire_now and dist <= rng + 0.35:
                         assigned_damage[target.tag] = assigned_damage.get(target.tag, 0.0) + dmg_cache[target.tag]
                 continue
 
-            # 5. Weapon on cooldown: Prismatic Alignment kiting (charged Void Rays are slower than Stalkers!)
-            if charged_vr_kite and not (is_lone_cleanup and shield_frac >= 0.40):
-                pt = _weighted_retreat_point(bot, u, charged_vr_kite, distance=4.5, fallback=ctx.retreat_point)
-                u.move(pt)
-                continue
-
-            # 6. Weapon on cooldown: standoff kiting vs shorter-range threats & uncharged Void Rays
-            shorter_too_close: list[Unit] = []
-            for e in threats:
-                e_rng = effective_range(e, u)
-                e_rad = radial_speed(u, e)
-                # Never kite away from a fleeing melee unit or a fast-retreating ground enemy while unhit
-                if e_rng < 2.5 and e_rad > 1.0:
-                    continue
-                if e.type_id != UnitID.VOIDRAY and e_rad > 2.2 and not recently_hit:
-                    continue
-                u_rng = effective_range(u, e)
-                if e_rng < u_rng - 0.4:
-                    if e_rng < 2.5:
-                        melee_buf = 3.9 if e.real_speed > 3.8 else 3.5
-                        desired = min(u_rng - 0.9, e_rng + melee_buf)
-                    else:
-                        desired = min(u_rng - 0.65, e_rng + 0.95)
-                    if u.distance_to(e) < desired:
-                        shorter_too_close.append(e)
-                elif e.type_id == UnitID.VOIDRAY and u.distance_to(e) < u_rng - 0.35:
-                    if not (is_lone_cleanup and shield_frac >= 0.40):
-                        shorter_too_close.append(e)
-
-            if shorter_too_close:
-                pt = _weighted_retreat_point(bot, u, shorter_too_close, distance=2.5, fallback=ctx.retreat_point)
-                u.move(pt)
-            elif target_fleeing and (
-                (target_e_rng < 2.5 and dist > 4.0)
-                or (is_lone_cleanup and dist > 4.5)
-                or (
-                    target.type_id != UnitID.VOIDRAY
-                    and target_sprinting_away
-                    and not recently_hit
-                    and dist > max(target_e_rng + 0.8, rng - 1.2)
-                )
-                or dist > rng - 0.2
-            ):
-                # Forward stutter-step chase during cooldown so fleeing targets can't escape out of range
-                u.move(intercept_point(target, 0.6))
-            elif dist > rng - 0.25:
-                u.move(target.position)
-            elif shield_frac < 0.40 and danger_threats:
-                pt = _weighted_retreat_point(bot, u, danger_threats, distance=2.2, fallback=ctx.retreat_point)
-                u.move(pt)
-            else:
-                u.attack(target)
+            # 5. Weapon on cooldown: standoff kiting & forward chase
+            self._execute_cooldown_kite(
+                bot, ctx, u, target, threats, danger_threats, charged_vr_kite, enemy_vel,
+                shield_frac=shield_frac, recently_hit=recently_hit, is_lone_cleanup=is_lone_cleanup,
+                dist=dist, rng=rng, target_e_rng=target_e_rng,
+                target_fleeing=target_fleeing, target_sprinting_away=target_sprinting_away,
+            )
 
     @staticmethod
     def _pick_squad_target(

@@ -2,17 +2,15 @@
 
 Separates strategic intent (`Plan`) from execution (`MacroExecutor`) via a pure-Python
 resource reservation pipeline so ALL unit types (Immortal, Colossus, VoidRay, Tempest,
-Carrier, Stalker, Zealot, HighTemplar/Archon) and ALL plans share the same starvation-free,
-deadlock-free allocation rules:
+Carrier, Phoenix, Stalker, Zealot, Adept, HighTemplar/Archon) and ALL plans share the
+same starvation-free, deadlock-free allocation rules:
 
-  Tier 0: Non-negotiable survival (Supply Pylon, essential Observer, CyberCore rebuild)
+  Tier 0: Non-negotiable survival (Supply Pylon, essential Observer, CyberCore rebuild, Natural)
   Tier 1: High-tech facilities (RoboticsFacility & Stargate) — deficit-driven direct
           training + generic decoupled gas/mineral reservation (no unit-specific hacks)
-  Tier 2: Expansion & production infrastructure scaling (Natural Nexus, planned
-          Stargates/Robos/Gateways, 3rd+ Nexus)
-  Tier 3: Gateway/WarpGate army allocation using the SAME unified deficit + short-horizon
-          anti-starvation reservation engine (so cheaper 100m Zealots never starve 125m
-          Stalkers or 150g High Templar on fine-grained SC2 income ticks)
+  Tier 2: Production infrastructure scaling (Stargate, Robo, Gateway, Battery, 3rd+ Nexus)
+  Tier 3: Gateway/WarpGate army allocation using the same unified deficit + short-horizon
+          anti-starvation reservation engine
   Tier 4: Secondary tech & upgrades strictly from remaining unreserved budget
 """
 
@@ -126,12 +124,37 @@ class AllocationDecision:
     prioritize_gateway_spawn: bool = False
 
 
+@dataclass
+class _Budget:
+    """Mutable resource ledger threaded cleanly through allocation tiers."""
+
+    avail_m: int
+    avail_g: int
+    avail_s: int
+    res_m: int = 0
+    res_g: int = 0
+
+    def can_afford(self, m: int, g: int, s: int = 0) -> bool:
+        return self.avail_m >= m and self.avail_g >= g and self.avail_s >= s
+
+    def spend(self, m: int, g: int, s: int = 0) -> None:
+        self.avail_m -= m
+        self.avail_g -= g
+        self.avail_s -= s
+
+    def reserve(self, m: int = 0, g: int = 0) -> None:
+        if m > 0:
+            self.avail_m = max(0, self.avail_m - m)
+            self.res_m += m
+        if g > 0:
+            self.avail_g = max(0, self.avail_g - g)
+            self.res_g += g
+
+
 def _effective_count(u: UnitID, counts: dict[UnitID, int]) -> int:
     """Effective count of unit u in our army (morphed Archons fulfill 2 High Templar)."""
     base = counts.get(u, 0)
-    if u == UnitID.HIGHTEMPLAR:
-        return base + 2 * counts.get(UnitID.ARCHON, 0)
-    return base
+    return base + 2 * counts.get(UnitID.ARCHON, 0) if u == UnitID.HIGHTEMPLAR else base
 
 
 def _tech_ready(u: UnitID, ready_tech: frozenset[UnitID]) -> bool:
@@ -162,13 +185,56 @@ def _facility_deficit(u: UnitID, eligible: list[UnitID], plan: Plan, counts: dic
     return target_share - actual_share
 
 
-def _is_near_affordable(cost_m: int, cost_g: int, avail_m: int, avail_g: int) -> bool:
+def _is_near_affordable(cost_m: int, cost_g: int, budget: _Budget) -> bool:
     """Return True when saving briefly (~1-2s) will afford this unit without gas deadlock."""
-    gas_gap = max(0, cost_g - avail_g)
-    min_gap = max(0, cost_m - avail_m)
-    max_gas_wait = max(60, int(0.30 * cost_g))
-    max_min_wait = 125
-    return gas_gap <= max_gas_wait and min_gap <= max_min_wait
+    gas_gap = max(0, cost_g - budget.avail_g)
+    min_gap = max(0, cost_m - budget.avail_m)
+    return gas_gap <= max(60, int(0.30 * cost_g)) and min_gap <= 125
+
+
+def _try_reserve_unit(
+    chosen: UnitID,
+    ranked: list[UnitID],
+    budget: _Budget,
+    *,
+    allow_reserve: bool,
+    is_gateway: bool,
+    already_trained: bool,
+) -> tuple[bool, int, int]:
+    """Attempt decoupled anti-starvation reservation for a top-deficit unaffordable unit.
+
+    Returns (should_stop_facility_loop, reserved_m, reserved_g).
+    """
+    cm, cg, _ = UNIT_COSTS[chosen]
+    gas_gap = max(0, cg - budget.avail_g)
+    min_gap = max(0, cm - budget.avail_m)
+
+    if is_gateway:
+        # (a) If gas is ready and within <=50m (~0.5s) with a cheaper peer (e.g. Zealot vs Stalker), hold briefly.
+        has_cheaper_peer = any(UNIT_COSTS[alt][0] < cm for alt in ranked[1:])
+        if not already_trained and has_cheaper_peer and gas_gap == 0 and 0 < min_gap <= 50:
+            budget.reserve(cm, cg)
+            return True, cm, cg
+        # (b) If gas-limited but close (<=50g), protect gas while letting 0-gas units spend surplus minerals.
+        if allow_reserve and cg > 0 and 0 < gas_gap <= 50:
+            budget.reserve(0, cg)
+            return budget.avail_m < cm + 100, 0, cg
+        return False, 0, 0
+
+    if not allow_reserve:
+        return False, 0, 0
+
+    # High-tech facility (Robo/Stargate) decoupled reservation:
+    # protect gas when within 60% of gas cost; once gas is close (<=60g), protect minerals too.
+    gas_close = cg == 0 or gas_gap <= max(100, int(0.60 * cg))
+    gas_ready_soon = cg == 0 or gas_gap <= 60
+    min_close = min_gap <= max(150, int(0.85 * cm))
+    rm = cm if (gas_ready_soon and min_close) else 0
+    rg = cg if (cg > 0 and gas_close) else 0
+    if rm or rg:
+        budget.reserve(rm, rg)
+        return True, rm, rg
+    return False, 0, 0
 
 
 def _allocate_facility(
@@ -177,369 +243,205 @@ def _allocate_facility(
     plan: Plan,
     ready_tech: frozenset[UnitID],
     counts: dict[UnitID, int],
-    avail_m: int,
-    avail_g: int,
-    avail_s: int,
+    budget: _Budget,
     *,
     allow_reserve: bool,
     is_gateway: bool = False,
-) -> tuple[list[UnitID], int, int, int, int, int]:
-    """Allocate direct trains + decoupled gas/mineral reservations for ANY facility class.
+) -> tuple[list[UnitID], int, int]:
+    """Allocate direct trains + decoupled reservations for ANY facility class.
 
-    Works identically across RoboticsFacility, Stargate, and Gateway/WarpGate so no
-    cheaper unit (e.g. 100m Zealot) can starve a higher-deficit unit (e.g. 125m Stalker,
-    150g High Templar, 300m/200g Colossus, 350m/250g Carrier) on fine-grained income ticks.
+    Mutates `counts` and `budget` in place; returns (trained_units, reserved_m, reserved_g).
     """
     trained: list[UnitID] = []
-    res_m = 0
-    res_g = 0
+    fac_res_m = 0
+    fac_res_g = 0
     if idle_slots <= 0:
-        return trained, avail_m, avail_g, avail_s, res_m, res_g
+        return trained, fac_res_m, fac_res_g
 
-    eligible = [
-        u for u in plan.composition
-        if u in facility_units and _tech_ready(u, ready_tech)
-    ]
+    eligible = [u for u in plan.composition if u in facility_units and _tech_ready(u, ready_tech)]
     if not eligible:
-        return trained, avail_m, avail_g, avail_s, res_m, res_g
+        return trained, fac_res_m, fac_res_g
 
-    sim_counts = dict(counts)
     for _ in range(idle_slots):
         def _rank_key(u: UnitID) -> tuple[float, float, int]:
-            fd = _facility_deficit(u, eligible, plan, sim_counts)
-            # Pair up an odd living High Templar promptly so it can morph into an Archon
-            if is_gateway and u == UnitID.HIGHTEMPLAR and (sim_counts.get(UnitID.HIGHTEMPLAR, 0) % 2 == 1):
+            fd = _facility_deficit(u, eligible, plan, counts)
+            if is_gateway and u == UnitID.HIGHTEMPLAR and (counts.get(UnitID.HIGHTEMPLAR, 0) % 2 == 1):
                 fd += 0.35
             return (fd, plan.composition.get(u, 0.0), UNIT_COSTS[u][0] + UNIT_COSTS[u][1])
 
         ranked = sorted(eligible, key=_rank_key, reverse=True)
         chosen = ranked[0]
         cm, cg, cs = UNIT_COSTS[chosen]
-        fac_def = _facility_deficit(chosen, eligible, plan, sim_counts)
-        glob_def = _unit_deficit(chosen, plan, sim_counts)
-        odd_ht = is_gateway and chosen == UnitID.HIGHTEMPLAR and (sim_counts.get(UnitID.HIGHTEMPLAR, 0) % 2 == 1)
-        needed = fac_def > 0.0 or glob_def > 0.0 or odd_ht
 
-        # 1. If top-deficit unit is affordable right now, allocate immediately.
-        if avail_s >= cs and avail_m >= cm and avail_g >= cg:
+        if budget.can_afford(cm, cg, cs):
             trained.append(chosen)
-            avail_m -= cm
-            avail_g -= cg
-            avail_s -= cs
-            sim_counts[chosen] = sim_counts.get(chosen, 0) + 1
+            budget.spend(cm, cg, cs)
+            counts[chosen] = counts.get(chosen, 0) + 1
             continue
 
-        # 2. Decoupled anti-starvation reservation:
-        if avail_s >= cs and needed:
-            gas_gap = max(0, cg - avail_g)
-            min_gap = max(0, cm - avail_m)
+        odd_ht = is_gateway and chosen == UnitID.HIGHTEMPLAR and (counts.get(UnitID.HIGHTEMPLAR, 0) % 2 == 1)
+        needed = _facility_deficit(chosen, eligible, plan, counts) > 0.0 or _unit_deficit(chosen, plan, counts) > 0.0 or odd_ht
+        if budget.avail_s >= cs and needed:
+            stop, rm, rg = _try_reserve_unit(
+                chosen,
+                ranked,
+                budget,
+                allow_reserve=allow_reserve,
+                is_gateway=is_gateway,
+                already_trained=bool(trained),
+            )
+            fac_res_m += rm
+            fac_res_g += rg
+            if stop:
+                break
 
-            if is_gateway:
-                # Gateway short-horizon protection:
-                # (a) If gas is ALREADY ready and we are within <=50m (~0.5s) AND a cheaper peer
-                #     unit (e.g. 100m Zealot) would otherwise snipe our minerals, hold briefly.
-                has_cheaper_peer = any(UNIT_COSTS[alt][0] < cm for alt in ranked[1:])
-                if not trained and has_cheaper_peer and gas_gap == 0 and 0 < min_gap <= 50:
-                    avail_m -= min(avail_m, cm)
-                    avail_g -= min(avail_g, cg)
-                    res_m += cm
-                    res_g += cg
-                    break
-                # (b) If gas-limited but close (<=50g) and tech reserve is allowed, protect gas
-                #     while letting 0-gas units spend surplus minerals beyond cm + 100.
-                if allow_reserve and cg > 0 and 0 < gas_gap <= 50:
-                    avail_g -= min(avail_g, cg)
-                    res_g += cg
-                    if avail_m < cm + 100:
-                        break
-            elif allow_reserve:
-                # High-tech facility (Robo/Stargate) decoupled reservation:
-                # protect gas when within 60% of gas cost; once gas is ready soon (<=60g),
-                # reserve minerals as soon as avail_m >= 40 so 100m Zealots & 125m Stalkers
-                # never trap minerals below 175-225m on fine-grained income ticks.
-                gas_close = cg == 0 or gas_gap <= max(100, int(0.60 * cg))
-                gas_ready_soon = cg == 0 or gas_gap <= 60
-                min_close = min_gap <= max(150, int(0.85 * cm))
-
-                reserved_any = False
-                if cg > 0 and gas_close:
-                    avail_g -= min(avail_g, cg)
-                    res_g += cg
-                    reserved_any = True
-                if gas_ready_soon and min_close:
-                    avail_m -= min(avail_m, cm)
-                    res_m += cm
-                    reserved_any = True
-                if reserved_any:
-                    break
-
-        # 3. Otherwise try an affordable fallback unit on the same facility
+        # Try an affordable fallback unit on the same facility
         fallback_trained = False
         for alt in ranked[1:]:
             am, ag, as_ = UNIT_COSTS[alt]
-            if avail_s >= as_ and avail_m >= am and avail_g >= ag:
+            if budget.can_afford(am, ag, as_):
                 trained.append(alt)
-                avail_m -= am
-                avail_g -= ag
-                avail_s -= as_
-                sim_counts[alt] = sim_counts.get(alt, 0) + 1
+                budget.spend(am, ag, as_)
+                counts[alt] = counts.get(alt, 0) + 1
                 fallback_trained = True
                 break
         if not fallback_trained:
             break
 
-    return trained, avail_m, avail_g, avail_s, res_m, res_g
+    return trained, fac_res_m, fac_res_g
 
 
 def _budget_building(
     needed: bool,
     cost_m: int,
     cost_g: int,
-    avail_m: int,
-    avail_g: int,
+    budget: _Budget,
     *,
     allow_reserve: bool,
     max_min_gap: int = 60,
     max_gas_gap: int = 40,
-) -> tuple[bool, int, int, int, int]:
-    """Budget a planned production/tech structure with optional short-horizon anti-starvation reserve."""
+) -> tuple[bool, bool]:
+    """Budget a planned structure with optional short-horizon reserve. Returns (allowed, reserved)."""
     if not needed:
-        return False, avail_m, avail_g, 0, 0
-    if avail_m >= cost_m and avail_g >= cost_g:
-        return True, avail_m - cost_m, avail_g - cost_g, 0, 0
+        return False, False
+    if budget.can_afford(cost_m, cost_g):
+        budget.spend(cost_m, cost_g)
+        return True, False
     if allow_reserve:
-        gas_gap = max(0, cost_g - avail_g)
-        min_gap = max(0, cost_m - avail_m)
+        gas_gap = max(0, cost_g - budget.avail_g)
+        min_gap = max(0, cost_m - budget.avail_m)
         if gas_gap <= max_gas_gap and min_gap <= max_min_gap:
             rm = cost_m if gas_gap <= 25 else 0
             rg = cost_g if cost_g > 0 else 0
-            return False, max(0, avail_m - rm), max(0, avail_g - rg), rm, rg
-    return False, avail_m, avail_g, 0, 0
+            budget.reserve(rm, rg)
+            return False, (rm > 0 or rg > 0)
+    return False, False
 
 
-def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecision:
-    """Compute a complete, starvation-free production & budget allocation for this step."""
-    avail_m = state.minerals
-    avail_g = state.vespene
-    avail_s = state.supply_left
-    res_m = 0
-    res_g = 0
+def _allocate_tier0_essentials(
+    state: ProductionState, plan: Plan, total_army: int, budget: _Budget
+) -> tuple[int, bool, bool, bool, bool]:
+    """Tier 0: Supply buffer, essential Observer, CyberCore rebuild, and 2nd Nexus protection.
 
-    # Tier 0a: Non-negotiable supply buffer
+    Returns (remaining_idle_robos, train_observer, allow_cyber_rebuild, allow_expand, natural_reserved).
+    """
     if state.want_supply:
-        take = min(avail_m, 100)
-        avail_m -= take
-        res_m += 100
+        budget.reserve(100, 0)
 
-    # Tier 0b: Essential Observer
     idle_robos = state.idle_robos
     train_observer = False
-    if state.want_observer_now and idle_robos > 0 and avail_s >= 1:
+    if state.want_observer_now and idle_robos > 0 and budget.avail_s >= 1:
         om, og, os_ = UNIT_COSTS[UnitID.OBSERVER]
-        if avail_m >= om and avail_g >= og:
+        if budget.can_afford(om, og, os_):
             train_observer = True
             idle_robos -= 1
-            avail_m -= om
-            avail_g -= og
-            avail_s -= os_
-        elif _is_near_affordable(om, og, avail_m, avail_g):
-            avail_m -= min(avail_m, om)
-            avail_g -= min(avail_g, og)
-            res_m += om
-            res_g += og
+            budget.spend(om, og, os_)
+        elif _is_near_affordable(om, og, budget):
+            budget.reserve(om, og)
             idle_robos -= 1
 
-    # Tier 0c: Urgent CyberneticsCore rebuild if sniped (unlocks Stalker/Robo/Stargate).
-    # Exception: during an active early rush with 0 standing army and an idle Gateway,
-    # start Zealot #1 (100m) first so the first wave never hits an empty base (L027).
-    counts = dict(state.unit_counts)
-    total_army = sum(_effective_count(k, counts) for k in plan.composition)
+    # Urgent CyberCore rebuild (L027: during active rush with 0 units & idle Gate, build Zealot #1 first)
     need_cyber = (
         (not state.has_cyber)
         and state.has_ready_gate
         and not (plan.freeze_gas_and_tech and total_army == 0 and state.idle_gates > 0)
     )
-    allow_cyber_rebuild, avail_m, avail_g, rm, rg = _budget_building(
-        need_cyber,
-        150,
-        0,
-        avail_m,
-        avail_g,
-        allow_reserve=True,
-        max_min_gap=75,
-        max_gas_gap=0,
+    allow_cyber_rebuild, _ = _budget_building(
+        need_cyber, 150, 0, budget, allow_reserve=True, max_min_gap=75, max_gas_gap=0
     )
-    res_m += rm
-    res_g += rg
 
-    # Tier 2a (early natural): Protect 2nd Nexus timing before spending on mid-tech
     allow_expand = False
     natural_reserved = False
     if plan.allow_expand and state.total_bases < 2:
         allow_expand = True
-        if avail_m < 420:
+        if budget.avail_m < 420:
             natural_reserved = True
-            res_m += 400
-            avail_m = max(0, avail_m - 400)
+            budget.reserve(400, 0)
 
-    # Tier 1: High-tech facility direct training + decoupled reservation
-    # Guard: never hold mineral/gas reservations during low-eco recovery or critical army shortage
-    # (prevents LoveBuzz-style recovery freeze when natural is lost).
-    # L031 (VeTerran-revived): When floating >=300 gas with >=3 units and >=24 workers, unlock
-    # Robo/Stargate reservations so Warp Gates cannot starve Immortals/Colossi/Phoenixes forever.
-    allow_tech_reserve = (
-        (not plan.freeze_gas_and_tech)
-        and state.workers >= 24
-        and (total_army >= 5 or (total_army >= 3 and state.vespene >= 300))
-    )
-    train_robo: list[UnitID] = []
-    train_stargate: list[UnitID] = []
-    tech_reserved_m = 0
-    tech_reserved_g = 0
+    return idle_robos, train_observer, allow_cyber_rebuild, allow_expand, natural_reserved
 
-    if not natural_reserved:
-        robo_elig = [u for u in plan.composition if u in ROBO_UNITS and _tech_ready(u, state.ready_tech)]
-        sg_elig = [u for u in plan.composition if u in STARGATE_UNITS and _tech_ready(u, state.ready_tech)]
-        robo_top = max((_unit_deficit(u, plan, counts) for u in robo_elig), default=-9.0) if idle_robos > 0 else -9.0
-        sg_top = max((_unit_deficit(u, plan, counts) for u in sg_elig), default=-9.0) if state.idle_stargates > 0 else -9.0
 
-        if sg_top > robo_top:
-            train_stargate, avail_m, avail_g, avail_s, rm, rg = _allocate_facility(
-                STARGATE_UNITS,
-                state.idle_stargates,
-                plan,
-                state.ready_tech,
-                counts,
-                avail_m,
-                avail_g,
-                avail_s,
-                allow_reserve=allow_tech_reserve,
-            )
-            res_m += rm
-            res_g += rg
-            tech_reserved_m += rm
-            tech_reserved_g += rg
-            for u in train_stargate:
-                counts[u] = counts.get(u, 0) + 1
-            train_robo, avail_m, avail_g, avail_s, rm, rg = _allocate_facility(
-                ROBO_UNITS,
-                idle_robos,
-                plan,
-                state.ready_tech,
-                counts,
-                avail_m,
-                avail_g,
-                avail_s,
-                allow_reserve=allow_tech_reserve and tech_reserved_m == 0,
-            )
-            res_m += rm
-            res_g += rg
-            tech_reserved_m += rm
-            tech_reserved_g += rg
-            for u in train_robo:
-                counts[u] = counts.get(u, 0) + 1
-        else:
-            train_robo, avail_m, avail_g, avail_s, rm, rg = _allocate_facility(
-                ROBO_UNITS,
-                idle_robos,
-                plan,
-                state.ready_tech,
-                counts,
-                avail_m,
-                avail_g,
-                avail_s,
-                allow_reserve=allow_tech_reserve,
-            )
-            res_m += rm
-            res_g += rg
-            tech_reserved_m += rm
-            tech_reserved_g += rg
-            for u in train_robo:
-                counts[u] = counts.get(u, 0) + 1
-            train_stargate, avail_m, avail_g, avail_s, rm, rg = _allocate_facility(
-                STARGATE_UNITS,
-                state.idle_stargates,
-                plan,
-                state.ready_tech,
-                counts,
-                avail_m,
-                avail_g,
-                avail_s,
-                allow_reserve=allow_tech_reserve and tech_reserved_m == 0,
-            )
-            res_m += rm
-            res_g += rg
-            tech_reserved_m += rm
-            tech_reserved_g += rg
-            for u in train_stargate:
-                counts[u] = counts.get(u, 0) + 1
+def _allocate_tier1_tech(
+    state: ProductionState,
+    plan: Plan,
+    counts: dict[UnitID, int],
+    budget: _Budget,
+    idle_robos: int,
+    allow_tech_reserve: bool,
+) -> tuple[list[UnitID], list[UnitID], int, int]:
+    """Tier 1: Allocate Robo & Stargate units in order of highest global supply deficit."""
+    robo_elig = [u for u in plan.composition if u in ROBO_UNITS and _tech_ready(u, state.ready_tech)]
+    sg_elig = [u for u in plan.composition if u in STARGATE_UNITS and _tech_ready(u, state.ready_tech)]
+    robo_top = max((_unit_deficit(u, plan, counts) for u in robo_elig), default=-9.0) if idle_robos > 0 else -9.0
+    sg_top = max((_unit_deficit(u, plan, counts) for u in sg_elig), default=-9.0) if state.idle_stargates > 0 else -9.0
 
-    # Generic survival law (L025 — 12PoolBot / who): when army is critically thin (<4 units,
-    # or <10 units while actively defending home), allocate existing idle Gateways BEFORE
-    # building extra Gateways, extra Shield Batteries (#2/#3), or replacement Probes.
-    critical_army_shortage = (
-        (not natural_reserved)
-        and state.idle_gates > 0
-        and (total_army < 4 or (plan.posture == Posture.DEFEND and total_army < 10))
-    )
-    train_gateway: list[UnitID] = []
-    if critical_army_shortage:
-        train_gateway, avail_m, avail_g, avail_s, rm, rg = _allocate_facility(
-            GATEWAY_UNITS,
-            state.idle_gates,
-            plan,
-            state.ready_tech,
-            counts,
-            avail_m,
-            avail_g,
-            avail_s,
-            allow_reserve=allow_tech_reserve,
-            is_gateway=True,
+    if sg_top > robo_top:
+        train_sg, rm1, rg1 = _allocate_facility(
+            STARGATE_UNITS, state.idle_stargates, plan, state.ready_tech, counts, budget, allow_reserve=allow_tech_reserve
         )
-        res_m += rm
-        res_g += rg
-        for u in train_gateway:
-            counts[u] = counts.get(u, 0) + 1
+        train_robo, rm2, rg2 = _allocate_facility(
+            ROBO_UNITS, idle_robos, plan, state.ready_tech, counts, budget, allow_reserve=allow_tech_reserve and rm1 == 0
+        )
+    else:
+        train_robo, rm1, rg1 = _allocate_facility(
+            ROBO_UNITS, idle_robos, plan, state.ready_tech, counts, budget, allow_reserve=allow_tech_reserve
+        )
+        train_sg, rm2, rg2 = _allocate_facility(
+            STARGATE_UNITS, state.idle_stargates, plan, state.ready_tech, counts, budget, allow_reserve=allow_tech_reserve and rm1 == 0
+        )
+    return train_robo, train_sg, rm1 + rm2, rg1 + rg2
 
-    # Tier 2b: Planned production infrastructure scaling (Stargate, Robo, Gateway) BEFORE
-    # normal Gateway unit spending so Zealots/Stalkers never starve Stargate #2, Robo #2, or Gateways #4-6.
+
+def _allocate_tier2_infra(
+    state: ProductionState,
+    plan: Plan,
+    total_army: int,
+    budget: _Budget,
+    *,
+    natural_reserved: bool,
+    allow_tech_reserve: bool,
+    tech_reserved_m: int,
+    critical_army_shortage: bool,
+    allow_expand: bool,
+) -> tuple[bool, bool, bool, bool, bool]:
+    """Tier 2: Stargate, Robo, Gateway, Shield Battery, and 3rd+ Nexus budgeting.
+
+    Returns (allow_stargate_build, allow_robo_build, allow_gateway_build, allow_shield_battery, allow_expand).
+    """
     cyber_ready = UnitID.CYBERNETICSCORE in state.ready_tech
     infra_can_reserve = allow_tech_reserve and tech_reserved_m == 0 and not natural_reserved and not critical_army_shortage
 
-    effective_sgs = max(state.total_stargates, state.idle_stargates)
-    need_sg = (not natural_reserved) and cyber_ready and (effective_sgs < plan.target_stargates)
-    allow_stargate_build, avail_m, avail_g, rm, rg = _budget_building(
-        need_sg,
-        150,
-        150,
-        avail_m,
-        avail_g,
-        allow_reserve=infra_can_reserve,
-        max_min_gap=60,
-        max_gas_gap=40,
+    need_sg = (not natural_reserved) and cyber_ready and (max(state.total_stargates, state.idle_stargates) < plan.target_stargates)
+    allow_sg_build, sg_reserved = _budget_building(
+        need_sg, 150, 150, budget, allow_reserve=infra_can_reserve, max_min_gap=60, max_gas_gap=40
     )
-    res_m += rm
-    res_g += rg
 
-    effective_robos = max(state.total_robos, state.idle_robos)
-    need_robo = (not natural_reserved) and cyber_ready and (effective_robos < plan.target_robos)
-    allow_robo_build, avail_m, avail_g, rm, rg = _budget_building(
-        need_robo,
-        150,
-        100,
-        avail_m,
-        avail_g,
-        allow_reserve=infra_can_reserve and rm == 0,
-        max_min_gap=60,
-        max_gas_gap=30,
+    need_robo = (not natural_reserved) and cyber_ready and (max(state.total_robos, state.idle_robos) < plan.target_robos)
+    allow_robo_build, _ = _budget_building(
+        need_robo, 150, 100, budget, allow_reserve=infra_can_reserve and not sg_reserved, max_min_gap=60, max_gas_gap=30
     )
-    res_m += rm
-    res_g += rg
 
-    # Gateway capacity scaling: guarantee at least ~2*bases+1 Gateways (up to plan.target_gateways)
-    # without letting 100m Zealot warps starve Gateway construction indefinitely.
-    # L029: On 1 base with >=2 Gateways, never build Gate #3/#4 ahead of our first 4 combat units
-    # unless banking >=250m (2 Gates already spend 100% of 1-base income).
+    # L029: On 1 base with >=2 Gates, wait for >=4 combat units or >=250m before Gate #3/#4
     one_base_gate_cap = state.total_bases <= 1 and state.total_gates >= 2 and total_army < 4 and state.minerals < 250
     gate_under_cap = (
         state.total_gates < min(plan.target_gateways, max(3, state.total_bases * 2 + 1))
@@ -552,101 +454,106 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         else (175 if state.total_gates < 8 else 250)
     )
     allow_gateway_build = False
-    if (
-        not natural_reserved
-        and not one_base_gate_cap
-        and state.total_gates < plan.target_gateways
-        and state.pending_gates < 2
-    ):
-        if avail_m >= min_gate_buf:
+    if (not natural_reserved) and (not one_base_gate_cap) and state.total_gates < plan.target_gateways and state.pending_gates < 2:
+        if budget.avail_m >= min_gate_buf:
             allow_gateway_build = True
-            avail_m -= 150
-        elif (
-            gate_under_cap
-            and infra_can_reserve
-            and state.workers >= 24
-            and (150 - avail_m) <= 60
-        ):
-            # Brief (<0.9s) reservation so Gateway #3-#6 actually gets placed
-            res_m += 150
-            avail_m = max(0, avail_m - 150)
+            budget.spend(150, 0)
+        elif gate_under_cap and infra_can_reserve and state.workers >= 24 and (150 - budget.avail_m) <= 60:
+            budget.reserve(150, 0)
 
-    # Shield Battery gating: build Battery #1 immediately when planned; only build Battery #2/#3
-    # once we have >=3 combat units alive (or >=225m surplus) so batteries never starve initial units.
-    battery_target = max(
-        plan.shield_batteries_target,
-        1 if (plan.want_shield_battery_at_nat and state.total_bases >= 2) else 0,
-    )
+    battery_target = max(plan.shield_batteries_target, 1 if (plan.want_shield_battery_at_nat and state.total_bases >= 2) else 0)
     allow_shield_battery = (
         cyber_ready
         and state.existing_batteries < min(3, battery_target)
-        and (state.existing_batteries == 0 or total_army >= 3 or avail_m >= 225)
+        and (state.existing_batteries == 0 or total_army >= 3 or budget.avail_m >= 225)
     )
 
-    # Tier 2c: 3rd+ Expansion vs Gateway capacity balance (generic income-capacity law).
-    # Once Strategy approves plan.allow_expand and capacity/army gates are met (total_gates >= required_gates,
-    # total_army >= 8, no active Tier 1 tech reserve), reserve 400m so 100m/125m WarpGates
-    # cannot starve 3rd/4th Nexus indefinitely (fixes mini-puck / MicroMachine / VeTerran 2-base stall).
+    # Tier 2c: 3rd+ Nexus reservation once Gateway capacity & army gates are met
     if plan.allow_expand and state.total_bases >= 2:
         required_gates = 3 if state.total_bases == 2 else (state.total_bases - 1) * 3
         if state.total_gates >= required_gates or state.minerals >= 700:
             allow_expand = True
-            expand_reserve_ready = (
-                tech_reserved_m == 0
-                and total_army >= 8
-                and (plan.posture != Posture.DEFEND or total_army >= 12)
-            )
-            if expand_reserve_ready:
-                avail_m = max(0, avail_m - 400)
-                res_m += 400
+            if tech_reserved_m == 0 and total_army >= 8 and (plan.posture != Posture.DEFEND or total_army >= 12):
+                budget.reserve(400, 0)
 
-    # Unified Worker coordination: always build probes unless a brief Tier 1 tech reservation
-    # needs the last few minerals, OR we are actively defending home with a tiny army (<10).
-    defend_worker_pause = (
-        plan.posture == Posture.DEFEND
-        and total_army < 10
-        and state.workers >= 14
-        and avail_m < 150
+    return allow_sg_build, allow_robo_build, allow_gateway_build, allow_shield_battery, allow_expand
+
+
+def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecision:
+    """Compute a complete, starvation-free production & budget allocation for this step."""
+    budget = _Budget(avail_m=state.minerals, avail_g=state.vespene, avail_s=state.supply_left)
+    counts = dict(state.unit_counts)
+    total_army = sum(_effective_count(k, counts) for k in plan.composition)
+
+    # Tier 0: Non-negotiable survival + natural protection
+    idle_robos, train_observer, allow_cyber_rebuild, allow_expand, natural_reserved = _allocate_tier0_essentials(
+        state, plan, total_army, budget
     )
+
+    # Tier 1: High-tech facility direct training + decoupled reservation (L031 gas-float unlock)
+    allow_tech_reserve = (
+        (not plan.freeze_gas_and_tech)
+        and state.workers >= 24
+        and (total_army >= 5 or (total_army >= 3 and state.vespene >= 300))
+    )
+    train_robo: list[UnitID] = []
+    train_stargate: list[UnitID] = []
+    tech_reserved_m = 0
+    tech_reserved_g = 0
+    if not natural_reserved:
+        train_robo, train_stargate, tech_reserved_m, tech_reserved_g = _allocate_tier1_tech(
+            state, plan, counts, budget, idle_robos, allow_tech_reserve
+        )
+
+    # L025: Critical army survival — allocate idle Gateways BEFORE extra infra/batteries/probes
+    critical_army_shortage = (
+        (not natural_reserved)
+        and state.idle_gates > 0
+        and (total_army < 4 or (plan.posture == Posture.DEFEND and total_army < 10))
+    )
+    train_gateway: list[UnitID] = []
+    if critical_army_shortage:
+        train_gateway, _, _ = _allocate_facility(
+            GATEWAY_UNITS, state.idle_gates, plan, state.ready_tech, counts, budget, allow_reserve=allow_tech_reserve, is_gateway=True
+        )
+
+    # Tier 2: Planned production infrastructure & 3rd+ expansion
+    allow_stargate_build, allow_robo_build, allow_gateway_build, allow_shield_battery, allow_expand = _allocate_tier2_infra(
+        state,
+        plan,
+        total_army,
+        budget,
+        natural_reserved=natural_reserved,
+        allow_tech_reserve=allow_tech_reserve,
+        tech_reserved_m=tech_reserved_m,
+        critical_army_shortage=critical_army_shortage,
+        allow_expand=allow_expand,
+    )
+
+    # Unified Worker coordination
+    defend_worker_pause = plan.posture == Posture.DEFEND and total_army < 10 and state.workers >= 14 and budget.avail_m < 150
     allow_workers = (
         state.workers < plan.target_workers
         and not defend_worker_pause
-        and (tech_reserved_m == 0 or state.workers < 26 or avail_m >= 50)
+        and (tech_reserved_m == 0 or state.workers < 26 or budget.avail_m >= 50)
     )
 
-    # Tier 3: Unified Gateway/WarpGate allocation (when not already run in critical_army_shortage)
+    # Tier 3: Normal Gateway/WarpGate allocation
     if not critical_army_shortage and not natural_reserved and state.idle_gates > 0:
-        train_gateway, avail_m, avail_g, avail_s, rm, rg = _allocate_facility(
-            GATEWAY_UNITS,
-            state.idle_gates,
-            plan,
-            state.ready_tech,
-            counts,
-            avail_m,
-            avail_g,
-            avail_s,
-            allow_reserve=allow_tech_reserve,
-            is_gateway=True,
+        train_gateway, _, _ = _allocate_facility(
+            GATEWAY_UNITS, state.idle_gates, plan, state.ready_tech, counts, budget, allow_reserve=allow_tech_reserve, is_gateway=True
         )
-        res_m += rm
-        res_g += rg
 
-    if train_gateway:
-        gw_counts: dict[UnitID, int] = {}
-        for u in train_gateway:
-            gw_counts[u] = gw_counts.get(u, 0) + 1
-        gw_total = float(len(train_gateway))
-        gateway_composition = {u: c / gw_total for u, c in gw_counts.items()}
-        allow_gateway_spawn = True
-    else:
-        gateway_composition = {}
-        allow_gateway_spawn = False
+    gw_counts: dict[UnitID, int] = {}
+    for u in train_gateway:
+        gw_counts[u] = gw_counts.get(u, 0) + 1
+    gw_total = float(len(train_gateway))
+    gateway_composition = {u: c / gw_total for u, c in gw_counts.items()} if train_gateway else {}
 
-    # Tier 4: Secondary tech & upgrades — never starved by supply/3rd-nexus bookkeeping;
-    # only yield briefly when saving for natural Nexus or a Tier 1 tech unit's final resources.
+    # Tier 4: Secondary tech & upgrades strictly from remaining unreserved budget
     allow_secondary_tech = (
-        not plan.freeze_gas_and_tech
-        and not natural_reserved
+        (not plan.freeze_gas_and_tech)
+        and (not natural_reserved)
         and tech_reserved_m == 0
         and (tech_reserved_g == 0 or state.vespene >= 300)
     )
@@ -657,7 +564,7 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         train_robo=tuple(train_robo),
         train_stargate=tuple(train_stargate),
         train_gateway=tuple(train_gateway),
-        allow_gateway_spawn=allow_gateway_spawn,
+        allow_gateway_spawn=bool(train_gateway),
         gateway_composition=gateway_composition,
         allow_expand=allow_expand,
         allow_cyber_rebuild=allow_cyber_rebuild,
@@ -665,10 +572,10 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         allow_stargate_build=allow_stargate_build,
         allow_gateway_build=allow_gateway_build,
         allow_secondary_tech=allow_secondary_tech,
-        reserved_minerals=res_m,
-        reserved_vespene=res_g,
-        remaining_minerals=avail_m,
-        remaining_vespene=avail_g,
+        reserved_minerals=budget.res_m,
+        reserved_vespene=budget.res_g,
+        remaining_minerals=budget.avail_m,
+        remaining_vespene=budget.avail_g,
         allow_shield_battery=allow_shield_battery,
         prioritize_gateway_spawn=critical_army_shortage and bool(train_gateway),
     )
