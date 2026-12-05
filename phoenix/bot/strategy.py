@@ -164,20 +164,7 @@ class StrategyMixin:
         )
         has_charge = UpgradeId.CHARGE in self.state.upgrades
         ground = armored + light
-        enemy_lurkers = len(enemy_dict[UnitID.LURKERMP]) + len(
-            enemy_dict[UnitID.LURKERMPBURROWED]
-        )
-        if (
-            capital_air >= 6.0
-            or (
-                len(self.townhalls) >= 3
-                and (enemy_lurkers >= 3 or (enemy_lurkers >= 2 and self.time >= 540.0))
-            )
-            or any(
-                s.type_id in (UnitID.FUSIONCORE, UnitID.FLEETBEACON)
-                for s in self.enemy_structures
-            )
-        ):
+        if self._needs_capital_air_transition(enemy_dict, capital_air):
             self._seen_capital_air = True
         if self._seen_capital_air or voidray_supply >= 12.0:
             return (
@@ -270,9 +257,11 @@ class StrategyMixin:
             return False
         if (
             self.enemy_race == Race.Terran
-            and self.time >= 270.0
             and len(self.townhalls) >= 2
-            and light >= 4.0
+            and (
+                (self.time >= 270.0 and light >= 4.0)
+                or (self.time >= 330.0 and armored >= 6.0)
+            )
         ):
             return True
         return (
@@ -280,6 +269,33 @@ class StrategyMixin:
             and self.time >= 310.0
             and len(self.townhalls) >= 3
             and (light >= 5.0 or armored >= 8.0)
+        )
+
+    def _needs_capital_air_transition(
+        self, enemy_dict: dict, capital_air: float
+    ) -> bool:
+        """True when capital air, Swarm Hosts, or mass Lurkers warrant Stargate/Tempest."""
+        lurkers = len(enemy_dict[UnitID.LURKERMP]) + len(
+            enemy_dict[UnitID.LURKERMPBURROWED]
+        )
+        swarmhosts = len(enemy_dict[UnitID.SWARMHOSTMP]) + len(
+            enemy_dict[UnitID.SWARMHOSTBURROWEDMP]
+        )
+        locusts = len(enemy_dict[UnitID.LOCUSTMP]) + len(
+            enemy_dict[UnitID.LOCUSTMPFLYING]
+        )
+        return (
+            capital_air >= 6.0
+            or swarmhosts >= 1
+            or locusts >= 4
+            or (
+                len(self.townhalls) >= 3
+                and (lurkers >= 3 or (lurkers >= 2 and self.time >= 540.0))
+            )
+            or any(
+                s.type_id in (UnitID.FUSIONCORE, UnitID.FLEETBEACON)
+                for s in self.enemy_structures
+            )
         )
 
     def _ground_engage_pos(

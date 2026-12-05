@@ -1143,6 +1143,58 @@ class MacroMixin:
         ):
             macro_plan.add(GasBuildingController(to_count=gas_cap))
 
+    def _plan_anti_harass_cannons(
+        self,
+        macro_plan: MacroPlan,
+        prod_base: Point2,
+        army_supply: float,
+        reserve_m: int,
+        free_m: int,
+    ) -> tuple[int, int]:
+        """Prioritize anti-harass Forge & mineral-line Photon Cannons ahead of gateway spawns."""
+        enemy_dict = self.mediator.get_enemy_army_dict
+        want_harass = any(
+            enemy_dict[uid]
+            for uid in (
+                UnitID.BANSHEE,
+                UnitID.ORACLE,
+                UnitID.DARKTEMPLAR,
+                UnitID.MUTALISK,
+            )
+        ) or any(
+            s.type_id in (UnitID.STARPORTTECHLAB, UnitID.DARKSHRINE)
+            for s in self.enemy_structures
+        )
+        ready_ths = self.townhalls.ready
+        if not (want_harass and len(ready_ths) >= 2 and army_supply >= 8.0):
+            return reserve_m, free_m
+        if self._can_queue_unique(UnitID.FORGE):
+            self._queue_structure(
+                macro_plan, prod_base, UnitID.FORGE, to_count=1, production=False
+            )
+            reserve_m = max(reserve_m, 150)
+            return reserve_m, self.minerals - reserve_m
+        if (
+            not self.structures(UnitID.FORGE).ready
+            or self.already_pending(UnitID.PHOTONCANNON)
+            or self.not_started_but_in_building_tracker(UnitID.PHOTONCANNON)
+        ):
+            return reserve_m, free_m
+        target_per_base = 2 if (len(ready_ths) >= 3 and self.minerals >= 350) else 1
+        cannons = self.structures(UnitID.PHOTONCANNON)
+        for th in ready_ths:
+            if cannons.closer_than(11.5, th).amount < target_per_base:
+                self._queue_structure(
+                    macro_plan,
+                    th.position,
+                    UnitID.PHOTONCANNON,
+                    closest_to=th.position,
+                    production=False,
+                )
+                reserve_m = max(reserve_m, 150)
+                return reserve_m, self.minerals - reserve_m
+        return reserve_m, free_m
+
     def _plan_standard_macro(
         self,
         macro_plan: MacroPlan,
@@ -1178,6 +1230,9 @@ class MacroMixin:
             two_base_hold,
             reserve_m,
             reserve_g,
+        )
+        reserve_m, free_m = self._plan_anti_harass_cannons(
+            macro_plan, prod_base, army_supply, reserve_m, free_m
         )
         self._plan_gateway_spawns_and_scaling(
             macro_plan,

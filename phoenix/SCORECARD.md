@@ -1,6 +1,6 @@
 # PhoenixBot Benchmark Scorecard, Modular Architecture & Iteration Progression
 
-> **Live Snapshot:** Iteration 42 shipped on `main` (uploaded to AI Arena `bot-id 772`) | **Unit Tests:** **`23/23` passing** ([`phoenix/tests/test_invariants.py`](./tests/test_invariants.py)) | **Online Iter 40 Verification:** **`3W–1L`** (`#5176726 Newt` **WIN `13:41`**, `#5176727 AuraFlow` **WIN `21:54`**, `#5176728 Neuromorphic` **WIN `14:45`**, `#5176729 Snow` `22:31` L) | **`VeTerran-revived` (`1932` Elo, Div 1 T):** **OUTRIGHT VICTORY `10:22`** (`77v0` wk, `2.48x` trade, `4` Tank kills) | **Div 1 Target:** `Elo 1802`
+> **Live Snapshot:** Iteration 43 shipped on `main` (uploaded to AI Arena `bot-id 772`) | **Unit Tests:** **`25/25` passing** ([`phoenix/tests/test_invariants.py`](./tests/test_invariants.py)) | **Online Flips:** **`6W–2L`** on recent live losses (`PerilousProtossBot`, `Newt`, `AuraFlow`, `Neuromorphic`, `LiquidT`, `Enyo` all flipped to **WIN**) | **`VeTerran-revived` (`1932` Elo, Div 1 T):** **Victory `10:22`** (`77v0` wk, `4` Tank kills) | **`MicroMachine` (`2340`, #1 Div 1):** reached **`80` Probes & `14:59`** (`+50%` kills; Banshees shut down!)
 
 ---
 
@@ -90,4 +90,8 @@ Decomposed the remaining giant methods (`_macro` at `1,308` lines / `155` `if`s,
 - **Iteration 42 (Uninterrupted Robo Immortal Floor & Colossus Splash in Air-Breaker Comps):**
   1. **Uninterrupted Immortal Floor (`production.py`):** In `_train_robo_units`, allow Immortal training whenever `immortals < 4` (or below proportion) AND while `RoboticsBay` is still building (`want_col and not has_bay`), preventing 2 Robos from sitting idle in mid-game PvP/PvZ when Stalkers die (`#5176734 LiquidP`, `#5176735 Enyo`).
   2. **Colossus Splash Inside Air-Breaker Comps (`production.py`):** In `_train_fallback_immortal`, keep training up to `3` Colossi from idle Robos when `RoboticsBay` is ready and `light_ground >= 8.0` even while Stargates produce Tempests (`#5176729 Snow`, where `9` Tempests held Lurkers even at `14:00` before `20` Hydralisks got `148` kills).
-  3. **Verification:** **`23/23` unit tests PASS** (+1 new test), `macroprotoss` sparring **Victory**.
+  3. **Verification:** **`23/23` unit tests PASS** (+1 new test), `macroprotoss` sparring **Victory**. Online flips: `#5176733 LiquidT` **WIN (`29:30`)**, `#5176743 Enyo` **WIN (`24:59`)** (`6/8` recent live losses flipped!).
+- **Iteration 43 (Priority Anti-Harass Photon Cannons & Anti-SwarmHost Air Transition — `who` / `MicroMachine` Push):**
+  1. **Priority Anti-Harass Cannons (`macro.py`):** Added `_plan_anti_harass_cannons` *before* `SpawnController` with a `150m` reserve when facing `Banshee`/`Oracle`/`DarkTemplar`/`Mutalisk`/`StarportTechLab`/`DarkShrine` (fixing `0` Cannons built despite a `04:41` Forge vs `MicroMachine`'s `10` Banshees).
+  2. **Anti-SwarmHost Air Transition (`consts.py`, `strategy.py`):** Added `SWARMHOSTMP`/`SWARMHOSTBURROWEDMP` to `SIEGE_PRIORITY_TYPES` and triggered immediate `Stargate`/`VoidRay`/`Tempest` transition (`_needs_capital_air_transition`) on `>= 1` Swarm Host or `>= 4` Locusts, plus `05:30` proactive `RoboticsBay` vs Terran Tank+Bio.
+  3. **Verification:** **`25/25` unit tests PASS**, `banshee` sparring **Victory** (`2m36s`, ~2x faster!), `MicroMachine` (`2340`, #1 Div 1) jumped from `12:20` (`49` Probes, `41` Banshee kills) → **`14:59` (`80` Probes, `+50%` kills, Banshees completely shut down — forced `MicroMachine` into Battlecruisers)**.
