@@ -205,6 +205,13 @@ tasks:
     status: done
     result: "Gate 1 72/72 OK; rebuilt & uploaded to bot 1529"
 
+  - id: ARCH-LIGHTMELEE-DEFENSE-L032
+    owner_file: archon/bot/strategy.py
+    benchmark: "archon/verify.py --gate 1"
+    goal: "Suppress defensive RoboticsFacility against pure light-melee floods (saycheese 5-Gate Zealots / 12-Pool Lings) unless cloak/air scouted, and counter PvP pure Zealot rushes with ranged Adepts + kiting Stalkers (L032)."
+    status: done
+    result: "Gate 1 73/73 OK; rebuilt & uploaded to bot 1529"
+
 
 
 

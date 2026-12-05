@@ -124,16 +124,23 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     )
     air_threat_high = intel.threat.air_share >= 0.30 and not terran_pure_bio_support_air
     if one_base_defense:
-        # L010 / L025: Allow 1 defensive Robo + Observer when cloak/lurker/air tech is scouted
-        # or gas is banked past 03:20 so 1-base Banshee/DT/Stalker rushes never catch us blind.
+        # L010 / L025 / L032: Allow 1 defensive Robo + Observer when cloak/lurker/air tech is scouted
+        # or gas is banked against non-light-melee rushes (e.g. 1-base Stalkers). Against pure light-melee
+        # floods (5-Gate Zealots / 12-Pool Lings), spend 100% on Gateways + Batteries + Adepts/Stalkers.
+        pure_light_melee_rush = ling_flood_defense or (
+            intel.threat.light_ground >= 0.70
+            and intel.threat.armored_ground < 0.15
+            and intel.home_threat_value >= 350.0
+            and t < 300.0
+        )
         want_defensive_robo = (
             intel.seen_cloak_or_burrow
             or intel.seen_lurker
             or intel.seen_air_combat
             or intel.seen_mass_air
             or snap.robos >= 1
-            or (snap.vespene >= 200 and snap.gateways >= 3)
-            or (t >= 200.0 and snap.vespene >= 150 and snap.gateways >= 2 and not ling_flood_defense)
+            or (snap.vespene >= 200 and snap.gateways >= 3 and not pure_light_melee_rush)
+            or (t >= 200.0 and snap.vespene >= 150 and snap.gateways >= 2 and not pure_light_melee_rush)
         )
         target_robos = 1 if want_defensive_robo else 0
         target_stargates = 1 if (mass_air or intel.seen_tempest or air_threat_high) else 0
@@ -341,6 +348,18 @@ def _choose_composition(
                 weights = {
                     UnitID.ZEALOT: 1.0,
                 }
+        elif (
+            intel.race == "Protoss"
+            and intel.threat.light_ground >= 0.70
+            and intel.threat.armored_ground < 0.15
+            and snap.has_cyber
+        ):
+            # L032 (saycheese): Ranged Adepts (22 dmg vs Light) + kiting Stalkers shred pure Zealot rushes.
+            weights = {
+                UnitID.ADEPT: 0.45,
+                UnitID.STALKER: 0.35,
+                UnitID.ZEALOT: 0.20,
+            }
         elif snap.robos > 0:
             weights = {
                 UnitID.STALKER: 0.52,
