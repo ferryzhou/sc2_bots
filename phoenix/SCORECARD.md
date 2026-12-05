@@ -1,6 +1,22 @@
 # PhoenixBot Benchmark Scorecard, Modular Architecture & Iteration Progression
 
-> **Live Snapshot:** Iteration 45 shipped on `main` (uploaded to AI Arena `bot-id 772`) | **Unit Tests:** **`28/28` passing** ([`phoenix/tests/test_invariants.py`](./tests/test_invariants.py)) | **Online Season 2 (Comp 38):** **Division 5**, **Elo `1681`** (`112W–89L–3T`, `54.90%` WR, `0` crashes) | **`who` (Div 1/2 R, `1796`):** **`2W–1L` online** (`#5176841` **WIN `04:26`**, `#5176844` **WIN `14:00`**) | **`VeTerran-revived` (`1932`, Div 1 T):** **Victory `10:22`** (Iter 41) / `19,750` killed (Iter 45) | **Benchmark Policy:** Downloadable arena bots + unit tests + occasional online match requests (no weak sparring bots)
+> **Standing Rules:** Benchmark locally **only against downloadable AI Arena bots** with **`2400s` timeout** (+ pure-Python invariant unit tests and occasional online match requests; no weak sparring bots). Preserve one permanent snapshot row per iteration below.
+
+## 0. Iteration Snapshots (Iter 35 → Iter 45)
+
+| Iter | PR / Commit | Unit Tests | Live Ladder (Comp 38) | Key Downloadable / Online Benchmarks | Headline Change |
+|---|---|---|---|---|---|
+| **35** | [#146](https://github.com/ferryzhou/sc2_bots/pull/146) (`9102cc4`) | — | Div 5, `1637` | `ArchonBot` **W `13:18`**, `mini-puck` **W `11:52`**, `SmoothBrain` **W `08:34`**, `12PoolBot` **W `09:29`** | Full 10-module / 114-fn refactor + unarmed enemy Observer cloak-latch fix |
+| **36** | [#151](https://github.com/ferryzhou/sc2_bots/pull/151) (`d3487e2`) | `11/11` | Div 5, `1644` (`3W–2L`) | `ArchonBot` **W `11:05`** (`3.16x`), `Mulebot` **W `07:15`**, `VeTerran-revived` `82v1` wk (`3` Colossi) | Gas throttling, Colossus `supply_left<6` deadlock fix, Twilight/Forge unstarvation |
+| **37** | [#152](https://github.com/ferryzhou/sc2_bots/pull/152) (`202c206`) | `14/14` | Div 5, `1640` | `ArchonBot` **W `10:49`** (`3.21x`); online `saycheese` **W `11:26`**, `Pigeon` **W `22:47`** | `overwhelming_lead` / `dominant_push`, 3-unit cleanup scouts, staged 2-base hold workers |
+| **38** | [#153](https://github.com/ferryzhou/sc2_bots/pull/153) (`27902dc`) | `15/15` | Div 6→5, `1632` (`2W–0L`) | Online `ZerglingZwickel` **W**, `Zummok` **W** | Fixed `OneBaseDefense` `01:19–03:15` watchdog deadlock |
+| **39** | [#154](https://github.com/ferryzhou/sc2_bots/pull/154) (`2d72de1`) | `18/18` | Div 5, `1652` (`15W–8L` last 23) | Online `PerilousProtossBot` **W `12:58`**, `Pigeon` **W `25:38`** | Pre-CyberCore emergency Zealots, dedicated lead Observer escort, late Banshee AA + 2 Cannons/base |
+| **40** | [#158](https://github.com/ferryzhou/sc2_bots/pull/158) (`119c21d`) | `21/21` | Div 5, `1660` | Online `Newt` **W `13:41`**, `AuraFlow` **W `21:54`**, `Neuromorphic` **W `14:45`** | Early Marauder `ZEALOT_IMMORTAL_COMP` + immediate Robo, proactive `04:30`/`05:10` Colossus, anti-Lurker air |
+| **41** | [#160](https://github.com/ferryzhou/sc2_bots/pull/160) (`d43a49f`) | `22/22` | Div 5, `1660` | **`VeTerran-revived` (`1932`, Div 1) W `10:22`** (`77v0` wk, `4` Tank kills); online `LiquidT` **W `29:30`** | Unlocked 0-gas Chargelot frontline (`free_m >= 100`), earlier nat rescout (`170s`/`195s`) |
+| **42** | [#161](https://github.com/ferryzhou/sc2_bots/pull/161) (`4d2f42c`) | `23/23` | Div 5, `1660` | Online `Enyo` **W `24:59`** (`6/8` recent live losses flipped!) | Uninterrupted Robo Immortal floor (`< 4`) + Colossus splash inside air-breaker comps |
+| **43** | [#163](https://github.com/ferryzhou/sc2_bots/pull/163) (`4402626`) | `25/25` | Div 5, `1670` | `MicroMachine` (`2340`, #1 Div 1) `14:59` (`80` Probes, `+50%` kills, Banshees shut down) | Priority `_plan_anti_harass_cannons` before `SpawnController`, anti-SwarmHost air transition |
+| **44** | [#164](https://github.com/ferryzhou/sc2_bots/pull/164) (`4333222`) | `27/27` | Div 5, **`1681`** (`54.90%` WR, `0` crashes) | **`who` (`1796`, Div 1/2) `2W–1L` online** (`W 04:26`, `W 14:00`); `MicroMachine` **`8,450` killed (`+93%`)** | Capped Shield Batteries/Cannons (saved `1,500+` m), fixed Stargate/Tempest `supply_left < 5` deadlock |
+| **45** | [#166](https://github.com/ferryzhou/sc2_bots/pull/166) (`daf733e`) | **`28/28`** | Div 5, **`1681`** (`112W–89L–3T`) | **`12PoolBot` (`1821`, Div 1) W `07:15`** (`3.94x` trade); `VeTerran-revived` `19,750` killed (`+85%`) | Army-scaled `_serious_home_threat`, `35%` harass split, removed premature Tank+Banshee air-lock |
 
 ---
 
