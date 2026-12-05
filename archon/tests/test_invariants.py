@@ -614,7 +614,7 @@ class PropertyMatrixTests(unittest.TestCase):
             ThreatProfile(light_ground=0.45, armored_ground=0.45, long_range_siege=0.10),
         ]
         banks = [(200, 100), (200, 650), (750, 50)]
-        anti_air_units = {UnitID.STALKER, UnitID.VOIDRAY, UnitID.HIGHTEMPLAR, UnitID.TEMPEST, UnitID.CARRIER}
+        anti_air_units = {UnitID.STALKER, UnitID.PHOENIX, UnitID.VOIDRAY, UnitID.HIGHTEMPLAR, UnitID.TEMPEST, UnitID.CARRIER}
 
         checked = 0
         for race in ("Protoss", "Terran", "Zerg"):
@@ -732,7 +732,13 @@ class PropertyMatrixTests(unittest.TestCase):
             intel,
         )
         self.assertGreaterEqual(plan.target_stargates, 2)
-        self.assertGreater(plan.composition.get(UnitID.STALKER, 0.0) + plan.composition.get(UnitID.VOIDRAY, 0.0) + plan.composition.get(UnitID.HIGHTEMPLAR, 0.0), 0.65)
+        self.assertGreater(
+            plan.composition.get(UnitID.STALKER, 0.0)
+            + plan.composition.get(UnitID.PHOENIX, 0.0)
+            + plan.composition.get(UnitID.VOIDRAY, 0.0)
+            + plan.composition.get(UnitID.HIGHTEMPLAR, 0.0),
+            0.65,
+        )
 
     def test_l022_hightemplar_omitted_when_gas_low_or_archons_capped(self):
         """Lesson L022 (LoveBuzz / yenniku / LFUX): omit HighTemplar when vespene < 150 or Archons capped so SpawnController never deadlocks."""

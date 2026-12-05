@@ -191,6 +191,13 @@ tasks:
     status: done
     result: "Gate 1 68/68 OK; beat Div 3 Clicadinha (1731) Victory 531.4s; Online Elo 1666 (59W-41L, +26 Elo ahead of lishimin 1640); launching --timeout 2400 sweep of remaining 6 bots"
 
+  - id: ARCH-PHOENIX-TERRANAIR-L030
+    owner_file: archon/bot/skills/phoenix.py
+    benchmark: "archon/verify.py --gate 1 && harness/measure_strength.py --bot archon --opponents who,MicroMachine --timeout 2400"
+    goal: "Fix Terran Bio+Multi-Starport/Banshee blindspot (remove seen_bio block on 2+ Starports and light_air while preserving L004 vs Medivac+Viking) and add PHOENIX to COUNTER_MATRIX + isolated PhoenixSkill (L030)."
+    status: done
+    result: "Gate 1 71/71 OK (1.12s, AST isolated); rebuilt & uploaded to bot 1529"
+
 
 
 

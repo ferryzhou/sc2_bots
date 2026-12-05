@@ -791,6 +791,99 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
         self.assertFalse(d.allow_gateway_build, "Gate #3 must wait until >=4 combat units or >=250m on 1 base")
         self.assertTrue(d.train_gateway, "Idle Gateway must train defender immediately")
 
+    def test_l030_terran_bio_plus_banshees_triggers_stargates_and_phoenixes(self) -> None:
+        """L030 (MicroMachine / who): Terran Bio + Banshees / multi-Starport must build Stargates + Phoenixes."""
+        snap = MacroSnapshot(
+            time=380.0,
+            minerals=420,
+            vespene=380,
+            supply_used=96,
+            supply_cap=116,
+            supply_left=20,
+            workers=42,
+            bases=2,
+            pending_bases=1,
+            gateways=6,
+            robos=1,
+            stargates=2,
+            forges=1,
+            has_cyber=True,
+            has_twilight=True,
+            has_robo_bay=False,
+            has_templar=False,
+            opening_complete=True,
+            army_supply=52.0,
+            army_value=2400.0,
+            unit_counts={UnitID.STALKER: 12, UnitID.ZEALOT: 8, UnitID.OBSERVER: 1},
+        )
+        intel = EnemyRead(
+            race="Terran",
+            seen_bases=2,
+            seen_bio=True,
+            seen_air_combat=True,
+            seen_mass_air=True,
+            seen_cloak_or_burrow=True,
+            threat=ThreatProfile(light_ground=0.35, light_air=0.45, armored_ground=0.20),
+        )
+        from bot.strategy import compute_plan
+
+        plan = compute_plan(snap, intel)
+        self.assertGreaterEqual(plan.target_stargates, 2, "Must build 2+ Stargates vs Terran Bio+Banshee")
+        self.assertGreaterEqual(plan.want_observers, 2, "Must maintain 2+ Observers vs Cloaked Banshees")
+        self.assertIn(UnitID.PHOENIX, plan.composition, "Must include Phoenixes vs light_air Banshees")
+        self.assertGreater(
+            plan.composition[UnitID.PHOENIX],
+            plan.composition.get(UnitID.VOIDRAY, 0.0),
+            "Phoenix must outrank VoidRay against light_air Banshees",
+        )
+
+    def test_l030_l004_preserved_terran_bio_medivac_viking_zero_stargates(self) -> None:
+        """L004 non-regression: standard Terran Bio + Medivac + Viking (no combat air) keeps target_stargates == 0."""
+        snap = MacroSnapshot(
+            time=400.0,
+            minerals=350,
+            vespene=220,
+            supply_used=100,
+            supply_cap=120,
+            supply_left=20,
+            workers=44,
+            bases=3,
+            pending_bases=0,
+            gateways=7,
+            robos=1,
+            stargates=0,
+            forges=1,
+            has_cyber=True,
+            has_twilight=True,
+            has_robo_bay=True,
+            has_templar=False,
+            opening_complete=True,
+            army_supply=56.0,
+            army_value=2800.0,
+            unit_counts={UnitID.STALKER: 12, UnitID.ZEALOT: 10, UnitID.COLOSSUS: 2},
+        )
+        intel = EnemyRead(
+            race="Terran",
+            seen_bases=2,
+            seen_bio=True,
+            seen_air_combat=True,
+            seen_mass_air=False,
+            threat=ThreatProfile(light_ground=0.70, armored_ground=0.30, light_air=0.0, armored_air=0.0),
+        )
+        from bot.strategy import compute_plan
+
+        plan = compute_plan(snap, intel)
+        self.assertEqual(plan.target_stargates, 0, "L004: standard Terran Bio+Medivac+Viking must NOT build Stargates")
+        self.assertNotIn(UnitID.PHOENIX, plan.composition)
+
+    def test_l030_phoenix_skill_registered(self) -> None:
+        """PhoenixSkill must be registered in build_skill_registry for UnitID.PHOENIX."""
+        from bot.skills.registry import build_skill_registry
+
+        by_unit, by_name = build_skill_registry()
+        self.assertIn(UnitID.PHOENIX, by_unit)
+        self.assertIn("phoenix", by_name)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -113,10 +113,16 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         and (pvz_wants_robo_bay or non_zerg_wants_robo_bay)
     )
 
-    air_threat_high = (
-        intel.threat.air_share >= 0.30
-        and not (intel.race == "Terran" and intel.seen_bio and intel.threat.armored_air < 0.25)
+    # L004 + L030: Suppress Stargate pivot vs standard Terran Bio+Medivac+Viking
+    # (light_air == 0 and armored_air == 0), but ALWAYS build Stargates when Terran
+    # commits to combat air (Banshees -> light_air, BCs -> armored_air).
+    terran_pure_bio_support_air = (
+        intel.race == "Terran"
+        and intel.seen_bio
+        and intel.threat.armored_air < 0.20
+        and intel.threat.light_air < 0.15
     )
+    air_threat_high = intel.threat.air_share >= 0.30 and not terran_pure_bio_support_air
     if one_base_defense:
         # L010 / L025: Allow 1 defensive Robo + Observer when cloak/lurker/air tech is scouted
         # or gas is banked past 03:20 so 1-base Banshee/DT/Stalker rushes never catch us blind.
@@ -149,9 +155,10 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         target_robos = 1 if (total_bases >= 2 or t >= robo_time or intel.seen_cloak_or_burrow) else 0
         if total_bases >= 3 and (want_robo_bay or snap.vespene >= 400 or intel.race == "Protoss"):
             target_robos = 2
-        # Never build Stargate/VoidRays into Terran bio+Medivac+Viking (Lesson L004)
+        # Never build Stargate/VoidRays into Terran bio+Medivac+Viking (L004),
+        # but DO build Stargate when Terran builds combat air like Banshees or BCs (L030).
         target_stargates = (
-            1 if (intel.seen_air_combat and total_bases >= 2 and not (intel.race == "Terran" and intel.seen_bio)) else 0
+            1 if (intel.seen_air_combat and total_bases >= 2 and not terran_pure_bio_support_air) else 0
         )
 
     target_forges = 0
@@ -355,12 +362,20 @@ def _choose_composition(
             UnitID.ZEALOT: 0.08,
         }
     elif intel.seen_mass_air or intel.seen_tempest:
-        # L003 / L020: Blink Stalkers + Void Rays dive Tempests/air without feeding Colossi
-        weights = {
-            UnitID.STALKER: 0.50,
-            UnitID.VOIDRAY: 0.40,
-            UnitID.ZEALOT: 0.10,
-        }
+        # L003 / L020 / L030: Phoenixes shred light air (Banshees/Mutas/Oracles/Ravens),
+        # while Void Rays + Blink Stalkers crush armored air (Void Rays/BCs/Tempests/Carriers).
+        if intel.threat.light_air >= 0.20 and intel.threat.light_air >= intel.threat.armored_air:
+            weights = {
+                UnitID.STALKER: 0.45,
+                UnitID.PHOENIX: 0.40,
+                UnitID.ZEALOT: 0.15,
+            }
+        else:
+            weights = {
+                UnitID.STALKER: 0.50,
+                UnitID.VOIDRAY: 0.40,
+                UnitID.ZEALOT: 0.10,
+            }
     elif mass_roach:
         # L007: Heavy Immortal focus vs pure armored Roaches (no Colossi)
         weights = {
@@ -448,8 +463,19 @@ def _choose_composition(
 
     if intel.seen_air_combat and not intel.seen_mass_air and not skytoss_needed and not one_base_defense:
         weights[UnitID.STALKER] = weights.get(UnitID.STALKER, 0.0) + 0.14
-        if not (intel.race == "Terran" and intel.seen_bio):
-            weights[UnitID.VOIDRAY] = weights.get(UnitID.VOIDRAY, 0.0) + 0.14
+        terran_pure_bio_support = (
+            intel.race == "Terran"
+            and intel.seen_bio
+            and intel.threat.armored_air < 0.20
+            and intel.threat.light_air < 0.15
+        )
+        if not terran_pure_bio_support:
+            air_counter = (
+                UnitID.PHOENIX
+                if (intel.threat.light_air >= 0.15 and intel.threat.light_air >= intel.threat.armored_air)
+                else UnitID.VOIDRAY
+            )
+            weights[air_counter] = weights.get(air_counter, 0.0) + 0.14
         weights[UnitID.ZEALOT] = max(0.08, weights.get(UnitID.ZEALOT, 0.0) - 0.10)
 
     # Generic ThreatProfile x COUNTER_MATRIX blend (adapts smoothly to mixed/unseen enemy comps)
@@ -474,7 +500,12 @@ def _choose_composition(
             air_unit = UnitID.TEMPEST if snap.fleet_beacons > 0 else UnitID.VOIDRAY
             weights[air_unit] = weights.get(air_unit, 0.0) + 0.15
         elif snap.stargates > 0:
-            weights[UnitID.VOIDRAY] = weights.get(UnitID.VOIDRAY, 0.0) + 0.15
+            air_unit = (
+                UnitID.PHOENIX
+                if (intel.threat.light_air >= 0.20 and intel.threat.light_air >= intel.threat.armored_air)
+                else UnitID.VOIDRAY
+            )
+            weights[air_unit] = weights.get(air_unit, 0.0) + 0.15
         elif want_robo_bay and snap.has_robo_bay:
             weights[UnitID.COLOSSUS] = weights.get(UnitID.COLOSSUS, 0.0) + 0.15
     elif snap.minerals >= 600 and snap.vespene < 100:
