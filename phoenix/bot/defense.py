@@ -517,8 +517,8 @@ class DefenseMixin:
         if not (
             self._commenced_attack
             and not self._emergency
-            and forces_supply >= 36.0
-            and local_home_supply <= max(8.0, 0.22 * forces_supply)
+            and forces_supply >= 32.0
+            and local_home_supply <= max(10.0, 0.35 * forces_supply)
         ):
             return None
         need_aa = any(u.is_flying for u in local_home)
