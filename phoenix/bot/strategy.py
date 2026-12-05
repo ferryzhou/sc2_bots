@@ -9,6 +9,7 @@ from ares.consts import (
     WORKER_TYPES,
 )
 from cython_extensions import cy_closest_to
+from sc2.data import Race
 from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.ids.upgrade_id import UpgradeId
@@ -163,9 +164,19 @@ class StrategyMixin:
         )
         has_charge = UpgradeId.CHARGE in self.state.upgrades
         ground = armored + light
-        if capital_air >= 6.0 or any(
-            s.type_id in (UnitID.FUSIONCORE, UnitID.FLEETBEACON)
-            for s in self.enemy_structures
+        enemy_lurkers = len(enemy_dict[UnitID.LURKERMP]) + len(
+            enemy_dict[UnitID.LURKERMPBURROWED]
+        )
+        if (
+            capital_air >= 6.0
+            or (
+                len(self.townhalls) >= 3
+                and (enemy_lurkers >= 3 or (enemy_lurkers >= 2 and self.time >= 540.0))
+            )
+            or any(
+                s.type_id in (UnitID.FUSIONCORE, UnitID.FLEETBEACON)
+                for s in self.enemy_structures
+            )
         ):
             self._seen_capital_air = True
         if self._seen_capital_air or voidray_supply >= 12.0:
@@ -201,7 +212,8 @@ class StrategyMixin:
         enemy_colossi = len(enemy_dict[UnitID.COLOSSUS])
         enemy_archons = len(enemy_dict[UnitID.ARCHON])
         low_air = air < 6.0 and enemy_colossi < 2 and enemy_archons < 2
-        want_splash_colossus = (
+        proactive_colossus = self._proactive_colossus_timing(armored, light)
+        want_splash_colossus = proactive_colossus or (
             self.time >= 420.0
             and len(self.townhalls.ready) >= 3
             and self._unit_total(UnitID.IMMORTAL) >= 4
@@ -230,6 +242,8 @@ class StrategyMixin:
                 if low_air
                 else CHARGELOT_COLOSSUS_COMP
             )
+        if proactive_colossus:
+            return CHARGELOT_MIXED_COMP if has_charge else MIXED_ROBO_COMP
         if enemy_archons >= 2:
             if want_splash_colossus:
                 return CHARGELOT_MIXED_COMP if has_charge else MIXED_ROBO_COMP
@@ -249,6 +263,24 @@ class StrategyMixin:
                 return CHARGELOT_LATE_COMP if has_charge else LATE_COMP
             return CHARGELOT_IMMORTAL_COMP if has_charge else IMMORTAL_COMP
         return ARMY_COMP
+
+    def _proactive_colossus_timing(self, armored: float, light: float) -> bool:
+        """Start RoboticsBay/Colossus early vs PvT Bio and 3-base PvZ."""
+        if not self.structures(UnitID.ROBOTICSFACILITY).ready:
+            return False
+        if (
+            self.enemy_race == Race.Terran
+            and self.time >= 270.0
+            and len(self.townhalls) >= 2
+            and light >= 4.0
+        ):
+            return True
+        return (
+            self.enemy_race == Race.Zerg
+            and self.time >= 310.0
+            and len(self.townhalls) >= 3
+            and (light >= 5.0 or armored >= 8.0)
+        )
 
     def _ground_engage_pos(
         self, flyer_pos: Point2, ref_pos: Point2, max_range: float = 6.8

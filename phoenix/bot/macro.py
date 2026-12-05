@@ -28,6 +28,7 @@ from bot.consts import (
     EMERGENCY_COMP,
     IMMORTAL_COMP,
     UPGRADES_AFTER,
+    ZEALOT_IMMORTAL_COMP,
 )
 
 ZEALOT_DUMP_COMP: dict[UnitID, dict] = {
@@ -112,9 +113,11 @@ class MacroMixin:
             and bool(self.structures(UnitID.GATEWAY).ready)
         ):
             return ZEALOT_DUMP_COMP
+        if enemy_marauders >= 1 and self.time < 300.0 and emerg_air < 4.0:
+            return ZEALOT_IMMORTAL_COMP
         prefer_stalker = (
-            (self._defense_opening and enemy_marauders < 2)
-            or (self.enemy_race == Race.Terran and enemy_marauders < 2)
+            (self._defense_opening and enemy_marauders == 0)
+            or (self.enemy_race == Race.Terran and enemy_marauders == 0)
             or (
                 self.structures(UnitID.CYBERNETICSCORE).ready
                 and (
@@ -142,8 +145,24 @@ class MacroMixin:
             and not self.structures(UnitID.ROBOTICSFACILITY)
         ):
             return False
+        enemy_dict = self.mediator.get_enemy_army_dict
+        early_marauder_threat = (
+            len(enemy_dict[UnitID.MARAUDER]) >= 1
+            or (
+                self.time < 210.0
+                and any(
+                    s.type_id == UnitID.BARRACKSTECHLAB
+                    for s in self.enemy_structures
+                )
+            )
+        )
         return (
             (self.time >= 180.0 and gates_total >= 4 and emerg_army_supply >= 8.0)
+            or (
+                early_marauder_threat
+                and emerg_army_supply >= 2.0
+                and self.vespene >= 100
+            )
             or (
                 gates_total >= 2
                 and emerg_army_supply >= 10.0
