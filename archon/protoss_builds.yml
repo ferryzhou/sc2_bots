@@ -1,5 +1,6 @@
 # ArchonBot opening builds, executed by the ares build runner.
-# Once the opening finishes, bot/strategy.py + bot/macro.py take over cleanly.
+# Once the opening finishes (or immediately if Intel detects early rush -> Posture.HOLD/DEFEND),
+# bot/strategy.py + bot/allocator.py + bot/macro.py take over cleanly.
 
 UseData: True
 BuildSelection: WinrateBased
@@ -9,57 +10,41 @@ BuildChoices:
     test_123:
         BotName: Test
         Cycle:
-            - SafeExpand
             - GateExpand
 
     Protoss:
         BotName: ProtossRace
         Cycle:
-            - SafeExpand
+            - GateExpand
 
     Terran:
         BotName: TerranRace
         Cycle:
             - GateExpand
-            - SafeExpand
 
     Zerg:
         BotName: ZergRace
         Cycle:
-            - SafeExpand
+            - GateExpand
 
     Random:
         BotName: RandomRace
         Cycle:
-            - SafeExpand
+            - GateExpand
 
 Builds:
-    # Units-first ramp-wall expand: safe vs early aggression, natural by ~3:30.
-    SafeExpand:
-        ConstantWorkerProductionTill: 44
-        OpeningBuildOrder:
-            - 14 pylon @ ramp
-            - 15 gateway @ ramp
-            - 15 worker_scout
-            - 16 gas
-            - 19 core @ ramp
-            - 19 zealot
-            - 22 pylon
-            - 22 gateway
-            - 23 zealot
-            - 27 expand
-            - 27 gas
-
-    # Economic 1-gate natural expand (~2:15 Nexus) for macro matchups.
+    # L034: Standard 1-Gate Fast Expand (~01:45-01:55 Natural Nexus, -75s faster than SafeExpand).
+    # 16 worker_scout arrives ~01:15 (before 20 expand); any scouted 12-Pool / 1-base rush
+    # immediately aborts build_order_runner via Posture.HOLD/DEFEND in main.py.
     GateExpand:
         ConstantWorkerProductionTill: 44
         OpeningBuildOrder:
             - 14 pylon @ ramp
-            - 15 gateway @ ramp
-            - 15 worker_scout
-            - 16 gas
-            - 19 core @ ramp
+            - 16 gateway @ ramp
+            - 16 worker_scout
+            - 17 gas
             - 20 expand
-            - 20 pylon
+            - 20 core @ ramp
             - 21 gas
+            - 22 pylon
             - 22 gateway

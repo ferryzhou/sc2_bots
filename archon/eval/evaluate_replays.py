@@ -29,7 +29,7 @@ ARCHON_DIR = Path(__file__).resolve().parents[1]
 if str(ARCHON_DIR) not in sys.path:
     sys.path.insert(0, str(ARCHON_DIR))
 
-from bot.battle_eval import UNIT_VALUE_BY_NAME, estimate_battle  # noqa: E402
+from bot.battle_eval import FREE_SUMMONS, UNIT_VALUE_BY_NAME, estimate_battle  # noqa: E402
 
 
 class _FakeReplay:
@@ -45,7 +45,10 @@ def _spending_quotient(avg_unspent: float, avg_income_rate: float) -> float:
 
 
 def _unit_val(name: str) -> float:
-    m, g = UNIT_VALUE_BY_NAME.get(name.lower(), (0, 0))
+    low = name.lower()
+    if low in FREE_SUMMONS:
+        return 0.0
+    m, g = UNIT_VALUE_BY_NAME.get(low, (0, 0))
     return float(m + g)
 
 
@@ -61,8 +64,8 @@ def evaluate_replay(path: str, my_pid: int = 1) -> dict:
     income_rates: list[float] = []
     workers_at: dict[int, int] = {}
 
-    # Live combat unit tracking for battle extraction
-    unit_info: dict[int, tuple[int, str]] = {}  # unit_id -> (pid, name)
+    # Live combat unit tracking for battle extraction (track `counted` flag to prevent Init+Done double-counting)
+    unit_info: dict[int, tuple[int, str, bool]] = {}  # unit_id -> (pid, name, counted_in_live)
     live_army: dict[int, Counter] = {1: Counter(), 2: Counter()}
     death_events: list[tuple[int, int, str, float]] = []  # (sec, pid, name, val)
     army_snapshots: list[tuple[int, Counter, Counter]] = []
@@ -76,8 +79,8 @@ def evaluate_replay(path: str, my_pid: int = 1) -> dict:
 
         if n == "UnitBornEvent" and e.control_pid in (1, 2):
             name = e.unit_type_name
-            if name.lower() in UNIT_VALUE_BY_NAME:
-                unit_info[e.unit_id] = (e.control_pid, name)
+            if name.lower() in UNIT_VALUE_BY_NAME and name.lower() not in FREE_SUMMONS:
+                unit_info[e.unit_id] = (e.control_pid, name, True)
                 live_army[e.control_pid][name] += 1
         elif n == "UnitInitEvent" and e.control_pid in (1, 2):
             name = e.unit_type_name
@@ -87,19 +90,19 @@ def evaluate_replay(path: str, my_pid: int = 1) -> dict:
                     milestones.setdefault(f"nexus_{nexus_count + 1}", s)
                 elif name in ("CyberneticsCore", "RoboticsFacility", "RoboticsBay", "TwilightCouncil", "Stargate"):
                     milestones.setdefault(name.lower(), s)
-            if name.lower() in UNIT_VALUE_BY_NAME:
-                unit_info[e.unit_id] = (e.control_pid, name)
+            if name.lower() in UNIT_VALUE_BY_NAME and name.lower() not in FREE_SUMMONS:
+                unit_info[e.unit_id] = (e.control_pid, name, False)
         elif n == "UnitDoneEvent":
             info = unit_info.get(e.unit_id)
-            if info is not None:
-                pid, name = info
-                if name.lower() in UNIT_VALUE_BY_NAME:
-                    live_army[pid][name] += 1
+            if info is not None and not info[2]:
+                pid, name, _ = info
+                unit_info[e.unit_id] = (pid, name, True)
+                live_army[pid][name] += 1
         elif n == "UnitDiedEvent":
             info = unit_info.pop(e.unit_id, None)
             if info is not None:
-                pid, name = info
-                if live_army[pid][name] > 0:
+                pid, name, counted = info
+                if counted and live_army[pid][name] > 0:
                     live_army[pid][name] -= 1
                 val = _unit_val(name)
                 if val > 0:
@@ -117,7 +120,7 @@ def evaluate_replay(path: str, my_pid: int = 1) -> dict:
             army_snapshots.append((s, Counter(live_army[my_pid]), Counter(live_army[3 - my_pid])))
             last_snap_s = s
 
-    # Segment real battles: bursts of combat deaths separated by <= 15s with >= 600 total value lost
+    # Segment real battles: bursts of combat deaths separated by <= 15s with >= 750 total value lost
     battles: list[dict] = []
     if death_events:
         burst = [death_events[0]]
@@ -150,7 +153,7 @@ def _score_battle(burst: list[tuple[int, int, str, float]], snapshots, my_pid: i
     start_s = burst[0][0]
     us_lost = sum(v for _, pid, _, v in burst if pid == my_pid)
     opp_lost = sum(v for _, pid, _, v in burst if pid != my_pid)
-    if us_lost + opp_lost < 600.0 or (us_lost == 0.0 and opp_lost == 0.0):
+    if us_lost + opp_lost < 750.0 or min(us_lost, opp_lost) < 100.0:
         return None
     # Find pre-fight army snapshot right before battle start
     pre_snap = None
