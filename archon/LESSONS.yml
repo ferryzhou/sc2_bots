@@ -336,6 +336,19 @@ lessons:
       - "archon/tests/test_allocator.py (L029 Gate 1 tests: minor harass expansion resilience & 1-base Gate #3 cap)"
     status: codified
 
+  - id: L030
+    date: "2026-12-04"
+    source: "Local --timeout 2400 sweep (MicroMachine Div 1 [2111] & who Div 1 [2044] IncorporealAIE_v4)"
+    layer: strategy
+    symptom: "Out-macro'd both MicroMachine (44w vs 36w @08:00) and who (33w vs 21w, 1875 vs 1250 army @08:00), yet built 0 Stargates and 0 air counters while floating 856 gas against 3-8 Starports and 6-24 Cloaked Banshees."
+    root_cause: "L004's seen_bio suppression (not self._seen_bio in intel.py:264 and strategy.py:118/154) zeroed out 2+ Starports and light_air (Banshees) whenever 1 Marine had been seen; COUNTER_MATRIX also lacked Phoenix as the dedicated light_air counter."
+    safeguards:
+      - "archon/bot/intel.py (2+ Starports always count toward seen_air_tech_count regardless of seen_bio; standard Bio uses 1 Starport)"
+      - "archon/bot/strategy.py + counters.py (terran_pure_bio_support_air requires light_air < 0.15 and armored_air < 0.20, preserving L004 vs Medivac/Viking while pivoting to 2+ Stargates + Phoenixes vs Banshees/Mutas/Oracles/Ravens)"
+      - "archon/bot/skills/phoenix.py + registry.py (isolated PhoenixSkill: air focus-fire, ground-AA kiting, Graviton Beam support)"
+      - "archon/tests/test_allocator.py (L030 Gate 1 tests: Bio+Banshee Phoenix counter, L004 Medivac/Viking non-regression, PhoenixSkill registration)"
+    status: codified
+
 
 
 

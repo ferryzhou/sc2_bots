@@ -8,6 +8,7 @@ from bot.skills.base import UnitSkill
 from bot.skills.colossus import ColossusSkill
 from bot.skills.immortal import ImmortalSkill
 from bot.skills.observer import ObserverSkill
+from bot.skills.phoenix import PhoenixSkill
 from bot.skills.probe import ProbeSkill
 from bot.skills.stalker import StalkerSkill
 from bot.skills.void_ray import VoidRaySkill
@@ -20,6 +21,7 @@ ALL_SKILL_CLASSES: tuple[type[UnitSkill], ...] = (
     ZealotSkill,
     ColossusSkill,
     ImmortalSkill,
+    PhoenixSkill,
     VoidRaySkill,
     ObserverSkill,
     ProbeSkill,

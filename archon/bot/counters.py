@@ -48,6 +48,13 @@ COUNTER_MATRIX: dict[UnitID, dict[str, float]] = {
         "armored_air": 0.30,
         "long_range_siege": 0.10,
     },
+    UnitID.PHOENIX: {
+        "light_ground": -0.30,
+        "armored_ground": -0.50,
+        "light_air": 1.35,
+        "armored_air": 0.20,
+        "long_range_siege": 0.15,
+    },
     UnitID.VOIDRAY: {
         "light_ground": 0.00,
         "armored_ground": 0.30,
@@ -86,6 +93,7 @@ UNIT_PRIORITY_ORDER: tuple[UnitID, ...] = (
     UnitID.IMMORTAL,
     UnitID.TEMPEST,
     UnitID.CARRIER,
+    UnitID.PHOENIX,
     UnitID.VOIDRAY,
     UnitID.STALKER,
     UnitID.ZEALOT,
@@ -113,7 +121,7 @@ def blend_counter_weights(
     """Smoothly blend base composition weights with ThreatProfile x COUNTER_MATRIX.
 
     Respects unlocked tech (RoboBay for Colossus, TemplarArchive for HighTemplar/Archon,
-    Stargate for VoidRay) and outputs keys in deterministic priority order (L022).
+    Stargate for Phoenix/VoidRay) and outputs keys in deterministic priority order (L022).
     """
     if threat_signal(threat) <= 0.05:
         return {u: base_weights[u] for u in sorted(base_weights.keys(), key=_priority_key)}
@@ -125,8 +133,18 @@ def blend_counter_weights(
         candidates.add(UnitID.HIGHTEMPLAR)
     else:
         candidates.discard(UnitID.HIGHTEMPLAR)
-    if snap.stargates > 0 and not (intel.race == "Terran" and intel.seen_bio and not intel.seen_mass_air):
-        candidates.add(UnitID.VOIDRAY)
+    if snap.stargates > 0:
+        terran_pure_bio_support = (
+            intel.race == "Terran"
+            and intel.seen_bio
+            and not intel.seen_mass_air
+            and threat.armored_air < 0.20
+            and threat.light_air < 0.15
+        )
+        if not terran_pure_bio_support:
+            candidates.add(UnitID.VOIDRAY)
+            if threat.light_air >= 0.15:
+                candidates.add(UnitID.PHOENIX)
 
     raw_scores: dict[UnitID, float] = {}
     for u in sorted(candidates, key=_priority_key):

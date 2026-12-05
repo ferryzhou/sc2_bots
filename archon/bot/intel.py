@@ -261,8 +261,11 @@ class IntelTracker:
         stargate_or_spire = sum(
             1 for s in enemy_structs if s.type_id in {UnitID.STARGATE, UnitID.SPIRE, UnitID.GREATERSPIRE}
         )
-        non_bio_starports = enemy_starports if (enemy_starports >= 2 and not self._seen_bio) else 0
-        self._seen_air_tech_count = max(self._seen_air_tech_count, stargate_or_spire, non_bio_starports)
+        # L030 (MicroMachine / who): Standard Terran Bio uses 1 Starport (Medivac/Viking).
+        # 2+ Starports ALWAYS signals air-tech commitment (Mass Banshee / BC / SkyTerran)
+        # even when Marines are also present.
+        multi_starports = enemy_starports if enemy_starports >= 2 else 0
+        self._seen_air_tech_count = max(self._seen_air_tech_count, stargate_or_spire, multi_starports)
 
         enemy_army_val = 0.0
         enemy_air_val = 0.0
