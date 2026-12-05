@@ -1157,6 +1157,55 @@ def test_mutalisk_and_ultralisk_unlock_archons_and_immortals():
     assert UnitID.TEMPLARARCHIVE in queued
 
 
+# ---------------------------------------------------------------------------
+# 15. Cyclone Focus Priority & Non-Blink Lock-On Fight-Back (Iter 48)
+# ---------------------------------------------------------------------------
+def test_cyclone_focus_priority_and_close_lockon_fights_back():
+    from ares.behaviors.combat.individual import PathUnitToTarget, StutterUnitBack
+    from bot.consts import SIEGE_PRIORITY_TYPES
+    from sc2.ids.buff_id import BuffId
+
+    assert UnitID.CYCLONE in SIEGE_PRIORITY_TYPES
+
+    class _Rec:
+        def __init__(self):
+            self.items = []
+
+        def add(self, b):
+            self.items.append(b)
+
+    stalker = make_unit(UnitID.STALKER, (20.0, 20.0))
+    stalker.ground_range = 6.0
+    stalker.air_range = 6.0
+    stalker.shield_percentage = 0.8
+    stalker.health_percentage = 1.0
+    stalker.has_buff = lambda b: b == BuffId.LOCKON
+    allies = FakeUnits([stalker] + [make_unit(UnitID.STALKER, (21.0, 20.0)) for _ in range(4)])
+
+    # Close Cyclone (6 tiles away, <10.5) with 5 allies and no Blink -> fight back, do NOT flee!
+    cyc_close = make_unit(UnitID.CYCLONE, (26.0, 20.0))
+    cyc_close.ground_range = 7.0
+    cyc_close.air_range = 7.0
+    bot = make_bot(time=330.0)
+    bot._can_blink = lambda u: False
+    bot.in_pathing_grid = lambda p: True
+    rec_close = _Rec()
+    bot._maneuver_engaged_unit(
+        stalker, cyc_close, True, FakeUnits([cyc_close]), FakeUnits([]),
+        FakeUnits([]), allies, Point2((30.0, 20.0)), None, None, None, None, rec_close,
+    )
+    assert not any(isinstance(b, PathUnitToTarget) for b in rec_close.items)
+
+    # Far Cyclone (12 tiles away, >=10.5) -> pull back to break Lock-On
+    cyc_far = make_unit(UnitID.CYCLONE, (32.0, 20.0))
+    rec_far = _Rec()
+    bot._maneuver_engaged_unit(
+        stalker, cyc_far, False, FakeUnits([cyc_far]), FakeUnits([]),
+        FakeUnits([]), allies, Point2((30.0, 20.0)), None, None, None, None, rec_far,
+    )
+    assert any(isinstance(b, PathUnitToTarget) for b in rec_far.items)
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

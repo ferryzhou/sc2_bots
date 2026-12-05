@@ -193,7 +193,7 @@ class StrategyMixin:
             or (air_raiders >= 2 and own_aa < 2.8 * max(air, 6.0))
         ):
             if len(enemy_dict[UnitID.ULTRALISK]) >= 1 or (
-                armored >= 18.0 and own_aa >= 1.5 * air
+                armored >= 12.0 and own_aa >= 1.5 * air
             ):
                 return (
                     CHARGELOT_IMMORTAL_COMP if has_charge else IMMORTAL_COMP
