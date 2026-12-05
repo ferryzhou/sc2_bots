@@ -224,143 +224,153 @@ class IntelTracker:
             "long_range_siege": 0.0,
         }
 
-    def update(self, bot) -> EnemyRead:
-        enemies = bot.enemy_units
-        enemy_structs = bot.enemy_structures
+    def _scan_structures(self, bot, enemy_structs) -> tuple[int, int, int, int, float]:
+        """Scan enemy structures for bases, tech latches, production counts, and proxy threats."""
+        enemy_gates = enemy_factories = enemy_starports = enemy_barracks = 0
+        stargate_or_spire = 0
+        proxy_threat = 0.0
+        townhalls = bot.townhalls
+        check_proxy = bot.time < 270.0 and bool(townhalls)
+        proxy_types = {
+            UnitID.PHOTONCANNON, UnitID.PYLON, UnitID.BUNKER,
+            UnitID.SPINECRAWLER, UnitID.BARRACKS, UnitID.GATEWAY, UnitID.HATCHERY,
+        }
+        static_d_types = {UnitID.PHOTONCANNON, UnitID.BUNKER, UnitID.SPINECRAWLER}
 
-        enemy_gates = 0
-        enemy_factories = 0
-        enemy_starports = 0
-        enemy_barracks = 0
-
-        # Track distinct enemy base positions and key tech structures seen
         for s in enemy_structs:
-            if s.type_id in TOWN_HALLS:
+            ut = s.type_id
+            if ut in TOWN_HALLS:
                 pos = (round(s.position.x, 0), round(s.position.y, 0))
                 if all(abs(pos[0] - px) + abs(pos[1] - py) > 6 for px, py in self._seen_base_positions):
                     self._seen_base_positions.append(pos)
-            if s.type_id in CLOAK_ENABLERS:
+            if ut in CLOAK_ENABLERS:
                 self._seen_cloak_or_burrow = True
-            if s.type_id == UnitID.GREATERSPIRE:
+            if ut == UnitID.GREATERSPIRE:
                 self._seen_greater_spire_or_broodlord = True
-            if s.type_id == UnitID.FLEETBEACON:
+            if ut == UnitID.FLEETBEACON:
                 self._seen_tempest = True
-            if s.type_id in LURKER_TYPES:
+            if ut in LURKER_TYPES:
                 self._seen_lurker = True
-            if s.type_id == UnitID.ROACHWARREN:
+            if ut == UnitID.ROACHWARREN:
                 self._seen_roach_warren = True
-            if s.type_id in {UnitID.GATEWAY, UnitID.WARPGATE}:
+
+            if ut in {UnitID.GATEWAY, UnitID.WARPGATE}:
                 enemy_gates += 1
-            elif s.type_id in {UnitID.FACTORY, UnitID.FACTORYFLYING}:
+            elif ut in {UnitID.FACTORY, UnitID.FACTORYFLYING}:
                 enemy_factories += 1
-            elif s.type_id in {UnitID.STARPORT, UnitID.STARPORTFLYING}:
+            elif ut in {UnitID.STARPORT, UnitID.STARPORTFLYING}:
                 enemy_starports += 1
-            elif s.type_id in {UnitID.BARRACKS, UnitID.BARRACKSFLYING}:
+            elif ut in {UnitID.BARRACKS, UnitID.BARRACKSFLYING}:
                 enemy_barracks += 1
 
-        stargate_or_spire = sum(
-            1 for s in enemy_structs if s.type_id in {UnitID.STARGATE, UnitID.SPIRE, UnitID.GREATERSPIRE}
-        )
-        # L030 (MicroMachine / who): Standard Terran Bio uses 1 Starport (Medivac/Viking).
-        # 2+ Starports ALWAYS signals air-tech commitment (Mass Banshee / BC / SkyTerran)
-        # even when Marines are also present.
+            if ut in {UnitID.STARGATE, UnitID.SPIRE, UnitID.GREATERSPIRE}:
+                stargate_or_spire += 1
+            if check_proxy and ut in proxy_types and townhalls.closest_distance_to(s) < 28.0:
+                proxy_threat += 250.0 if ut in static_d_types else 150.0
+
+        # L030: 2+ Starports always signals air-tech commitment (standard Bio uses 1 Starport).
         multi_starports = enemy_starports if enemy_starports >= 2 else 0
         self._seen_air_tech_count = max(self._seen_air_tech_count, stargate_or_spire, multi_starports)
+        return enemy_gates, enemy_factories, enemy_starports, enemy_barracks, proxy_threat
 
-        enemy_army_val = 0.0
-        enemy_air_val = 0.0
-        enemy_ground_val = 0.0
-        home_threat_val = 0.0
-        mass_air_units_now = 0
-        roach_ravager_now = 0
-        ling_hydra_now = 0
+    def _scan_units(
+        self, bot, enemies, townhalls
+    ) -> tuple[float, float, float, float, int, int, int, dict[str, float]]:
+        """Scan visible enemy units for army values, home threat, and per-tick ThreatProfile buckets."""
+        army_val = air_val = ground_val = home_threat = 0.0
+        mass_air_now = roach_now = ling_now = 0
         tick_threat: dict[str, float] = {k: 0.0 for k in self._threat_ema}
 
-        townhalls = bot.townhalls
-        # L026 (Apidae / Enyo): detect proxy / cannon-rush / natural-block structures near our base
-        if bot.time < 270.0 and townhalls:
-            proxy_types = {
-                UnitID.PHOTONCANNON,
-                UnitID.PYLON,
-                UnitID.BUNKER,
-                UnitID.SPINECRAWLER,
-                UnitID.BARRACKS,
-                UnitID.GATEWAY,
-                UnitID.HATCHERY,
-            }
-            for s in enemy_structs:
-                if s.type_id in proxy_types and townhalls.closest_distance_to(s) < 28.0:
-                    home_threat_val += 250.0 if s.type_id in {UnitID.PHOTONCANNON, UnitID.BUNKER, UnitID.SPINECRAWLER} else 150.0
         for e in enemies:
-            if e.type_id in CLOAK_ENABLERS or e.is_cloaked or e.is_burrowed:
+            ut = e.type_id
+            if ut in CLOAK_ENABLERS or e.is_cloaked or e.is_burrowed:
                 self._seen_cloak_or_burrow = True
-            if e.type_id == UnitID.BROODLORD:
+            if ut == UnitID.BROODLORD:
                 self._seen_greater_spire_or_broodlord = True
-            if e.type_id == UnitID.TEMPEST:
+            if ut == UnitID.TEMPEST:
                 self._seen_tempest = True
-            if e.type_id in LURKER_TYPES:
+            if ut in LURKER_TYPES:
                 self._seen_lurker = True
-            if e.type_id in {UnitID.SIEGETANK, UnitID.SIEGETANKSIEGED}:
+            if ut in {UnitID.SIEGETANK, UnitID.SIEGETANKSIEGED}:
                 self._seen_siege_tanks = True
-            if e.type_id in BIO_TYPES:
+            if ut in BIO_TYPES:
                 self._seen_bio = True
-            if e.type_id in MECH_TYPES:
+            if ut in MECH_TYPES:
                 self._seen_mech = True
-            if e.type_id in SPLASH_TYPES:
+            if ut in SPLASH_TYPES:
                 self._seen_splash = True
-            if e.type_id in NON_COMBAT:
+            if ut in NON_COMBAT:
                 continue
 
-            if e.type_id in ROACH_RAVAGER_TYPES:
-                roach_ravager_now += 1
-            elif e.type_id in LING_HYDRA_TYPES:
-                ling_hydra_now += 1
+            if ut in ROACH_RAVAGER_TYPES:
+                roach_now += 1
+            elif ut in LING_HYDRA_TYPES:
+                ling_now += 1
 
             val = unit_value(bot, e)
-            enemy_army_val += val
-            if e.type_id in LIGHT_GROUND_TYPES:
+            army_val += val
+            if ut in LIGHT_GROUND_TYPES:
                 tick_threat["light_ground"] += val
-            elif e.type_id in ARMORED_GROUND_TYPES:
+            elif ut in ARMORED_GROUND_TYPES:
                 tick_threat["armored_ground"] += val
-            if e.type_id in LIGHT_AIR_TYPES:
+            if ut in LIGHT_AIR_TYPES:
                 tick_threat["light_air"] += val
-            elif e.type_id in ARMORED_AIR_TYPES:
+            elif ut in ARMORED_AIR_TYPES:
                 tick_threat["armored_air"] += val
-            if e.type_id in LONG_RANGE_SIEGE_TYPES:
+            if ut in LONG_RANGE_SIEGE_TYPES:
                 tick_threat["long_range_siege"] += val
 
-            if e.type_id in MASS_AIR_THREAT_TYPES:
+            if ut in MASS_AIR_THREAT_TYPES:
                 self._seen_air_combat = True
-                enemy_air_val += val
-                mass_air_units_now += 1
-            elif e.type_id in AIR_COMBAT_TYPES:
+                air_val += val
+                mass_air_now += 1
+            elif ut in AIR_COMBAT_TYPES:
                 self._seen_air_combat = True
             else:
-                enemy_ground_val += val
+                ground_val += val
 
             if townhalls and townhalls.closest_distance_to(e) < 28.0:
-                home_threat_val += val
+                home_threat += val
 
-        # Update rolling EMA threat profile whenever combat units are observed
-        tick_total = sum(tick_threat.values())
-        if tick_total > 0.0:
+        return army_val, air_val, ground_val, home_threat, mass_air_now, roach_now, ling_now, tick_threat
+
+    def _update_threat_ema(self, tick_threat: dict[str, float]) -> ThreatProfile:
+        """Update rolling EMA threat profile whenever combat units are observed."""
+        if sum(tick_threat.values()) > 0.0:
             alpha = 0.20 if sum(self._threat_ema.values()) > 0.0 else 1.0
             for k, v in tick_threat.items():
                 self._threat_ema[k] = (1.0 - alpha) * self._threat_ema[k] + alpha * v
         ema_total = sum(self._threat_ema.values())
-        if ema_total > 0.0:
-            threat_profile = ThreatProfile(
-                light_ground=self._threat_ema["light_ground"] / ema_total,
-                armored_ground=self._threat_ema["armored_ground"] / ema_total,
-                light_air=self._threat_ema["light_air"] / ema_total,
-                armored_air=self._threat_ema["armored_air"] / ema_total,
-                long_range_siege=self._threat_ema["long_range_siege"] / ema_total,
-            )
-        else:
-            threat_profile = ThreatProfile()
+        if ema_total <= 0.0:
+            return ThreatProfile()
+        return ThreatProfile(
+            light_ground=self._threat_ema["light_ground"] / ema_total,
+            armored_ground=self._threat_ema["armored_ground"] / ema_total,
+            light_air=self._threat_ema["light_air"] / ema_total,
+            armored_air=self._threat_ema["armored_air"] / ema_total,
+            long_range_siege=self._threat_ema["long_range_siege"] / ema_total,
+        )
 
-        self._peak_air_units = max(self._peak_air_units, mass_air_units_now)
-        # Never classify Terran bio+Medivac+Viking as mass-air (Lesson L004)
+    def _update_latches(
+        self,
+        bot,
+        enemy_structs,
+        *,
+        seen_bases: int,
+        enemy_gates: int,
+        enemy_factories: int,
+        enemy_starports: int,
+        enemy_barracks: int,
+        enemy_army_val: float,
+        enemy_air_val: float,
+        enemy_ground_val: float,
+        home_threat_val: float,
+        mass_air_now: int,
+        roach_now: int,
+        ling_now: int,
+    ) -> bool:
+        """Update persistent strategic latches (mass_air, mass_roach, ling_flood, one_base_allin) and return lethal."""
+        self._peak_air_units = max(self._peak_air_units, mass_air_now)
         if (
             self._peak_air_units >= 4
             or self._seen_air_tech_count >= 2
@@ -368,24 +378,15 @@ class IntelTracker:
         ):
             self._seen_mass_air = True
 
-        # Mass Roach detection (Lesson L007): only latch on ticks where Roaches are actively
-        # observed and Roach-heavy ratio holds; unlatch if Zerg pivots to heavy Ling/Hydra (Enyo).
-        self._peak_roach_ravager = max(self._peak_roach_ravager, roach_ravager_now)
-        roach_heavy = roach_ravager_now > 0 and ling_hydra_now <= roach_ravager_now * 1.5
-        if roach_heavy and (
-            roach_ravager_now >= 5
-            or (self._seen_roach_warren and roach_ravager_now >= 3)
-        ):
+        # L007 / L021: Mass Roach latch with Ling/Hydra pivot unlatch
+        self._peak_roach_ravager = max(self._peak_roach_ravager, roach_now)
+        if roach_now > 0 and ling_now <= roach_now * 1.5 and (roach_now >= 5 or (self._seen_roach_warren and roach_now >= 3)):
             self._seen_mass_roach = True
-        elif ling_hydra_now >= 12 and ling_hydra_now > roach_ravager_now * 2.0:
+        elif ling_now >= 12 and ling_now > roach_now * 2.0:
             self._seen_mass_roach = False
 
-        seen_bases = max(1, len(self._seen_base_positions))
-        self._peak_lings = max(self._peak_lings, ling_hydra_now)
-
-        # Early Spawning Pool detection (12-Pool / 13-12 / 3-Hatch Ling Flood, L009/L016/L028).
-        # Standard 16-Hatch/17-Pool hits 75% around 90s and finishes ~100s; require >=90% before
-        # 90s (or 3-Hatch fast pool before 115s) so normal macro Zerg never traps us on 1 base.
+        # L009 / L016 / L028: Early Spawning Pool & ling flood detection with 03:15 false-positive unlatch
+        self._peak_lings = max(self._peak_lings, ling_now)
         early_pool = any(
             s.type_id == UnitID.SPAWNINGPOOL
             and (
@@ -394,38 +395,53 @@ class IntelTracker:
             )
             for s in enemy_structs
         )
-
-        if early_pool or (bot.time < 270.0 and ling_hydra_now >= 12) or (
-            bot.time < 180.0 and home_threat_val >= 150.0 and ling_hydra_now >= 4
-        ):
+        early_ling_wave = bot.time < 180.0 and home_threat_val >= 150.0 and ling_now >= 4
+        if early_pool or (bot.time < 270.0 and ling_now >= 12) or early_ling_wave:
             self._seen_ling_flood = True
         elif self._seen_ling_flood and bot.time >= 195.0 and self._peak_lings < 6 and home_threat_val <= 0.0:
-            # L028 (who): unlatch false-positive early_pool if no ling wave actually arrived by 03:15
             self._seen_ling_flood = False
             self._seen_one_base_allin = False
 
-        # Early aggression: meaningful enemy combat force near our side before 4:30
-        # (or early Zergling wave arriving at our base before 3:00 — L009)
-        if (bot.time < 270.0 and home_threat_val >= 350.0) or (
-            bot.time < 180.0 and home_threat_val >= 150.0 and ling_hydra_now >= 4
-        ) or early_pool:
+        if (bot.time < 270.0 and home_threat_val >= 350.0) or early_ling_wave or early_pool:
             self._seen_early_aggression = True
 
-        # Proactive 1-base all-in detection (Lesson L008 / L009)
-        if bot.time < 330.0 and seen_bases <= 1:
-            if (
-                self._seen_early_aggression
-                or early_pool
-                or enemy_gates >= 3
-                or (enemy_factories >= 1 and enemy_starports >= 1)
-                or enemy_barracks >= 3
-                or (bot.time < 210.0 and enemy_army_val >= 450.0)
-            ):
-                self._seen_one_base_allin = True
+        # L008 / L009: Proactive 1-base all-in detection
+        if bot.time < 330.0 and seen_bases <= 1 and (
+            self._seen_early_aggression
+            or early_pool
+            or enemy_gates >= 3
+            or (enemy_factories >= 1 and enemy_starports >= 1)
+            or enemy_barracks >= 3
+            or (bot.time < 210.0 and enemy_army_val >= 450.0)
+        ):
+            self._seen_one_base_allin = True
 
-        # Lethal home threat: enemy force actively threatening bases right now
-        lethal = home_threat_val >= 450.0 or (bot.time < 300.0 and home_threat_val >= 250.0) or (
-            bot.time < 180.0 and home_threat_val >= 150.0 and ling_hydra_now >= 4
+        return home_threat_val >= 450.0 or (bot.time < 300.0 and home_threat_val >= 250.0) or early_ling_wave
+
+    def update(self, bot) -> EnemyRead:
+        enemy_structs = bot.enemy_structures
+        gates, factories, starports, barracks, proxy_threat = self._scan_structures(bot, enemy_structs)
+        army_val, air_val, ground_val, unit_home_threat, mass_air_now, roach_now, ling_now, tick_threat = (
+            self._scan_units(bot, bot.enemy_units, bot.townhalls)
+        )
+        home_threat_val = proxy_threat + unit_home_threat
+        threat_profile = self._update_threat_ema(tick_threat)
+        seen_bases = max(1, len(self._seen_base_positions))
+        lethal = self._update_latches(
+            bot,
+            enemy_structs,
+            seen_bases=seen_bases,
+            enemy_gates=gates,
+            enemy_factories=factories,
+            enemy_starports=starports,
+            enemy_barracks=barracks,
+            enemy_army_val=army_val,
+            enemy_air_val=air_val,
+            enemy_ground_val=ground_val,
+            home_threat_val=home_threat_val,
+            mass_air_now=mass_air_now,
+            roach_now=roach_now,
+            ling_now=ling_now,
         )
 
         return EnemyRead(
@@ -439,9 +455,9 @@ class IntelTracker:
             seen_bio=self._seen_bio,
             seen_mech=self._seen_mech,
             seen_splash=self._seen_splash,
-            enemy_army_value=enemy_army_val,
-            enemy_air_value=enemy_air_val,
-            enemy_ground_value=enemy_ground_val,
+            enemy_army_value=army_val,
+            enemy_air_value=air_val,
+            enemy_ground_value=ground_val,
             home_threat_value=home_threat_val,
             lethal_home_threat=lethal,
             seen_greater_spire_or_broodlord=self._seen_greater_spire_or_broodlord,
