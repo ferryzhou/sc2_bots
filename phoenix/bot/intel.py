@@ -177,9 +177,9 @@ class IntelMixin:
     def _midgame_nat_rescout(self) -> None:
         """Send one Probe around 3:10-3:35 to verify enemy natural expansion."""
         start_t, end_t, abort_t = (
-            (215.0, 275.0, 320.0)
+            (195.0, 260.0, 310.0)
             if self.enemy_race == Race.Terran
-            else (190.0, 260.0, 300.0)
+            else (170.0, 240.0, 290.0)
         )
         enemy_nat: Point2 = self.mediator.get_enemy_nat
         if self._nat_rescout_tag is not None:

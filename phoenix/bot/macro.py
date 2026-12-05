@@ -1001,14 +1001,20 @@ class MacroMixin:
         if (reserve_m == 0 and reserve_g == 0) or (free_m >= 125 and free_g >= 50):
             macro_plan.add(SpawnController(spawn_comp))
         elif (
-            free_m >= 275
+            free_m >= 100
             and UnitID.ZEALOT in spawn_comp
             and (
-                (free_m >= 600 and not anti_zealot_splash)
-                or free_m >= 900
+                (free_m >= 350 and not anti_zealot_splash)
+                or free_m >= 700
                 or self.units(UnitID.ZEALOT).amount
-                <= self.units(UnitID.STALKER).amount
+                <= max(self.units(UnitID.STALKER).amount + 4, 8)
             )
+        ) or (
+            free_m >= 200
+            and not anti_zealot_splash
+            and self.units(UnitID.ZEALOT).amount < 4
+            and self.units(UnitID.STALKER).amount < 10
+            and self.units.of_type({UnitID.IMMORTAL, UnitID.COLOSSUS}).amount >= 2
         ):
             macro_plan.add(SpawnController(ZEALOT_DUMP_COMP))
 
@@ -1016,7 +1022,7 @@ class MacroMixin:
             macro_plan.add(ProductionController(comp, base_location=prod_base))
 
         _, pend_gates, total_gates = self._gate_counts()
-        if free_m >= 350:
+        if free_m >= 200:
             per_base = (
                 3 * len(self.townhalls)
                 if (army_supply >= 36.0 or two_base_hold)
