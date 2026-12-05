@@ -106,6 +106,56 @@ class FivePillarTests(unittest.TestCase):
         r4 = tr.update(_bot(395.0, []))
         self.assertEqual(r4.remembered_army_value, 0.0)
 
+    def test_pillar1_swarmhost_locust_queen_viper_threat_coverage(self) -> None:
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+
+        class _FakeUnits(list):
+            def closest_distance_to(self, u):
+                return 50.0
+
+        enemies = [
+            SimpleNamespace(tag=1, type_id=UnitID.SWARMHOSTMP, position=Point2((60.0, 60.0)), is_cloaked=False, is_burrowed=False),
+            SimpleNamespace(tag=2, type_id=UnitID.LOCUSTMP, position=Point2((58.0, 60.0)), is_cloaked=False, is_burrowed=False),
+            SimpleNamespace(tag=3, type_id=UnitID.QUEEN, position=Point2((62.0, 60.0)), is_cloaked=False, is_burrowed=False),
+            SimpleNamespace(tag=4, type_id=UnitID.VIPER, position=Point2((64.0, 60.0)), is_cloaked=False, is_burrowed=False),
+        ]
+        bot = SimpleNamespace(
+            enemy_race=SimpleNamespace(name="Zerg"),
+            time=500.0,
+            enemy_units=enemies,
+            enemy_structures=[],
+            townhalls=_FakeUnits([SimpleNamespace(position=Point2((10.0, 10.0)))]),
+            state=SimpleNamespace(dead_units=()),
+            calculate_unit_value=lambda ut: SimpleNamespace(minerals=100, vespene=50),
+        )
+        r = IntelTracker().update(bot)
+        self.assertGreater(r.threat.light_ground, 0.0)
+        self.assertGreater(r.threat.armored_ground, 0.0)
+        self.assertGreater(r.threat.armored_air, 0.0)
+        self.assertGreater(r.threat.long_range_siege, 0.0)
+
+    def test_pillar3_concrete_plan_milestones_and_win_prob(self) -> None:
+        from bot.strategy import compute_plan
+        from bot.types import MacroSnapshot
+
+        snap = MacroSnapshot(
+            time=360.0, minerals=200, vespene=180, supply_used=88, supply_cap=108, supply_left=20,
+            workers=46, bases=3, pending_bases=0, gateways=6, robos=1, stargates=0, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=2400.0, army_supply=42.0, opening_complete=True,
+        )
+        intel = EnemyRead(
+            race="Terran", seen_bases=2, seen_bio=True, seen_mass_air=True,
+            threat=ThreatProfile(light_ground=0.30, light_air=0.50, armored_ground=0.20),
+        )
+        plan = compute_plan(snap, intel)
+        self.assertEqual(plan.plan_id, "ANTI_AIR_PHOENIX")
+        self.assertGreaterEqual(len(plan.milestones), 2)
+        self.assertGreater(plan.win_prob_estimate, 0.50)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
