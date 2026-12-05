@@ -343,13 +343,16 @@ class IntelMixin:
         )
 
     def _serious_home_threat(self) -> bool:
-        """True when >= 5.0 combat supply or >= 35% of our army threatens home."""
+        """True when a major threat (>=30% of army, >=20 sup, or early >=5 sup) hits home."""
         threats = self._home_threat_units(include_workers=False)
         if not threats:
             return False
         threat_sup = sum(self.calculate_supply_cost(u.type_id) for u in threats)
-        return threat_sup >= 5.0 or threat_sup >= 0.35 * max(
-            self._army_supply(), 1.0
+        army_sup = self._army_supply()
+        return (
+            threat_sup >= 20.0
+            or threat_sup >= 0.30 * max(army_sup, 1.0)
+            or (threat_sup >= 5.0 and army_sup < 24.0)
         )
 
     def _early_aggression_seen(self) -> bool:

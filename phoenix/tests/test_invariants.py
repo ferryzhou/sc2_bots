@@ -916,7 +916,7 @@ def test_cannon_global_cap_and_tank_banshee_air_transition():
     res_m, _ = bot._plan_anti_harass_cannons(plan, Point2((20.0, 20.0)), 20.0, 0, 300)
     assert res_m == 0 and not plan.macros
 
-    # >=3 Banshees + >=3 Siege Tanks on 3+ bases -> air-breaker transition
+    # >=3 Banshees + >=3 Tanks must NOT lock into capital air (keep Colossi+Immortals!)
     ths3 = [make_unit(UnitID.NEXUS) for _ in range(3)]
     bot2 = make_bot(
         time=480.0,
@@ -930,8 +930,8 @@ def test_cannon_global_cap_and_tank_banshee_air_transition():
     )
     bot2._enemy_air_supply = lambda: 9.0
     bot2._enemy_armored_light_supply = lambda: (9.0, 4.0)
-    assert bot2._choose_army_comp() is CHARGELOT_CAPITAL_AIR_COMP
-    assert bot2._seen_capital_air is True
+    assert bot2._choose_army_comp() is not CHARGELOT_CAPITAL_AIR_COMP
+    assert bot2._seen_capital_air is False
 
 
 def test_stargate_reserves_tempest_while_pylon_warps():
@@ -952,6 +952,32 @@ def test_stargate_reserves_tempest_while_pylon_warps():
     bot._seen_capital_air = True
     res_m, res_g = bot._train_stargate_units(CHARGELOT_CAPITAL_AIR_COMP)
     assert (res_m, res_g) == (250, 175)
+
+
+# ---------------------------------------------------------------------------
+# 12. Scaled Serious Home Threat & Harass Split (Iter 45)
+# ---------------------------------------------------------------------------
+def test_minor_banshee_or_muta_harass_does_not_freeze_macro_on_large_army():
+    th = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    mutas = [make_unit(UnitID.MUTALISK, (25.0, 20.0), is_flying=True) for _ in range(5)]  # 10 sup
+    stalkers = [make_unit(UnitID.STALKER) for _ in range(30)]  # 60 sup
+    bot = make_bot(time=500.0, townhalls=[th], structures=[th], units=stalkers, enemy_units=mutas)
+    bot._is_engageable_home_raider = lambda u: True
+    bot._army_supply = lambda: 60.0
+    # 10 supply of Mutas vs 60 supply army (16.7%) must NOT freeze Probes/Nexuses!
+    assert bot._serious_home_threat() is False
+
+    # Same 10 supply early when we only have 10 supply (100% of army) IS a serious threat
+    bot_early = make_bot(
+        time=240.0,
+        townhalls=[th],
+        structures=[th],
+        units=[make_unit(UnitID.STALKER) for _ in range(5)],
+        enemy_units=mutas,
+    )
+    bot_early._is_engageable_home_raider = lambda u: True
+    bot_early._army_supply = lambda: 10.0
+    assert bot_early._serious_home_threat() is True
 
 
 if __name__ == "__main__":
