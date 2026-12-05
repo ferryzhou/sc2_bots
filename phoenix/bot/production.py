@@ -334,6 +334,14 @@ class ProductionMixin:
         if UnitID.VOIDRAY not in comp or not idle_sgs:
             self._stargate_save_since = 0.0
             return (0, 0)
+        if (
+            self._seen_capital_air
+            and len(self.townhalls) >= 3
+            and not self.structure_present_or_pending(UnitID.FLEETBEACON)
+            and (self.minerals < 550 or self.vespene < 350)
+        ):
+            self._stargate_save_since = 0.0
+            return (0, 0)
         want_tempest = self._seen_capital_air and bool(
             self.structures(UnitID.FLEETBEACON).ready
         )

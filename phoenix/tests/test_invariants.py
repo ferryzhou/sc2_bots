@@ -1253,6 +1253,50 @@ def test_saving_for_expand_pauses_robo_drain_and_3_banshees_unlock_2_cannons():
     )
 
 
+# ---------------------------------------------------------------------------
+# 17. Fast Tempest Ramp (No VoidRay FleetBeacon Starvation + Parallel SGs)
+# ---------------------------------------------------------------------------
+def test_fast_tempest_ramp_pauses_voidray_for_fleetbeacon_and_parallel_stargates():
+    from bot.consts import CHARGELOT_CAPITAL_AIR_COMP
+
+    ths = [make_unit(UnitID.NEXUS, (20.0 * i, 20.0)) for i in range(1, 5)]
+    sg1 = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    # 1. With _seen_capital_air=True on 4 bases and no FleetBeacon yet, do NOT spend 250/150 on a VoidRay!
+    bot = make_bot(
+        time=680.0,
+        minerals=320,
+        vespene=220,
+        supply_cap=160,
+        supply_used=130,
+        townhalls=ths,
+        structures=ths + [sg1],
+        units=[make_unit(UnitID.STALKER) for _ in range(10)],
+    )
+    bot._seen_capital_air = True
+    res = bot._train_stargate_units(CHARGELOT_CAPITAL_AIR_COMP)
+    assert res == (0, 0)
+    assert not sg1.train.called
+
+    # 2. With 1 Stargate building (pend_sgs=1) and 350m/300g, queue 2nd Stargate in parallel!
+    bot2 = make_bot(
+        time=680.0,
+        minerals=350,
+        vespene=300,
+        townhalls=ths,
+        structures=ths + [make_unit(UnitID.ROBOTICSFACILITY, is_ready=True)],
+    )
+    bot2._seen_capital_air = True
+    bot2.already_pending = lambda uid: 1 if uid == UnitID.STARGATE else 0
+    plan = MacroPlan()
+    bot2._plan_primary_tech_branch(
+        plan, CHARGELOT_CAPITAL_AIR_COMP, Point2((20.0, 20.0)), True, False, True, 0, 0
+    )
+    assert any(
+        isinstance(m, BuildStructure) and m.structure_id == UnitID.STARGATE
+        for m in plan.macros
+    )
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)
