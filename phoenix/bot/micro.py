@@ -541,6 +541,7 @@ class MicroMixin:
         clean_grid: np.ndarray,
         air_grid: np.ndarray,
         maneuver: CombatManeuver,
+        under_siege_tank: bool = False,
     ) -> None:
         """Stutter-step or path ranged ground/air units onto `enemy_target`."""
         own_range = (
@@ -551,6 +552,7 @@ class MicroMixin:
         )
         if (
             in_range_unit
+            and not under_siege_tank
             and enemy_target.type_id not in ALL_STRUCTURES
             and (
                 enemy_target.type_id != UnitID.BATTLECRUISER
@@ -698,9 +700,15 @@ class MicroMixin:
                 )
             )
             return
-        if (unit.shield_percentage < 0.1 and unit.health_percentage < 0.75) or (
-            is_shredded and unit.shield_percentage < 0.7
-        ):
+        under_siege_tank = not unit.is_flying and any(
+            e.type_id == UnitID.SIEGETANKSIEGED and e.distance_to(unit) <= 13.5
+            for e in only_enemy_units
+        )
+        if (
+            unit.shield_percentage < 0.1
+            and unit.health_percentage < 0.75
+            and (not under_siege_tank or uid == UnitID.COLOSSUS)
+        ) or (is_shredded and unit.shield_percentage < 0.7):
             maneuver.add(KeepUnitSafe(unit=unit, grid=grid))
             return
 
@@ -713,6 +721,7 @@ class MicroMixin:
             clean_grid,
             air_grid,
             maneuver,
+            under_siege_tank=under_siege_tank,
         )
 
     def _march_with_cohesion(

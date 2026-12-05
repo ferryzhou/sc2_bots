@@ -146,16 +146,33 @@ class ProductionMixin:
         """Opportunistically train Immortals when active comp has no Robo entry."""
         armored_ground, light_ground = self._enemy_armored_light_supply()
         air_sup = self._enemy_air_supply()
+        colossi = self._unit_total(UnitID.COLOSSUS)
         if (
             self.structures(UnitID.ROBOTICSBAY).ready
             and light_ground >= 8.0
-            and self._unit_total(UnitID.COLOSSUS) < 3
-            and self.can_afford(UnitID.COLOSSUS)
-            and self.supply_left >= 6
+            and colossi < 3
         ):
-            idle_robos.first.train(UnitID.COLOSSUS)
-            self._robo_save_since = 0.0
-            return (0, 0)
+            if self.can_afford(UnitID.COLOSSUS) and self.supply_left >= 6:
+                idle_robos.first.train(UnitID.COLOSSUS)
+                self._robo_save_since = 0.0
+                return (0, 0)
+            col_supply_ok = self.supply_left >= 6 or (
+                self.supply_cap < 200
+                and (self.already_pending(UnitID.PYLON) > 0 or self.supply_left >= 2)
+            )
+            if (
+                colossi < 2
+                and self.vespene >= 120
+                and col_supply_ok
+                and self.time >= self._robo_save_cooldown_until
+            ):
+                if self._robo_save_since == 0.0:
+                    self._robo_save_since = self.time
+                elif self.time - self._robo_save_since > 10.0:
+                    self._robo_save_since = 0.0
+                    self._robo_save_cooldown_until = self.time + 8.0
+                    return (0, 0)
+                return (300, 200)
         emerg_stargate = (
             self._emergency
             and stalkers < 8
@@ -173,8 +190,13 @@ class ProductionMixin:
         else:
             max_imm = 0
 
-        sg_waiting = UnitID.VOIDRAY in comp and bool(
-            self.structures(UnitID.STARGATE).ready.idle
+        sg_count = self._unit_total(UnitID.VOIDRAY) + self._unit_total(
+            UnitID.TEMPEST
+        )
+        sg_waiting = (
+            UnitID.VOIDRAY in comp
+            and bool(self.structures(UnitID.STARGATE).ready.idle)
+            and not (sg_count >= 4 and (armored_ground + light_ground) >= 20.0)
         )
         if (
             stalkers >= 6
@@ -359,12 +381,42 @@ class ProductionMixin:
         """Train urgent Observers, Stargate units, and Robo units in priority order."""
         obs_m, obs_g = self._train_observers(urgent_only=True)
         if UnitID.VOIDRAY in comp:
-            sg_u_m, sg_u_g = (
-                (0, 0) if obs_m else self._train_stargate_units(comp)
+            sg_count = self._unit_total(UnitID.VOIDRAY) + self._unit_total(
+                UnitID.TEMPEST
             )
-            robo_u_m, robo_u_g = (
-                (0, 0) if (obs_m or sg_u_m) else self._train_robo_units(comp)
+            armored_g, light_g = self._enemy_armored_light_supply()
+            need_ground_robo = (
+                sg_count >= 4
+                and (armored_g + light_g) >= 20.0
+                and bool(self.structures(UnitID.ROBOTICSFACILITY).ready.idle)
+                and (
+                    (
+                        bool(self.structures(UnitID.ROBOTICSBAY).ready)
+                        and light_g >= 8.0
+                        and self._unit_total(UnitID.COLOSSUS) < 2
+                    )
+                    or (
+                        armored_g >= 10.0
+                        and self._unit_total(UnitID.IMMORTAL) < 4
+                    )
+                )
             )
+            if need_ground_robo:
+                robo_u_m, robo_u_g = (
+                    (0, 0) if obs_m else self._train_robo_units(comp)
+                )
+                sg_u_m, sg_u_g = (
+                    (0, 0)
+                    if (obs_m or robo_u_m)
+                    else self._train_stargate_units(comp)
+                )
+            else:
+                sg_u_m, sg_u_g = (
+                    (0, 0) if obs_m else self._train_stargate_units(comp)
+                )
+                robo_u_m, robo_u_g = (
+                    (0, 0) if (obs_m or sg_u_m) else self._train_robo_units(comp)
+                )
         else:
             robo_u_m, robo_u_g = (
                 (0, 0) if obs_m else self._train_robo_units(comp)
