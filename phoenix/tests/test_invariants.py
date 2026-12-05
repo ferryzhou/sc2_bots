@@ -895,6 +895,65 @@ def test_anti_harass_cannon_reserves_150m_before_gateway_spawns():
     assert len(cannons) == 1
 
 
+def test_cannon_global_cap_and_tank_banshee_air_transition():
+    from bot.consts import CHARGELOT_CAPITAL_AIR_COMP
+
+    ths2 = [make_unit(UnitID.NEXUS, (20.0, 20.0)), make_unit(UnitID.NEXUS, (50.0, 20.0))]
+    forge = make_unit(UnitID.FORGE, is_ready=True)
+    # 2 existing Cannons on 2 bases -> global cap reached, must not queue a 3rd Cannon
+    existing_cannons = [
+        make_unit(UnitID.PHOTONCANNON, (33.0, 20.0)),
+        make_unit(UnitID.PHOTONCANNON, (63.0, 20.0)),
+    ]
+    bot = make_bot(
+        time=400.0,
+        minerals=300,
+        townhalls=ths2,
+        structures=[forge] + existing_cannons,
+        enemy_army_dict={UnitID.BANSHEE: [make_unit(UnitID.BANSHEE)]},
+    )
+    plan = MacroPlan()
+    res_m, _ = bot._plan_anti_harass_cannons(plan, Point2((20.0, 20.0)), 20.0, 0, 300)
+    assert res_m == 0 and not plan.macros
+
+    # >=3 Banshees + >=3 Siege Tanks on 3+ bases -> air-breaker transition
+    ths3 = [make_unit(UnitID.NEXUS) for _ in range(3)]
+    bot2 = make_bot(
+        time=480.0,
+        enemy_race=Race.Terran,
+        townhalls=ths3,
+        upgrades={UpgradeId.CHARGE},
+        enemy_army_dict={
+            UnitID.BANSHEE: [make_unit(UnitID.BANSHEE) for _ in range(3)],
+            UnitID.SIEGETANKSIEGED: [make_unit(UnitID.SIEGETANKSIEGED) for _ in range(3)],
+        },
+    )
+    bot2._enemy_air_supply = lambda: 9.0
+    bot2._enemy_armored_light_supply = lambda: (9.0, 4.0)
+    assert bot2._choose_army_comp() is CHARGELOT_CAPITAL_AIR_COMP
+    assert bot2._seen_capital_air is True
+
+
+def test_stargate_reserves_tempest_while_pylon_warps():
+    from bot.consts import CHARGELOT_CAPITAL_AIR_COMP
+
+    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    fb = make_unit(UnitID.FLEETBEACON, is_ready=True)
+    bot = make_bot(
+        time=660.0,
+        minerals=200,
+        vespene=140,
+        supply_cap=140,
+        supply_used=137,  # supply_left = 3 (< 5 for Tempest)
+        structures=[sg, fb],
+        units=[make_unit(UnitID.STALKER) for _ in range(6)],
+    )
+    bot.already_pending = lambda uid: 1 if uid == UnitID.PYLON else 0
+    bot._seen_capital_air = True
+    res_m, res_g = bot._train_stargate_units(CHARGELOT_CAPITAL_AIR_COMP)
+    assert (res_m, res_g) == (250, 175)
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)
