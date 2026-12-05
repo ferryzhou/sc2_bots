@@ -73,6 +73,7 @@ class TelemetryLogger:
             "intel": {
                 "seen_bases": intel.seen_bases,
                 "enemy_army_val": round(intel.enemy_army_value, 1),
+                "remembered_army_val": round(intel.remembered_army_value, 1),
                 "home_threat": round(intel.home_threat_value, 1),
                 "lethal": intel.lethal_home_threat,
                 "threat": {

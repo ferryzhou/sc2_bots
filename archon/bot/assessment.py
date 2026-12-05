@@ -50,15 +50,16 @@ def assess_opponent(intel: EnemyRead, game_time: float) -> OpponentAssessment:
         race_bonus = 4 if intel.race == "Zerg" and t >= 240.0 else 0
         est_workers = min(80, max(12 + int(t / 15.0), est_bases * per_base_w + race_bonus))
 
-    # 3. Hidden army value estimation (floor observed army with time/archetype prior)
+    # 3. Hidden army value estimation (floor observed + fog-remembered army with time/archetype prior)
+    known_army = max(intel.enemy_army_value, intel.remembered_army_value)
     if archetype in ("ling_flood", "one_base_allin"):
         army_prior = max(0.0, (t - 100.0) * 4.5)
     else:
         army_prior = max(0.0, (t - 180.0) * 4.0)
-    est_army_value = max(intel.enemy_army_value, min(6000.0, army_prior))
+    est_army_value = max(known_army, min(6000.0, army_prior))
 
-    # Confidence rises when we actively see enemy army or multiple bases
-    vis_ratio = min(1.0, intel.enemy_army_value / max(200.0, est_army_value))
+    # Confidence rises when we actively see or recently remembered enemy army or multiple bases
+    vis_ratio = min(1.0, known_army / max(200.0, est_army_value))
     confidence = round(min(0.95, 0.25 + 0.50 * vis_ratio + (0.15 if intel.seen_bases >= 2 else 0.0)), 2)
 
     # 4. Exploitable weaknesses & predicted next actions
