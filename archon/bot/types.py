@@ -94,6 +94,48 @@ class MacroSnapshot:
     fleet_beacons: int = 0
 
 
+class BattleAction(str, Enum):
+    ENGAGE = "engage"
+    STAGE = "stage"
+    KITE = "kite"
+    RETREAT = "retreat"
+
+
+@dataclass(frozen=True)
+class PlanMilestone:
+    """Concrete timed checkpoint attached to a Plan for Pillar 4 execution tracking."""
+
+    name: str
+    target_time: float
+    target_value: float = 1.0
+
+
+@dataclass(frozen=True)
+class OpponentAssessment:
+    """Pillar 2: probabilistic inference of hidden opponent state, intent, and weaknesses."""
+
+    est_bases: int
+    est_workers: int
+    est_army_value: float
+    confidence: float
+    archetype: str
+    cheese_prob: float
+    weaknesses: tuple[str, ...] = ()
+    predicted_next_actions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class BattleEstimate:
+    """Pillar 5: tactical engagement outcome prediction."""
+
+    win_prob: float
+    expected_trade_ratio: float
+    action: BattleAction
+    our_power: float
+    enemy_power: float
+    reason: str = ""
+
+
 @dataclass(frozen=True)
 class Plan:
     """Declarative execution plan computed by Strategy and consumed by Macro & Combat."""
@@ -117,6 +159,9 @@ class Plan:
     want_templar_archive: bool = False
     shield_batteries_target: int = 0
     freeze_gas_and_tech: bool = False
+    plan_id: str = "standard"
+    milestones: tuple[PlanMilestone, ...] = ()
+    win_prob_estimate: float = 0.5
 
 
 @dataclass(frozen=True)

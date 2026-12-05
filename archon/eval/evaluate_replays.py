@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Offline 5-Pillar Replay Evaluator for ArchonBot.
+
+Evaluates `.SC2Replay` files independently of specific opponents to score:
+  - Pillar 4 (Execution): Milestone timings (Natural/3rd/4th Nexus, Cyber/Robo/Twilight),
+    average unspent minerals/gas (03:00-12:00), Spending Quotient (SQ), and worker scaling.
+  - Pillar 5 (Battle Outcome Estimator): Extracts real historical engagements from
+    UnitDiedEvent bursts, feeds pre-fight army snapshots into `battle_eval.estimate_battle()`,
+    and measures win-prediction accuracy & Brier score against actual resources-lost winners.
+
+Usage:
+    python archon/eval/evaluate_replays.py --limit 15
+    python archon/eval/evaluate_replays.py --replays archon/replays/versus/*MicroMachine*.SC2Replay
+"""
+
+import argparse
+import glob
+import math
+import os
+import sys
+from collections import Counter
+from pathlib import Path
+
+import mpyq
+from sc2reader.readers import TrackerEventsReader
+
+# Allow importing `bot.*` from `archon/`
+ARCHON_DIR = Path(__file__).resolve().parents[1]
+if str(ARCHON_DIR) not in sys.path:
+    sys.path.insert(0, str(ARCHON_DIR))
+
+from bot.battle_eval import UNIT_VALUE_BY_NAME, estimate_battle  # noqa: E402
+
+
+class _FakeReplay:
+    build = 90000
+    base_build = 90000
+
+
+def _spending_quotient(avg_unspent: float, avg_income_rate: float) -> float:
+    """Standard SC2 Spending Quotient: 35 * (0.00137 * I - ln(U)) + 240."""
+    if avg_income_rate <= 0.0:
+        return 0.0
+    return max(0.0, 35.0 * (0.00137 * avg_income_rate - math.log(max(1.0, avg_unspent))) + 240.0)
+
+
+def _unit_val(name: str) -> float:
+    m, g = UNIT_VALUE_BY_NAME.get(name.lower(), (0, 0))
+    return float(m + g)
+
+
+def evaluate_replay(path: str, my_pid: int = 1) -> dict:
+    """Extract Pillar 4 execution metrics and Pillar 5 battle calibration samples from one replay."""
+    arc = mpyq.MPQArchive(path)
+    evts = TrackerEventsReader()(arc.read_file("replay.tracker.events"), _FakeReplay())
+
+    milestones: dict[str, int] = {}
+    nexus_count = 0
+    unspent_m: list[float] = []
+    unspent_g: list[float] = []
+    income_rates: list[float] = []
+    workers_at: dict[int, int] = {}
+
+    # Live combat unit tracking for battle extraction
+    unit_info: dict[int, tuple[int, str]] = {}  # unit_id -> (pid, name)
+    live_army: dict[int, Counter] = {1: Counter(), 2: Counter()}
+    death_events: list[tuple[int, int, str, float]] = []  # (sec, pid, name, val)
+    army_snapshots: list[tuple[int, Counter, Counter]] = []
+    last_snap_s = -999
+    max_s = 0
+
+    for e in evts:
+        s = e.second
+        max_s = max(max_s, s)
+        n = e.name
+
+        if n == "UnitBornEvent" and e.control_pid in (1, 2):
+            name = e.unit_type_name
+            if name.lower() in UNIT_VALUE_BY_NAME:
+                unit_info[e.unit_id] = (e.control_pid, name)
+                live_army[e.control_pid][name] += 1
+        elif n == "UnitInitEvent" and e.control_pid in (1, 2):
+            name = e.unit_type_name
+            if e.control_pid == my_pid:
+                if name == "Nexus":
+                    nexus_count += 1
+                    milestones.setdefault(f"nexus_{nexus_count + 1}", s)
+                elif name in ("CyberneticsCore", "RoboticsFacility", "RoboticsBay", "TwilightCouncil", "Stargate"):
+                    milestones.setdefault(name.lower(), s)
+            if name.lower() in UNIT_VALUE_BY_NAME:
+                unit_info[e.unit_id] = (e.control_pid, name)
+        elif n == "UnitDoneEvent":
+            info = unit_info.get(e.unit_id)
+            if info is not None:
+                pid, name = info
+                if name.lower() in UNIT_VALUE_BY_NAME:
+                    live_army[pid][name] += 1
+        elif n == "UnitDiedEvent":
+            info = unit_info.pop(e.unit_id, None)
+            if info is not None:
+                pid, name = info
+                if live_army[pid][name] > 0:
+                    live_army[pid][name] -= 1
+                val = _unit_val(name)
+                if val > 0:
+                    death_events.append((s, pid, name, val))
+        elif n == "PlayerStatsEvent" and e.pid == my_pid:
+            if 180 <= s <= 720:
+                unspent_m.append(float(e.minerals_current))
+                unspent_g.append(float(e.vespene_current))
+                income_rates.append(float(e.minerals_collection_rate + e.vespene_collection_rate))
+            for mark in (240, 360, 480, 600):
+                if abs(s - mark) <= 10 and mark not in workers_at:
+                    workers_at[mark] = e.workers_active_count
+
+        if s - last_snap_s >= 5:
+            army_snapshots.append((s, Counter(live_army[my_pid]), Counter(live_army[3 - my_pid])))
+            last_snap_s = s
+
+    # Segment real battles: bursts of combat deaths separated by <= 15s with >= 600 total value lost
+    battles: list[dict] = []
+    if death_events:
+        burst = [death_events[0]]
+        for ev in death_events[1:]:
+            if ev[0] - burst[-1][0] <= 15:
+                burst.append(ev)
+            else:
+                battles.append(_score_battle(burst, army_snapshots, my_pid))
+                burst = [ev]
+        battles.append(_score_battle(burst, army_snapshots, my_pid))
+    valid_battles = [b for b in battles if b is not None]
+
+    avg_m = sum(unspent_m) / len(unspent_m) if unspent_m else 0.0
+    avg_g = sum(unspent_g) / len(unspent_g) if unspent_g else 0.0
+    avg_inc = sum(income_rates) / len(income_rates) if income_rates else 0.0
+
+    return {
+        "file": os.path.basename(path),
+        "duration_s": max_s,
+        "milestones": milestones,
+        "workers_at": workers_at,
+        "avg_unspent_m": round(avg_m, 1),
+        "avg_unspent_g": round(avg_g, 1),
+        "sq": round(_spending_quotient(avg_m + avg_g, avg_inc), 1),
+        "battles": valid_battles,
+    }
+
+
+def _score_battle(burst: list[tuple[int, int, str, float]], snapshots, my_pid: int) -> dict | None:
+    start_s = burst[0][0]
+    us_lost = sum(v for _, pid, _, v in burst if pid == my_pid)
+    opp_lost = sum(v for _, pid, _, v in burst if pid != my_pid)
+    if us_lost + opp_lost < 600.0 or (us_lost == 0.0 and opp_lost == 0.0):
+        return None
+    # Find pre-fight army snapshot right before battle start
+    pre_snap = None
+    for snap_s, us_c, opp_c in snapshots:
+        if snap_s <= start_s:
+            pre_snap = (us_c, opp_c)
+        else:
+            break
+    if pre_snap is None:
+        return None
+    est = estimate_battle(pre_snap[0], pre_snap[1])
+    actual_win = 1.0 if opp_lost >= us_lost else 0.0
+    pred_win = 1.0 if est.win_prob >= 0.5 else 0.0
+    return {
+        "t": start_s,
+        "us_lost": round(us_lost),
+        "opp_lost": round(opp_lost),
+        "actual_win": actual_win,
+        "pred_prob": est.win_prob,
+        "correct": int(pred_win == actual_win),
+        "brier": (est.win_prob - actual_win) ** 2,
+    }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Offline 5-Pillar Replay Evaluator")
+    ap.add_argument("--replays", nargs="*", help="Explicit replay paths")
+    ap.add_argument("--limit", type=int, default=12, help="Most recent N replays from archon/replays/versus/")
+    args = ap.parse_args()
+
+    paths = args.replays or sorted(
+        glob.glob(str(ARCHON_DIR / "replays" / "versus" / "*.SC2Replay")),
+        key=os.path.getmtime,
+    )[-args.limit :]
+
+    if not paths:
+        print("No replays found.")
+        return
+
+    print(f"Evaluating {len(paths)} replay(s)...\n")
+    print(f"{'Replay':<48} {'Dur':>5} {'SQ':>5} {'AvgM':>5} {'AvgG':>5} {'Nat':>5} {'3rd':>5} {'6mW':>4} {'8mW':>4} {'Bt':>3}")
+    print("-" * 98)
+
+    all_battles: list[dict] = []
+    for p in paths:
+        try:
+            r = evaluate_replay(p)
+        except Exception as exc:
+            print(f"SKIP {os.path.basename(p)}: {exc}")
+            continue
+        ms = r["milestones"]
+        nat = f"{ms['nexus_2']//60}:{ms['nexus_2']%60:02d}" if "nexus_2" in ms else "-"
+        third = f"{ms['nexus_3']//60}:{ms['nexus_3']%60:02d}" if "nexus_3" in ms else "-"
+        w6 = str(r["workers_at"].get(360, "-"))
+        w8 = str(r["workers_at"].get(480, "-"))
+        all_battles.extend(r["battles"])
+        print(
+            f"{r['file'][:47]:<48} {r['duration_s']//60:2d}:{r['duration_s']%60:02d} "
+            f"{r['sq']:5.1f} {r['avg_unspent_m']:5.0f} {r['avg_unspent_g']:5.0f} "
+            f"{nat:>5} {third:>5} {w6:>4} {w8:>4} {len(r['battles']):>3}"
+        )
+
+    if all_battles:
+        acc = 100.0 * sum(b["correct"] for b in all_battles) / len(all_battles)
+        brier = sum(b["brier"] for b in all_battles) / len(all_battles)
+        print(f"\n=== Pillar 5: Battle Estimator Calibration ({len(all_battles)} real engagements) ===")
+        print(f"  Win-Prediction Accuracy : {acc:.1f}% ({sum(b['correct'] for b in all_battles)}/{len(all_battles)})")
+        print(f"  Brier Score (lower=best): {brier:.3f}")
+
+
+if __name__ == "__main__":
+    main()
