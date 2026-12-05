@@ -385,7 +385,13 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
     # Tier 1: High-tech facility direct training + decoupled reservation
     # Guard: never hold mineral/gas reservations during low-eco recovery or critical army shortage
     # (prevents LoveBuzz-style recovery freeze when natural is lost).
-    allow_tech_reserve = (not plan.freeze_gas_and_tech) and state.workers >= 26 and total_army >= 5
+    # L031 (VeTerran-revived): When floating >=300 gas with >=3 units and >=24 workers, unlock
+    # Robo/Stargate reservations so Warp Gates cannot starve Immortals/Colossi/Phoenixes forever.
+    allow_tech_reserve = (
+        (not plan.freeze_gas_and_tech)
+        and state.workers >= 24
+        and (total_army >= 5 or (total_army >= 3 and state.vespene >= 300))
+    )
     train_robo: list[UnitID] = []
     train_stargate: list[UnitID] = []
     tech_reserved_m = 0

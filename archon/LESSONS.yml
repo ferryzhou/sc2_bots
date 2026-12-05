@@ -349,6 +349,18 @@ lessons:
       - "archon/tests/test_allocator.py (L030 Gate 1 tests: Bio+Banshee Phoenix counter, L004 Medivac/Viking non-regression, PhoenixSkill registration)"
     status: codified
 
+  - id: L031
+    date: "2026-12-04"
+    source: "Local --timeout 2400 sweep (VeTerran-revived Div 2 [1932] LeyLinesAIE_v3)"
+    layer: macro
+    symptom: "RoboticsFacility finished at 04:02 yet built 0 Immortals in 7.5 minutes while floating 534-958 gas; TwilightCouncil (09:42) and RoboticsBay (09:59) were delayed by 4+ minutes."
+    root_cause: "allow_tech_reserve required total_army >= 5, so during prolonged 1-1-1 defense with 3-4 standing units, Warp Gates sniped every 100-125m tick, starving 275m Immortals and 150m Twilight/RoboBay while gas climbed past 950."
+    safeguards:
+      - "archon/bot/allocator.py (unlock allow_tech_reserve when workers >= 24 and (total_army >= 5 or (total_army >= 3 and vespene >= 300)))"
+      - "archon/bot/macro.py (place TwilightCouncil/TemplarArchive/RoboticsBay ahead of normal WarpGate spawns when vespene >= 350 and not prioritize_gateway_spawn)"
+      - "archon/tests/test_allocator.py::test_l031_gas_float_unlocks_robo_reservation_with_three_units"
+    status: codified
+
 
 
 

@@ -198,6 +198,13 @@ tasks:
     status: done
     result: "Gate 1 71/71 OK (1.12s, AST isolated); rebuilt & uploaded to bot 1529"
 
+  - id: ARCH-GASFLOAT-TECH-L031
+    owner_file: archon/bot/allocator.py
+    benchmark: "archon/verify.py --gate 1 && harness/measure_strength.py --bot archon --opponents VeTerran-revived --timeout 2400"
+    goal: "Eliminate prolonged-defense Robo/Stargate & Twilight/RoboBay mineral starvation when floating >=300-350 gas with 3-4 standing units (L031 — VeTerran-revived)."
+    status: done
+    result: "Gate 1 72/72 OK; rebuilt & uploaded to bot 1529"
+
 
 
 
