@@ -206,13 +206,19 @@ class MacroMixin:
             and self.minerals >= 100
         ):
             bay_bonus = (
-                4 if self.structure_present_or_pending(UnitID.ROBOTICSBAY) else 0
+                4
+                if (
+                    self.structure_present_or_pending(UnitID.ROBOTICSBAY)
+                    or self.structure_present_or_pending(UnitID.FLEETBEACON)
+                )
+                else 0
             )
             supply_buf = min(
-                20,
+                22,
                 4
                 + 2 * len(self.townhalls.ready)
                 + 2 * self.structures(UnitID.ROBOTICSFACILITY).ready.amount
+                + 2 * self.structures(UnitID.STARGATE).ready.amount
                 + bay_bonus,
             )
             if self.supply_left + 8 * pend_pylons < supply_buf and pend_pylons < 2:
@@ -1110,16 +1116,22 @@ class MacroMixin:
             if (want_base_cannon and len(self.townhalls.ready) >= 3 and free_m >= 300)
             else (1 if want_base_cannon else 0)
         )
+        bat_per_base = (
+            1
+            if self.structures(UnitID.SHIELDBATTERY).amount < len(self.townhalls) + 1
+            else 0
+        )
         if (
             not early_gate_priority
             and free_m >= (150 if want_base_cannon else 100)
             and (not self._home_threat() or want_base_cannon)
+            and (cannons_per_base > 0 or bat_per_base > 0)
         ):
             macro_plan.add(
                 ProtossStaticDefence(
                     pylons_per_base=1,
                     photon_cannons_per_base=cannons_per_base,
-                    shield_batteries_per_base=1,
+                    shield_batteries_per_base=bat_per_base,
                 )
             )
         if (
@@ -1182,8 +1194,10 @@ class MacroMixin:
             return reserve_m, free_m
         target_per_base = 2 if (len(ready_ths) >= 3 and self.minerals >= 350) else 1
         cannons = self.structures(UnitID.PHOTONCANNON)
+        if cannons.amount >= min(6, target_per_base * len(ready_ths)):
+            return reserve_m, free_m
         for th in ready_ths:
-            if cannons.closer_than(11.5, th).amount < target_per_base:
+            if cannons.closer_than(16.0, th).amount < target_per_base:
                 self._queue_structure(
                     macro_plan,
                     th.position,

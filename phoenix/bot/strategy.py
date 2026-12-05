@@ -284,10 +284,15 @@ class StrategyMixin:
         locusts = len(enemy_dict[UnitID.LOCUSTMP]) + len(
             enemy_dict[UnitID.LOCUSTMPFLYING]
         )
+        tanks = len(enemy_dict[UnitID.SIEGETANK]) + len(
+            enemy_dict[UnitID.SIEGETANKSIEGED]
+        )
+        banshees = len(enemy_dict[UnitID.BANSHEE])
         return (
             capital_air >= 6.0
             or swarmhosts >= 1
             or locusts >= 4
+            or (len(self.townhalls) >= 3 and banshees >= 3 and tanks >= 3)
             or (
                 len(self.townhalls) >= 3
                 and (lurkers >= 3 or (lurkers >= 2 and self.time >= 540.0))

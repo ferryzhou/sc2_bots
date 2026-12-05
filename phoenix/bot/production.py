@@ -325,11 +325,19 @@ class ProductionMixin:
         sg_count = self._unit_total(UnitID.VOIDRAY) + self._unit_total(
             UnitID.TEMPEST
         )
+        supply_ok = self.supply_left >= supply_need or (
+            self.supply_cap < 200
+            and (self.already_pending(UnitID.PYLON) > 0 or self.supply_left >= 2)
+        )
         if not (
             self._army_supply() >= 8.0
-            and self._unit_total(UnitID.STALKER) >= 4
-            and self.vespene >= 120
-            and self.supply_left >= supply_need
+            and (
+                self._unit_total(UnitID.STALKER)
+                + self._unit_total(UnitID.ZEALOT)
+            )
+            >= 4
+            and self.vespene >= 100
+            and supply_ok
             and self.time >= self._stargate_save_cooldown_until
         ):
             self._stargate_save_since = 0.0
