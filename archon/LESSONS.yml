@@ -361,6 +361,17 @@ lessons:
       - "archon/tests/test_allocator.py::test_l031_gas_float_unlocks_robo_reservation_with_three_units"
     status: codified
 
+  - id: L032
+    date: "2026-12-04"
+    source: "Live AI Arena Div 4 (#5176049 vs saycheese — 5-Gate Proxy Pure Zealot)"
+    layer: strategy
+    symptom: "Built a 150m/100g defensive RoboticsFacility at 04:00 while 11 pure Zealots were inside our base, leaving only 4 Zealots + 2 Stalkers total."
+    root_cause: "want_defensive_robo's gas-bank clauses (vespene >= 200 and gateways >= 3) fired even against pure light-melee Zealot/Zergling floods (where Robo takes 46s+ and Immortals are weak vs Light), and one_base_defense didn't pivot to Adept+Stalker vs PvP pure Zealots."
+    safeguards:
+      - "archon/bot/strategy.py (pure_light_melee_rush suppresses gas-bank defensive Robo unless cloak/lurker/air scouted, and uses Adept 0.45 / Stalker 0.35 / Zealot 0.20 vs PvP pure Zealot rushes)"
+      - "archon/tests/test_allocator.py::test_l032_pure_zealot_rush_skips_robo_and_builds_adepts_stalkers"
+    status: codified
+
 
 
 

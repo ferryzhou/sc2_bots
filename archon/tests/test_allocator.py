@@ -919,6 +919,33 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
         self.assertGreaterEqual(d.reserved_minerals, 275, "Idle Robo must reserve 275m for Immortal when floating 520g")
         self.assertEqual(d.train_gateway, (), "WarpGates must not snipe 125m away from Immortal reservation")
 
+    def test_l032_pure_zealot_rush_skips_robo_and_builds_adepts_stalkers(self) -> None:
+        """L032 (saycheese): 5-Gate pure Zealot rush skips 150m/100g Robo and builds Adepts + Stalkers."""
+        plan = compute_plan(
+            _snap(
+                time=230.0,
+                bases=2,
+                workers=24,
+                minerals=150,
+                vespene=210,
+                gateways=3,
+                robos=0,
+                has_cyber=True,
+                opening_complete=True,
+            ),
+            EnemyRead(
+                race="Protoss",
+                seen_bases=1,
+                seen_one_base_allin=True,
+                lethal_home_threat=True,
+                home_threat_value=600.0,
+                threat=ThreatProfile(light_ground=0.95, armored_ground=0.05),
+            ),
+        )
+        self.assertEqual(plan.target_robos, 0, "Do not spend 150m/100g on Robo while holding pure Zealot rush")
+        self.assertGreaterEqual(plan.composition.get(UnitID.ADEPT, 0.0), 0.40)
+        self.assertGreaterEqual(plan.composition.get(UnitID.STALKER, 0.0), 0.30)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
