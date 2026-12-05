@@ -12,10 +12,12 @@ from ares import AresBot
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 
 import bot.compat  # noqa: F401 - 4.10 linux client compatibility patches
+from bot.assessment import assess_opponent
 from bot.combat import CombatCoordinator
 from bot.intel import NON_COMBAT, IntelTracker, unit_value
 from bot.macro import MacroExecutor
 from bot.strategy import compute_plan
+from bot.telemetry import TelemetryLogger
 from bot.types import MacroSnapshot, Posture
 
 
@@ -25,22 +27,31 @@ class ArchonBot(AresBot):
         self.intel = IntelTracker()
         self.macro = MacroExecutor()
         self.combat = CombatCoordinator()
+        self.telemetry = TelemetryLogger()
         self._last_logged_posture: str = ""
 
     async def on_start(self) -> None:
         await super().on_start()
 
+    async def on_end(self, game_result) -> None:
+        self.telemetry.close()
+        await super().on_end(game_result)
+
     async def on_step(self, iteration: int) -> None:
         await super().on_step(iteration)
 
-        # 1. Read opponent intelligence
+        # 1. Pillar 1: Read opponent intelligence
         enemy_read = self.intel.update(self)
 
-        # 2. Build immutable snapshot of our own state
-        snap = self._snapshot()
+        # 2. Pillar 2: Infer hidden opponent state, archetype, and weaknesses
+        assessment = assess_opponent(enemy_read, self.time)
 
-        # 3. Compute declarative strategic Plan (pure function)
+        # 3. Build immutable snapshot & compute Pillar 3 declarative strategic Plan
+        snap = self._snapshot()
         plan = compute_plan(snap, enemy_read)
+
+        # Opt-in structured telemetry (inactive on ladder unless ARCHON_TELEMETRY_DIR is set)
+        self.telemetry.maybe_log(self, snap, enemy_read, assessment, plan)
 
         # L009 / L026: Abort the ares build runner if Strategy switches to HOLD/DEFEND, OR if
         # the opening stalls (natural blocked by cannon/pylon/hatchery -> banking >=500m or >=175s).
@@ -50,10 +61,10 @@ class ArchonBot(AresBot):
         ):
             self.build_order_runner.set_build_completed()
 
-        # 4. Execute macro strictly from Plan
+        # 4. Pillar 4: Execute macro strictly from Plan
         await self.macro.step(self, plan, opening_complete=snap.opening_complete or self.build_order_runner.build_completed)
 
-        # 5. Execute combat by dispatching each unit type to its isolated UnitSkill
+        # 5. Pillar 5: Execute combat by dispatching each unit type to its isolated UnitSkill
         self.combat.step(self, plan, enemy_read)
 
     def _snapshot(self) -> MacroSnapshot:
