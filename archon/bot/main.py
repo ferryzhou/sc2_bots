@@ -16,6 +16,7 @@ from bot.assessment import assess_opponent
 from bot.combat import CombatCoordinator
 from bot.intel import NON_COMBAT, IntelTracker, unit_value
 from bot.macro import MacroExecutor
+from bot.scout import ScoutController
 from bot.strategy import compute_plan
 from bot.telemetry import TelemetryLogger
 from bot.types import MacroSnapshot, Posture
@@ -25,6 +26,7 @@ class ArchonBot(AresBot):
     def __init__(self, game_step_override: Optional[int] = None):
         super().__init__(game_step_override)
         self.intel = IntelTracker()
+        self.scout = ScoutController()
         self.macro = MacroExecutor()
         self.combat = CombatCoordinator()
         self.telemetry = TelemetryLogger()
@@ -66,6 +68,9 @@ class ArchonBot(AresBot):
 
         # 5. Pillar 5: Execute combat by dispatching each unit type to its isolated UnitSkill
         self.combat.step(self, plan, enemy_read)
+
+        # Pillar 1 active scouting (spare Observer #2+ only, runs after combat so Observer #1 stays with army)
+        self.scout.step(self, enemy_read, assessment)
 
     def _snapshot(self) -> MacroSnapshot:
         combat_units = [u for u in self.units if u.type_id not in NON_COMBAT]

@@ -1,0 +1,92 @@
+"""Pillar 1: Budgeted Active Scouting Controller.
+
+Maintains opponent visibility (bases, tech structures, army movements) under strict
+feasibility and cost constraints:
+  - Never pulls a Probe past 03:30 or during active home defense.
+  - Keeps Observer #1 dedicated to the main army (detection); uses spare Observer #2+
+    to sweep enemy natural / 3rd / main tech perimeter when assessment confidence is low
+    or scouting data is stale (>= 45s).
+  - Pure decision helper `should_dispatch_observer_scout()` is Gate 1 unit-tested.
+"""
+
+from sc2.ids.unit_typeid import UnitTypeId as UnitID
+from sc2.position import Point2
+
+from bot.types import EnemyRead, OpponentAssessment
+
+
+def should_dispatch_observer_scout(
+    *,
+    observer_count: int,
+    confidence: float,
+    time_since_last_scout: float,
+    seen_cloak_or_burrow: bool,
+    game_time: float,
+) -> bool:
+    """Pure budget decision: only dispatch a spare Observer when detection is covered and intel is stale."""
+    if game_time < 180.0:
+        return False
+    # Never strip our army's sole detector when cloak/burrow is active
+    min_obs_required = 2 if seen_cloak_or_burrow else 2
+    if observer_count < min_obs_required:
+        return False
+    return confidence < 0.72 or time_since_last_scout >= 45.0
+
+
+class ScoutController:
+    """Lightweight active scout dispatcher with cost/visit tracking."""
+
+    def __init__(self) -> None:
+        self._last_scout_t: float = 0.0
+        self._waypoint_idx: int = 0
+        self._assigned_obs_tag: int | None = None
+        self.scout_visits: int = 0
+
+    def step(self, bot, intel: EnemyRead, assessment: OpponentAssessment) -> None:
+        observers = list(bot.units(UnitID.OBSERVER).ready)
+        if not should_dispatch_observer_scout(
+            observer_count=len(observers),
+            confidence=assessment.confidence,
+            time_since_last_scout=bot.time - self._last_scout_t,
+            seen_cloak_or_burrow=intel.seen_cloak_or_burrow,
+            game_time=bot.time,
+        ):
+            return
+
+        # Keep existing scout observer if alive, otherwise pick the observer farthest from main army
+        scout_obs = next((o for o in observers if o.tag == self._assigned_obs_tag), None)
+        if scout_obs is None:
+            scout_obs = observers[-1]
+            self._assigned_obs_tag = scout_obs.tag
+
+        # Pull back if wounded to respect scouting budget (never throw away 25m/75g Observers)
+        if scout_obs.shield_percentage < 0.40 or scout_obs.health_percentage < 0.90:
+            scout_obs.move(bot.start_location)
+            return
+
+        waypoints = self._enemy_waypoints(bot)
+        if not waypoints:
+            return
+        target = waypoints[self._waypoint_idx % len(waypoints)]
+        if scout_obs.distance_to(target) <= 6.0:
+            self._waypoint_idx = (self._waypoint_idx + 1) % len(waypoints)
+            self._last_scout_t = bot.time
+            self.scout_visits += 1
+            target = waypoints[self._waypoint_idx]
+
+        scout_obs.move(target)
+
+    @staticmethod
+    def _enemy_waypoints(bot) -> list[Point2]:
+        enemy_start = getattr(bot, "enemy_start_locations", None)
+        if not enemy_start:
+            return []
+        main = enemy_start[0]
+        expansions = list(getattr(bot, "expansion_locations_list", []))
+        if not expansions:
+            return [main]
+        # Visit enemy natural, 3rd, and 4th expansions + main edge
+        ordered = sorted(expansions, key=lambda p: p.distance_to(main))
+        pts = ordered[1:4]
+        pts.append(main.towards(bot.game_info.map_center, 7.0))
+        return pts

@@ -156,6 +156,28 @@ class FivePillarTests(unittest.TestCase):
         self.assertGreaterEqual(len(plan.milestones), 2)
         self.assertGreater(plan.win_prob_estimate, 0.50)
 
+    def test_pillar1_budgeted_observer_scouting_respects_detector_floor(self) -> None:
+        from bot.scout import should_dispatch_observer_scout
+
+        # Never strip sole Observer (observer_count == 1)
+        self.assertFalse(
+            should_dispatch_observer_scout(
+                observer_count=1, confidence=0.30, time_since_last_scout=90.0, seen_cloak_or_burrow=True, game_time=300.0
+            )
+        )
+        # With 2+ Observers and low confidence, dispatch spare Observer #2
+        self.assertTrue(
+            should_dispatch_observer_scout(
+                observer_count=2, confidence=0.45, time_since_last_scout=20.0, seen_cloak_or_burrow=True, game_time=300.0
+            )
+        )
+        # With high confidence and fresh scout (<45s), conserve Observer
+        self.assertFalse(
+            should_dispatch_observer_scout(
+                observer_count=2, confidence=0.85, time_since_last_scout=20.0, seen_cloak_or_burrow=False, game_time=300.0
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
