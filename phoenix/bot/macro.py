@@ -712,19 +712,21 @@ class MacroMixin:
                 reserve_m, reserve_g = 175, max(reserve_g, 100)
 
         enemy_archons = len(self.mediator.get_enemy_army_dict[UnitID.ARCHON])
+        enemy_mutas = len(self.mediator.get_enemy_army_dict[UnitID.MUTALISK])
+        urgent_archon = enemy_archons >= 2 or enemy_mutas >= 5
         charge_underway = not self._upgrade_needed(UpgradeId.CHARGE)
         if (
-            not need_expand
+            (not need_expand or enemy_mutas >= 5)
             and UnitID.VOIDRAY not in comp
-            and (self.time >= 390.0 or enemy_archons >= 2)
-            and len(self.townhalls.ready) >= 3
-            and army_supply >= 26.0
-            and (robos_now + pend_robos >= 2 or enemy_archons >= 2)
-            and (charge_underway or enemy_archons >= 2)
+            and (self.time >= 390.0 or urgent_archon)
+            and len(self.townhalls.ready) >= (2 if enemy_mutas >= 5 else 3)
+            and army_supply >= (18.0 if enemy_mutas >= 5 else 26.0)
+            and (robos_now + pend_robos >= 2 or urgent_archon)
+            and (charge_underway or urgent_archon)
             and bool(self.structures(UnitID.TWILIGHTCOUNCIL).ready)
             and self._can_queue_unique(UnitID.TEMPLARARCHIVE)
-            and not self._serious_home_threat()
-            and (self.vespene >= 225 or enemy_archons >= 1)
+            and (not self._serious_home_threat() or enemy_mutas >= 5)
+            and (self.vespene >= 225 or enemy_archons >= 1 or enemy_mutas >= 5)
         ):
             self._queue_structure(
                 macro_plan,
@@ -733,7 +735,7 @@ class MacroMixin:
                 to_count=1,
                 production=False,
             )
-            if reserve_m == 0 and can_pause and self.vespene >= 200:
+            if reserve_m == 0 and can_pause and self.vespene >= 150:
                 reserve_m, reserve_g = 150, max(reserve_g, 150)
         return reserve_m, reserve_g
 
@@ -969,6 +971,7 @@ class MacroMixin:
                 not self.structures(UnitID.ROBOTICSFACILITY).ready.idle
                 or free_g >= 300
                 or len(enemy_dict[UnitID.ARCHON]) >= 2
+                or len(enemy_dict[UnitID.MUTALISK]) >= 5
             )
         ):
             ht_share = 0.24

@@ -1087,6 +1087,76 @@ def test_ground_units_push_forward_under_siege_tank_fire():
     assert not any(isinstance(b, StutterUnitBack) for b in m_tank.items)
 
 
+# ---------------------------------------------------------------------------
+# 14. Large-Army Harass Split & Anti-Mutalisk/Ultralisk Response (Iter 47)
+# ---------------------------------------------------------------------------
+def test_large_army_splits_minor_harass_even_before_attack_commenced():
+    th = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    ravens = [
+        make_unit(UnitID.RAVEN, (30.0, 20.0), is_flying=True) for _ in range(2)
+    ]
+    stalkers = [make_unit(UnitID.STALKER, (40.0, 20.0)) for _ in range(30)]
+    bot = make_bot(
+        time=1200.0,
+        supply_used=180,
+        supply_cap=200,
+        townhalls=[th],
+        structures=[th],
+        units=stalkers,
+        enemy_units=ravens,
+    )
+    bot._commenced_attack = False
+    bot._micro = lambda *a, **kw: None
+    bot._ground_engage_pos = lambda p, *a, **kw: p
+    res = bot._try_split_minor_harass(
+        ravens[0], bot.enemy_units, 4.0, bot.units, 60.0
+    )
+    assert res is not None
+    attackers, atk_sup = res
+    assert len(attackers) >= 20 and atk_sup >= 40.0
+
+
+def test_mutalisk_and_ultralisk_unlock_archons_and_immortals():
+    from bot.consts import CHARGELOT_IMMORTAL_COMP
+
+    th1 = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    th2 = make_unit(UnitID.NEXUS, (50.0, 20.0))
+    tc = make_unit(UnitID.TWILIGHTCOUNCIL, is_ready=True)
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True)
+    enemy_dict = {
+        UnitID.MUTALISK: [
+            make_unit(UnitID.MUTALISK, is_flying=True) for _ in range(10)
+        ],
+        UnitID.ULTRALISK: [make_unit(UnitID.ULTRALISK) for _ in range(2)],
+    }
+    bot = make_bot(
+        time=420.0,
+        minerals=400,
+        vespene=200,
+        townhalls=[th1, th2],
+        structures=[th1, th2, tc, robo],
+        units=[make_unit(UnitID.STALKER) for _ in range(12)],
+        enemy_army_dict=enemy_dict,
+        upgrades={UpgradeId.CHARGE},
+    )
+    bot._enemy_armored_light_supply = lambda: (12.0, 0.0)
+    bot._enemy_air_supply = lambda: 20.0
+    # Mutalisks + Ultralisks must keep Immortals active (CHARGELOT_IMMORTAL_COMP)
+    assert bot._choose_army_comp() is CHARGELOT_IMMORTAL_COMP
+
+    # >=5 Mutalisks on 2 bases with ready TwilightCouncil must queue TemplarArchive immediately
+    plan = MacroPlan()
+    bot._plan_scaling_and_late_tech(
+        plan, CHARGELOT_IMMORTAL_COMP, Point2((20.0, 20.0)), True, False, True, 24.0, 0, 0
+    )
+    queued = [
+        m.structure_id
+        for m in plan.macros
+        if isinstance(m, BuildStructure)
+    ]
+    assert UnitID.TEMPLARARCHIVE in queued
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

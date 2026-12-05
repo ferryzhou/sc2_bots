@@ -192,6 +192,12 @@ class StrategyMixin:
             or (air >= 6.0 and own_aa < 1.5 * air)
             or (air_raiders >= 2 and own_aa < 2.8 * max(air, 6.0))
         ):
+            if len(enemy_dict[UnitID.ULTRALISK]) >= 1 or (
+                armored >= 18.0 and own_aa >= 1.5 * air
+            ):
+                return (
+                    CHARGELOT_IMMORTAL_COMP if has_charge else IMMORTAL_COMP
+                )
             return (
                 CHARGELOT_AA_COMP if (has_charge and ground >= 10.0) else ARMY_COMP
             )
@@ -253,9 +259,11 @@ class StrategyMixin:
 
     def _proactive_colossus_timing(self, armored: float, light: float) -> bool:
         """Start RoboticsBay/Colossus early vs PvT Bio and 3-base PvZ."""
+        air = self._enemy_air_supply()
         if (
             not self.structures(UnitID.ROBOTICSFACILITY).ready
             or self._unit_total(UnitID.COLOSSUS) >= 2
+            or (air >= 6.0 and air > armored + light)
         ):
             return False
         if (

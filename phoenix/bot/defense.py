@@ -514,11 +514,19 @@ class DefenseMixin:
         forces_supply: float,
     ) -> Optional[tuple[Units, float]]:
         """Peel a proportional defender squad vs minor harass while main push continues."""
+        large_army_override = (
+            forces_supply >= 50.0 or self.supply_used >= 160
+        ) and local_home_supply <= max(10.0, 0.25 * forces_supply)
         if not (
-            self._commenced_attack
-            and not self._emergency
-            and forces_supply >= 32.0
-            and local_home_supply <= max(10.0, 0.35 * forces_supply)
+            not self._emergency
+            and (
+                (
+                    self._commenced_attack
+                    and forces_supply >= 32.0
+                    and local_home_supply <= max(10.0, 0.35 * forces_supply)
+                )
+                or large_army_override
+            )
         ):
             return None
         need_aa = any(u.is_flying for u in local_home)
