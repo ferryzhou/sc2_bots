@@ -60,6 +60,9 @@ class FakeUnits(list):
     def closest_distance_to(self, pos) -> float:
         return min(u.distance_to(pos) for u in self)
 
+    def closer_than(self, dist: float, pos) -> "FakeUnits":
+        return FakeUnits([u for u in self if u.distance_to(pos) < dist])
+
 
 def make_unit(
     type_id: UnitID,
@@ -847,6 +850,49 @@ def test_robo_keeps_training_immortals_below_four_and_colossus_in_air_comp():
     bot2._enemy_air_supply = lambda: 6.0
     bot2._train_robo_units(CHARGELOT_CAPITAL_AIR_COMP)
     assert trained == [UnitID.COLOSSUS]
+
+
+# ---------------------------------------------------------------------------
+# 11. Anti-SwarmHost Air Transition & Priority Anti-Harass Cannons (Iter 43)
+# ---------------------------------------------------------------------------
+def test_swarmhost_triggers_immediate_air_counter_and_siege_priority():
+    from bot.consts import CAPITAL_AIR_COMP, SIEGE_PRIORITY_TYPES
+
+    assert UnitID.SWARMHOSTMP in SIEGE_PRIORITY_TYPES
+    assert UnitID.SWARMHOSTBURROWEDMP in SIEGE_PRIORITY_TYPES
+    ths2 = [make_unit(UnitID.NEXUS) for _ in range(2)]
+    bot = make_bot(
+        time=310.0,
+        enemy_race=Race.Zerg,
+        townhalls=ths2,
+        enemy_army_dict={UnitID.SWARMHOSTMP: [make_unit(UnitID.SWARMHOSTMP)]},
+    )
+    bot._enemy_air_supply = lambda: 0.0
+    bot._enemy_armored_light_supply = lambda: (4.0, 0.0)
+    assert bot._choose_army_comp() is CAPITAL_AIR_COMP
+    assert bot._seen_capital_air is True
+
+
+def test_anti_harass_cannon_reserves_150m_before_gateway_spawns():
+    ths2 = [make_unit(UnitID.NEXUS, (20.0, 20.0)), make_unit(UnitID.NEXUS, (50.0, 20.0))]
+    forge = make_unit(UnitID.FORGE, is_ready=True)
+    bot = make_bot(
+        time=330.0,
+        minerals=200,
+        townhalls=ths2,
+        structures=[forge],
+        enemy_army_dict={UnitID.BANSHEE: [make_unit(UnitID.BANSHEE)]},
+    )
+    plan = MacroPlan()
+    res_m, free_m = bot._plan_anti_harass_cannons(plan, Point2((20.0, 20.0)), 16.0, 0, 200)
+    assert res_m >= 150
+    assert free_m == 50
+    cannons = [
+        b
+        for b in plan.macros
+        if isinstance(b, BuildStructure) and b.structure_id == UnitID.PHOTONCANNON
+    ]
+    assert len(cannons) == 1
 
 
 if __name__ == "__main__":
