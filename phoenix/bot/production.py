@@ -376,10 +376,12 @@ class ProductionMixin:
         return (250, 175) if want_tempest else (250, 150)
 
     def _train_priority_units(
-        self, comp: dict[UnitID, dict]
+        self, comp: dict[UnitID, dict], saving_for_expand: bool = False
     ) -> tuple[int, int, int, int, int, int]:
         """Train urgent Observers, Stargate units, and Robo units in priority order."""
         obs_m, obs_g = self._train_observers(urgent_only=True)
+        if saving_for_expand:
+            return obs_m, obs_g, 0, 0, 0, 0
         if UnitID.VOIDRAY in comp:
             sg_count = self._unit_total(UnitID.VOIDRAY) + self._unit_total(
                 UnitID.TEMPEST

@@ -2,7 +2,7 @@
 
 > **Standing Rules:** Benchmark locally **only against downloadable AI Arena bots** with **`2400s` timeout** (+ pure-Python invariant unit tests and occasional online match requests; no weak sparring bots). Preserve one permanent snapshot row per iteration below.
 
-## 0. Iteration Snapshots (Iter 35 → Iter 48)
+## 0. Iteration Snapshots (Iter 35 → Iter 49)
 
 | Iter | PR / Commit | Unit Tests | Live Ladder (Comp 38) | Key Downloadable / Online Benchmarks | Headline Change |
 |---|---|---|---|---|---|
@@ -19,7 +19,8 @@
 | **45** | [#166](https://github.com/ferryzhou/sc2_bots/pull/166) (`daf733e`) | `28/28` | Div 5, **`1681`** (`112W–89L–3T`) | **`12PoolBot` (`1821`, Div 1) W `07:15`** (`3.94x`); **`Clicadinha` (`1731`, Div 2) W `23:37`** (`80v1` wk, **`12.32x`**); online **`who` W `17:53`** (`2.20x`, **`3W–1L`**) | Army-scaled `_serious_home_threat`, `35%` harass split, removed premature Tank+Banshee air-lock |
 | **46** | [#170](https://github.com/ferryzhou/sc2_bots/pull/170) (`48f92e1`) | `30/30` | Div 5, **`1681`** | **`VeTerran-revived` (`1932`, Div 1) W `12:27`** (`83v0` wk, `SiegeTankSieged` kills **`86→11`**); online `VeTerran` **Tie `45:00`** (`81v21` wk, `10,625v1,475` army) | Push-forward micro under `SiegeTankSieged` fire, balanced Robo/Stargate after `4` air units, 2-Colossus cap |
 | **47** | [#172](https://github.com/ferryzhou/sc2_bots/pull/172) (`e4089aa`) | `32/32` | **Div 4**, `1677` (`207` games) | Online **`who` (`1796`) W** (`#5177010`, **`4W–2L`**) + online **`VeTerran-revived` (`1932`) W** (`#5177011`, **`2/2` wins!**) | Large-army minor-harass split, instant 2-base anti-Mutalisk `TemplarArchives` (`Archons`), Ultralisk `CHARGELOT_IMMORTAL_COMP`, air-dominant Colossus guard |
-| **48** | [#177](https://github.com/ferryzhou/sc2_bots/pull/177) | **`33/33`** | **Div 4**, `1677` | **`MicroMachine` (`2340`, #1 Div 1) `14:41`, `8,600 / 11,200` (`0.77x` trade — all-time high, Cyclones shut down!)** | Added `CYCLONE` to `SIEGE_PRIORITY_TYPES`, close-range non-Blink Lock-On fight-back, `12.0` armored AA+Immortal threshold |
+| **48** | [#177](https://github.com/ferryzhou/sc2_bots/pull/177) (`ea30092`) | `33/33` | **Div 4**, `1677` | **`MicroMachine` (`2340`, #1 Div 1) `14:41`, `8,600 / 11,200` (`0.77x` trade — all-time high, Cyclones shut down!)** | Added `CYCLONE` to `SIEGE_PRIORITY_TYPES`, close-range non-Blink Lock-On fight-back, `12.0` armored AA+Immortal threshold |
+| **49** | [#178](https://github.com/ferryzhou/sc2_bots/pull/178) | **`34/34`** | **Div 4**, `1677` | **`MicroMachine` (`2340`, #1 Div 1) `15:04` (longest yet!): `83v79` wk @ `11:25`, `+1,250` army lead & `1.50x` trade @ `10:00`, Banshees shut down!** | `saving_for_expand` pauses Robo/Stargate direct drain until 3rd/4th Nexus drops (`-80s` faster 3rd!), 2 Cannons/base vs `3+` Banshees after `07:00` |
 
 ---
 
