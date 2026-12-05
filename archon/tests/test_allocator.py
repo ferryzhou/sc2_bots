@@ -956,6 +956,28 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
         self.assertEqual(compute_target_gas_buildings(38, 3, 500, False), 0, "Pause new Assimilators at >=450g")
         self.assertEqual(compute_target_gas_buildings(64, 4, 150, False), 8, "Scale to 8 gases on 4 bases when gas-hungry")
 
+    def test_l037_ling_flood_unlocks_tech_and_expand_at_14_supply_past_330s(self) -> None:
+        """L037 (12PoolBot): past 05:30 with >=14 army supply, unfreeze Twilight/Archons and expand."""
+        plan = compute_plan(
+            _snap(
+                time=350.0, bases=1, workers=21, minerals=120, vespene=360,
+                gateways=4, has_cyber=True, army_supply=16.0, army_value=950.0, opening_complete=True,
+            ),
+            EnemyRead(race="Zerg", seen_bases=2, seen_ling_flood=True, home_threat_value=0.0),
+        )
+        self.assertFalse(plan.freeze_gas_and_tech, "Must unfreeze tech past 05:30 with 16 army supply")
+        self.assertTrue(plan.want_twilight, "Must unlock Twilight -> Archons to spend 360g vs speedlings")
+        self.assertTrue(plan.allow_expand, "Must counter-expand once initial ling flood is held")
+
+    def test_l037_natural_shield_battery_triggers_on_early_lethal_threat(self) -> None:
+        """L037 (MicroMachine): 02:41 Cyclone/Reaper pressure (lethal_home_threat) immediately demands Nat Battery."""
+        plan = compute_plan(
+            _snap(time=162.0, bases=2, workers=24, gateways=2, has_cyber=True, opening_complete=True),
+            EnemyRead(race="Terran", seen_bases=1, lethal_home_threat=True, home_threat_value=250.0),
+        )
+        self.assertTrue(plan.want_shield_battery_at_nat)
+        self.assertGreaterEqual(plan.shield_batteries_target, 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
