@@ -708,6 +708,77 @@ def test_late_game_banshee_raiders_trigger_aa_comp():
     assert bot._choose_army_comp() is CHARGELOT_AA_COMP
 
 
+# ---------------------------------------------------------------------------
+# 10. Early Marauder Counter, Proactive Colossus & Anti-Lurker Air (Iter 40)
+# ---------------------------------------------------------------------------
+def test_early_marauder_triggers_zealot_immortal_and_immediate_robo():
+    from bot.consts import ZEALOT_IMMORTAL_COMP
+
+    core = make_unit(UnitID.CYBERNETICSCORE, is_ready=True)
+    gw = make_unit(UnitID.GATEWAY, is_ready=True)
+    bot = make_bot(
+        time=150.0,
+        vespene=110,
+        structures=[core, gw],
+        enemy_army_dict={UnitID.MARAUDER: [make_unit(UnitID.MARAUDER)]},
+    )
+    bot._emergency = True
+    bot._defense_opening = True
+    bot._enemy_air_supply = lambda: 0.0
+    bot._enemy_armored_light_supply = lambda: (2.0, 0.0)
+    assert bot._select_macro_comp(enemy_cannons_near_home=False) is ZEALOT_IMMORTAL_COMP
+    assert bot._need_emergency_robo(gates_total=1, emerg_army_supply=2.0, enemy_cannons_near_home=False) is True
+
+
+def test_proactive_colossus_activates_early_in_pvt_and_pvz():
+    from bot.consts import MIXED_ROBO_COMP
+
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True)
+    ths2 = [make_unit(UnitID.NEXUS) for _ in range(2)]
+    bot_t = make_bot(
+        time=280.0,
+        enemy_race=Race.Terran,
+        townhalls=ths2,
+        structures=[robo],
+    )
+    bot_t._enemy_air_supply = lambda: 0.0
+    bot_t._enemy_armored_light_supply = lambda: (2.0, 5.0)
+    assert bot_t._choose_army_comp() is MIXED_ROBO_COMP
+
+    ths3 = [make_unit(UnitID.NEXUS) for _ in range(3)]
+    bot_z = make_bot(
+        time=320.0,
+        enemy_race=Race.Zerg,
+        townhalls=ths3,
+        structures=[robo],
+    )
+    bot_z._enemy_air_supply = lambda: 0.0
+    bot_z._enemy_armored_light_supply = lambda: (10.0, 4.0)
+    assert bot_z._choose_army_comp() is MIXED_ROBO_COMP
+
+
+def test_mass_lurkers_trigger_air_breaker_and_siege_classification():
+    from bot.consts import CHARGELOT_CAPITAL_AIR_COMP, HEAVY_SIEGE_TYPES
+
+    assert UnitID.LURKERMP in HEAVY_SIEGE_TYPES
+    assert UnitID.LURKERMPBURROWED in HEAVY_SIEGE_TYPES
+
+    ths3 = [make_unit(UnitID.NEXUS) for _ in range(3)]
+    bot = make_bot(
+        time=600.0,
+        enemy_race=Race.Zerg,
+        townhalls=ths3,
+        upgrades={UpgradeId.CHARGE},
+        enemy_army_dict={
+            UnitID.LURKERMPBURROWED: [make_unit(UnitID.LURKERMPBURROWED) for _ in range(3)]
+        },
+    )
+    bot._enemy_air_supply = lambda: 0.0
+    bot._enemy_armored_light_supply = lambda: (12.0, 4.0)
+    assert bot._choose_army_comp() is CHARGELOT_CAPITAL_AIR_COMP
+    assert bot._seen_capital_air is True
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)
