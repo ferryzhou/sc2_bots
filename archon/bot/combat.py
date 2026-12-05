@@ -1,15 +1,16 @@
 """Combat coordinator: decides army objective, siege staging & dispatches each unit to its UnitSkill."""
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.position import Point2
 
+from bot.battle_eval import estimate_battle
 from bot.skills.registry import build_skill_registry
-from bot.types import EnemyRead, Plan, Posture, SkillContext
+from bot.types import BattleEstimate, EnemyRead, Plan, Posture, SkillContext
 
 ARMY_EXCLUDED = {UnitID.PROBE, UnitID.INTERCEPTOR, UnitID.HIGHTEMPLAR}
 NON_COMBAT_ARMY = {UnitID.OBSERVER, UnitID.WARPPRISM, UnitID.WARPPRISMPHASING}
@@ -331,6 +332,34 @@ class CombatCoordinator:
             engaged_in_breach=engaged_in_breach,
         )
 
+        # Pillar 5 (L035): Tactical Battle Outcome Estimator — abort clearly unwinnable away-from-home
+        # engagements (win_prob < 0.34) so we regroup with reinforcements instead of throwing our army away.
+        battle_retreat = False
+        if (
+            self._attack_committed
+            and not self._staging_for_siege
+            and intel.home_threat_value <= 0
+            and getattr(bot, "supply_used", 0) < 190
+            and bot.enemy_units
+        ):
+            local_ours = Counter(
+                u.type_id.name for u in combat_units if u.position.distance_to(main_centroid) <= 16.0
+            )
+            local_enemies = Counter(
+                e.type_id.name for e in bot.enemy_units if e.position.distance_to(main_centroid) <= 18.0
+            )
+            if local_ours and local_enemies:
+                est = estimate_battle(
+                    local_ours,
+                    local_enemies,
+                    in_siege_zone=bool(blocking_zones),
+                    cohesion=cohesion,
+                )
+                self.last_battle_estimate: BattleEstimate | None = est
+                if est.win_prob < 0.34:
+                    self._attack_committed = False
+                    battle_retreat = True
+
         if self._staging_for_siege:
             pathable_fn = getattr(bot, "in_pathing_grid", None)
             target = find_siege_staging_point(
@@ -339,6 +368,9 @@ class CombatCoordinator:
                 retreat_point,
                 pathable_fn=pathable_fn,
             )
+            dispatch_posture = Posture.HOLD
+        elif battle_retreat:
+            target = retreat_point
             dispatch_posture = Posture.HOLD
         else:
             target = objective

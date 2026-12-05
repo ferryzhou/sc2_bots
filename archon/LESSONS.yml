@@ -383,6 +383,28 @@ lessons:
       - "archon/tests/test_allocator.py::test_l033_mineral_first_gas_pacing"
     status: codified
 
+  - id: L034
+    date: "2026-12-05"
+    source: "Offline 5-Pillar Replay Evaluator (archon/eval/evaluate_replays.py across 12 recent replays)"
+    layer: macro
+    symptom: "Every normal macro game started Natural Nexus at 02:59-03:05 (90s late), cascading into 07:27-08:19 3rd Nexus and 44-45w at 08:00."
+    root_cause: "SafeExpand in protoss_builds.yml spent 450m on 2 Zealots + Gate #2 + Pylon before 27 expand, even though main.py already aborts build_order_runner immediately on Posture.HOLD/DEFEND when 16 worker_scout spots early rushes."
+    safeguards:
+      - "archon/protoss_builds.yml (all matchups use 20-expand GateExpand with 16 worker_scout arriving ~01:15 before 20 expand)"
+      - "archon/eval/evaluate_replays.py (tracks Nat & 3rd Nexus timings across all replays)"
+    status: codified
+
+  - id: L035
+    date: "2026-12-05"
+    source: "Phase 2 Pillar 5 Battle Outcome Estimator calibration (67 real historical engagements)"
+    layer: combat
+    symptom: "Attacking armies committed into unwinnable away-from-home engagements (e.g. half-army into entrenched enemy ball) and lost 1,500-3,000 army value instead of regrouping."
+    root_cause: "CombatCoordinator had no tactical battle-outcome check when Posture.ATTACK encountered a locally superior enemy force."
+    safeguards:
+      - "archon/bot/battle_eval.py + archon/bot/combat.py (abort away-from-home attack and regroup when estimate_battle().win_prob < 0.34, excluding home defense and >=190 maxed supply)"
+      - "archon/tests/test_five_pillars.py (unit tests for BattleEstimate & modifiers)"
+    status: codified
+
 
 
 

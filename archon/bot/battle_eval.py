@@ -159,10 +159,10 @@ def estimate_battle(
     our_eff = (our_raw * our_mult * cohesion_mod * upgrade_mod * siege_penalty) + battery_bonus
     enemy_eff = enemy_raw * enemy_mult
 
-    # Lanchester square-law-inspired log-ratio -> smooth win probability
+    # Lanchester log-ratio -> well-calibrated win probability (slope=2.2 avoids 0.00/1.00 overconfidence)
     ratio = our_eff / max(1.0, enemy_eff)
     log_adv = math.log(max(0.05, ratio))
-    win_prob = 1.0 / (1.0 + math.exp(-3.2 * log_adv))
+    win_prob = 1.0 / (1.0 + math.exp(-2.2 * log_adv))
     expected_trade = round(min(5.0, ratio ** 1.35), 2)
 
     if win_prob >= 0.58:
@@ -183,3 +183,12 @@ def estimate_battle(
         enemy_power=round(enemy_eff, 1),
         reason=reason,
     )
+
+
+FREE_SUMMONS: frozenset[str] = frozenset({
+    "locustmp",
+    "locustmpflying",
+    "interceptor",
+    "autoturret",
+    "broodling",
+})
