@@ -685,21 +685,27 @@ class MicroMixin:
             return
         if is_locked_on:
             cyclones = only_enemy_units.of_type(UnitID.CYCLONE)
-            away = (
-                unit.position.towards(cyclones.closest_to(unit).position, -6.0)
-                if cyclones
-                else self.start_location
-            )
-            if not self.in_pathing_grid(away):
-                away = self.start_location
-            maneuver.add(
-                PathUnitToTarget(
-                    unit=unit,
-                    grid=air_grid if unit.is_flying else grid,
-                    target=away,
+            closest_cyc = cyclones.closest_to(unit) if cyclones else None
+            if (
+                closest_cyc is None
+                or unit.distance_to(closest_cyc) >= 10.5
+                or len(forces) < 3
+            ):
+                away = (
+                    unit.position.towards(closest_cyc.position, -6.0)
+                    if closest_cyc is not None
+                    else self.start_location
                 )
-            )
-            return
+                if not self.in_pathing_grid(away):
+                    away = self.start_location
+                maneuver.add(
+                    PathUnitToTarget(
+                        unit=unit,
+                        grid=air_grid if unit.is_flying else grid,
+                        target=away,
+                    )
+                )
+                return
         under_siege_tank = not unit.is_flying and any(
             e.type_id == UnitID.SIEGETANKSIEGED and e.distance_to(unit) <= 13.5
             for e in only_enemy_units
