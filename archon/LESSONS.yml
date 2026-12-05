@@ -405,6 +405,17 @@ lessons:
       - "archon/tests/test_five_pillars.py (unit tests for BattleEstimate & modifiers)"
     status: codified
 
+  - id: L036
+    date: "2026-12-05"
+    source: "Live 5-Pillar Telemetry (12PoolBot UltraloveAIE_v2 & MicroMachine UltraloveAIE_v2)"
+    layer: macro
+    symptom: "12PoolBot was detected at t=77.9s (HOLD_LING_FLOOD) yet an in-flight Probe still spent 400m on Natural Nexus at t=80s; against MicroMachine, building Gate #2 before Stalker #1 left 0 ranged defenders at 02:39."
+    root_cause: "set_build_completed() did not cancel an already-dispatched Nexus builder Probe or <75% Natural Nexus, and GateExpand sent scout at 16 supply and built 22 gateway before 22 stalker."
+    safeguards:
+      - "archon/protoss_builds.yml (14 worker_scout arrives ~01:02 before 20 expand; 22 stalker builds immediately as CyberCore finishes before 24 gateway)"
+      - "archon/bot/main.py (stop Probes ordered to PROTOSSBUILD_NEXUS and cancel <75% Natural Nexus when HOLD/DEFEND + seen_ling_flood aborts opening)"
+    status: codified
+
 
 
 
