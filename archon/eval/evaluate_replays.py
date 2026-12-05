@@ -178,11 +178,49 @@ def _score_battle(burst: list[tuple[int, int, str, float]], snapshots, my_pid: i
     }
 
 
+def audit_telemetry(paths: list[str]) -> None:
+    """Summarize Pillar 1/2/3/4 metrics from opt-in JSONL telemetry logs."""
+    import json
+
+    print(f"Auditing {len(paths)} telemetry log(s)...\n")
+    print(f"{'Log':<44} {'Ticks':>5} {'MaxT':>5} {'AvgConf':>7} {'VisRatio':>8} {'PlanSw':>6} {'EndPlan':<22}")
+    print("-" * 105)
+    for p in paths:
+        rows = []
+        with open(p, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    rows.append(json.loads(line))
+        if not rows:
+            continue
+        max_t = int(rows[-1]["t"])
+        confs = [r["assessment"]["confidence"] for r in rows]
+        vis_ratios = [
+            min(1.0, max(r["intel"]["enemy_army_val"], r["intel"].get("remembered_army_val", 0.0)) / max(200.0, r["assessment"]["est_army_val"]))
+            for r in rows
+            if r["t"] >= 180.0
+        ]
+        plan_ids = [r["plan"]["id"] for r in rows]
+        switches = sum(1 for a, b in zip(plan_ids, plan_ids[1:]) if a != b)
+        avg_conf = sum(confs) / len(confs)
+        avg_vis = sum(vis_ratios) / len(vis_ratios) if vis_ratios else 0.0
+        print(
+            f"{os.path.basename(p)[:43]:<44} {len(rows):>5} {max_t//60:2d}:{max_t%60:02d} "
+            f"{avg_conf:7.2f} {avg_vis:8.2f} {switches:>6} {plan_ids[-1]:<22}"
+        )
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Offline 5-Pillar Replay Evaluator")
+    ap = argparse.ArgumentParser(description="Offline 5-Pillar Replay & Telemetry Evaluator")
     ap.add_argument("--replays", nargs="*", help="Explicit replay paths")
+    ap.add_argument("--telemetry", nargs="*", help="Telemetry JSONL paths to audit")
     ap.add_argument("--limit", type=int, default=12, help="Most recent N replays from archon/replays/versus/")
     args = ap.parse_args()
+
+    if args.telemetry:
+        audit_telemetry(args.telemetry)
+        return
 
     paths = args.replays or sorted(
         glob.glob(str(ARCHON_DIR / "replays" / "versus" / "*.SC2Replay")),

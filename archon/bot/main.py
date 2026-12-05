@@ -48,7 +48,7 @@ class ArchonBot(AresBot):
 
         # 3. Build immutable snapshot & compute Pillar 3 declarative strategic Plan
         snap = self._snapshot()
-        plan = compute_plan(snap, enemy_read)
+        plan = compute_plan(snap, enemy_read, assessment)
 
         # Opt-in structured telemetry (inactive on ladder unless ARCHON_TELEMETRY_DIR is set)
         self.telemetry.maybe_log(self, snap, enemy_read, assessment, plan)

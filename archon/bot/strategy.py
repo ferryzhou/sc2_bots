@@ -9,13 +9,15 @@ Because this module has zero SC2 runtime side effects, every strategic invariant
 is tested in <1s by archon/tests/test_invariants.py before touching a game.
 """
 
+import math
 from dataclasses import dataclass
 
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.ids.upgrade_id import UpgradeId
 
+from bot.assessment import assess_opponent
 from bot.counters import blend_counter_weights
-from bot.types import EnemyRead, MacroSnapshot, Plan, Posture
+from bot.types import EnemyRead, MacroSnapshot, OpponentAssessment, Plan, PlanMilestone, Posture
 
 _GROUND_FORGE_UPGRADES: tuple[UpgradeId, ...] = (
     UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1,
@@ -476,8 +478,78 @@ def _choose_composition(
     return {k: v / total for k, v in weights.items() if v > 0}
 
 
-def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
+def _plan_identity_and_milestones(
+    snap: MacroSnapshot, intel: EnemyRead, sit: _Situation, assessment: OpponentAssessment
+) -> tuple[str, tuple[PlanMilestone, ...], float]:
+    """Assign concrete plan_id, timed PlanMilestone checkpoints, and win-probability estimate (Phase 4)."""
+    if sit.ling_flood_defense:
+        plan_id = "HOLD_LING_FLOOD"
+        milestones = (
+            PlanMilestone("first_defenders", 150.0, 2.0),
+            PlanMilestone("four_gates", 240.0, 4.0),
+            PlanMilestone("counter_expand", 330.0, 2.0),
+        )
+    elif sit.one_base_defense:
+        plan_id = "HOLD_ONE_BASE_ALLIN"
+        milestones = (
+            PlanMilestone("batteries_2", 210.0, 2.0),
+            PlanMilestone("four_gates", 240.0, 4.0),
+            PlanMilestone("stabilize", 360.0, 2.0),
+        )
+    elif sit.skytoss_needed:
+        plan_id = "SKYTOSS_TRANSITION"
+        milestones = (
+            PlanMilestone("fleet_beacon", 480.0, 1.0),
+            PlanMilestone("stargates_3", 540.0, 3.0),
+        )
+    elif sit.mass_air or intel.seen_tempest or sit.air_threat_high:
+        plan_id = "ANTI_AIR_PHOENIX" if sit.light_air_dominant else "ANTI_AIR_VOIDRAY"
+        milestones = (
+            PlanMilestone("stargates_2", 360.0, 2.0),
+            PlanMilestone("third_nexus", 390.0, 3.0),
+        )
+    elif sit.mass_roach and not sit.heavy_light_swarm:
+        plan_id = "DOUBLE_ROBO_IMMORTAL"
+        milestones = (
+            PlanMilestone("robos_2", 330.0, 2.0),
+            PlanMilestone("third_nexus", 360.0, 3.0),
+        )
+    elif intel.race == "Protoss":
+        plan_id = "PVP_CIA_MACRO"
+        milestones = (
+            PlanMilestone("natural_nexus", 115.0, 2.0),
+            PlanMilestone("robo", 175.0, 1.0),
+            PlanMilestone("third_nexus", 330.0, 3.0),
+            PlanMilestone("templar_archive", 360.0, 1.0),
+            PlanMilestone("fourth_nexus", 480.0, 4.0),
+        )
+    else:
+        plan_id = "MACRO_BLINK_COLOSSUS"
+        milestones = (
+            PlanMilestone("natural_nexus", 115.0, 2.0),
+            PlanMilestone("twilight", 270.0, 1.0),
+            PlanMilestone("third_nexus", 330.0, 3.0),
+            PlanMilestone("robo_bay", 360.0, 1.0),
+            PlanMilestone("fourth_nexus", 480.0, 4.0),
+        )
+
+    # Smooth win-probability estimate combining economy, army, and base ratios vs OpponentAssessment
+    worker_adv = math.log(max(0.25, snap.workers / max(12.0, float(assessment.est_workers))))
+    army_adv = math.log(max(0.25, (snap.army_value + 250.0) / max(250.0, assessment.est_army_value + 250.0)))
+    base_adv = math.log(max(0.33, sit.total_bases / max(1.0, float(assessment.est_bases))))
+    logit = 1.4 * army_adv + 1.1 * worker_adv + 0.6 * base_adv
+    win_prob = round(max(0.10, min(0.90, 1.0 / (1.0 + math.exp(-logit)))), 3)
+    return plan_id, milestones, win_prob
+
+
+def compute_plan(
+    snap: MacroSnapshot,
+    intel: EnemyRead,
+    assessment: OpponentAssessment | None = None,
+) -> Plan:
     """Compute a complete, self-consistent execution plan for the current step."""
+    if assessment is None:
+        assessment = assess_opponent(intel, snap.time)
     sit = _classify_situation(snap, intel)
     attack_supply = _attack_supply_threshold(snap, intel)
     posture = _plan_posture(snap, intel, sit, attack_supply)
@@ -485,6 +557,7 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
     tech = _plan_tech_and_production(snap, intel, sit)
     comp = _choose_composition(snap, intel, sit, want_robo_bay=tech.want_robo_bay)
     upgrades = _plan_upgrades(snap, intel, sit, tech)
+    plan_id, milestones, win_prob = _plan_identity_and_milestones(snap, intel, sit, assessment)
 
     return Plan(
         posture=posture,
@@ -506,4 +579,7 @@ def compute_plan(snap: MacroSnapshot, intel: EnemyRead) -> Plan:
         want_templar_archive=tech.want_templar_archive,
         shield_batteries_target=tech.shield_batteries_target,
         freeze_gas_and_tech=sit.one_base_defense,
+        plan_id=plan_id,
+        milestones=milestones,
+        win_prob_estimate=win_prob,
     )

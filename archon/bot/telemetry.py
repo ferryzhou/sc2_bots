@@ -95,6 +95,7 @@ class TelemetryLogger:
             },
             "plan": {
                 "id": plan.plan_id,
+                "win_prob": plan.win_prob_estimate,
                 "posture": plan.posture.value,
                 "target_bases": plan.target_bases,
                 "allow_expand": plan.allow_expand,
