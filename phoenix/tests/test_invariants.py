@@ -779,6 +779,35 @@ def test_mass_lurkers_trigger_air_breaker_and_siege_classification():
     assert bot._seen_capital_air is True
 
 
+def test_zealot_meatshield_warps_in_while_saving_gas_for_robo():
+    from ares.behaviors.macro import SpawnController
+    from bot.consts import CHARGELOT_MIXED_COMP
+
+    ths4 = [make_unit(UnitID.NEXUS) for _ in range(4)]
+    units = [make_unit(UnitID.COLOSSUS) for _ in range(3)] + [
+        make_unit(UnitID.IMMORTAL) for _ in range(4)
+    ]
+    bot = make_bot(time=600.0, minerals=450, vespene=180, townhalls=ths4, units=units)
+    plan = MacroPlan()
+    # Reserving (300, 200) for Colossus leaves free_m=150, free_g=-20 -> must still warp Zealots!
+    bot._plan_gateway_spawns_and_scaling(
+        plan,
+        CHARGELOT_MIXED_COMP,
+        Point2((20.0, 20.0)),
+        True,
+        52.0,
+        False,
+        0,
+        300,
+        300,
+        200,
+        150,
+        -20,
+    )
+    spawns = [b for b in plan.macros if isinstance(b, SpawnController)]
+    assert len(spawns) == 1, "Expected 0-gas Zealot SpawnController when free_m=150 and free_g=-20"
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

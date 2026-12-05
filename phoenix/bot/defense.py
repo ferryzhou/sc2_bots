@@ -448,8 +448,8 @@ class DefenseMixin:
         elif (
             not self._obs_nat_check_active
             and (not self._need_detection or len(observers) >= 3)
-            and self.time >= 270.0
-            and self.time - self._last_obs_nat_check >= 75.0
+            and self.time >= 220.0
+            and self.time - self._last_obs_nat_check >= 60.0
         ):
             self._obs_nat_check_active = True
             self._last_obs_nat_check = self.time
