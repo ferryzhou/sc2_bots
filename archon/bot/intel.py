@@ -223,6 +223,8 @@ class IntelTracker:
             "armored_air": 0.0,
             "long_range_siege": 0.0,
         }
+        # Pillar 1 fog-of-war memory: tag -> (type_id, resource_value, last_seen_time)
+        self._remembered_enemies: dict[int, tuple[UnitID, float, float]] = {}
 
     def _scan_structures(self, bot, enemy_structs) -> tuple[int, int, int, int, float]:
         """Scan enemy structures for bases, tech latches, production counts, and proxy threats."""
@@ -332,7 +334,22 @@ class IntelTracker:
             if townhalls and townhalls.closest_distance_to(e) < 28.0:
                 home_threat += val
 
+            tag = getattr(e, "tag", None)
+            if tag is not None:
+                self._remembered_enemies[tag] = (ut, val, bot.time)
+
         return army_val, air_val, ground_val, home_threat, mass_air_now, roach_now, ling_now, tick_threat
+
+    def _update_fog_memory(self, bot, ttl_s: float = 90.0) -> float:
+        """Prune dead or stale (>ttl_s) enemy units from fog-of-war memory and return total value."""
+        dead_tags = getattr(getattr(bot, "state", None), "dead_units", ())
+        for tag in dead_tags:
+            self._remembered_enemies.pop(tag, None)
+        cutoff = bot.time - ttl_s
+        stale = [tag for tag, (_, _, seen_t) in self._remembered_enemies.items() if seen_t < cutoff]
+        for tag in stale:
+            del self._remembered_enemies[tag]
+        return sum(val for _, val, _ in self._remembered_enemies.values())
 
     def _update_threat_ema(self, tick_threat: dict[str, float]) -> ThreatProfile:
         """Update rolling EMA threat profile whenever combat units are observed."""
@@ -424,6 +441,7 @@ class IntelTracker:
         army_val, air_val, ground_val, unit_home_threat, mass_air_now, roach_now, ling_now, tick_threat = (
             self._scan_units(bot, bot.enemy_units, bot.townhalls)
         )
+        remembered_army_val = self._update_fog_memory(bot)
         home_threat_val = proxy_threat + unit_home_threat
         threat_profile = self._update_threat_ema(tick_threat)
         seen_bases = max(1, len(self._seen_base_positions))
@@ -467,4 +485,5 @@ class IntelTracker:
             seen_ling_flood=self._seen_ling_flood,
             seen_tempest=self._seen_tempest,
             threat=threat_profile,
+            remembered_army_value=remembered_army_val,
         )

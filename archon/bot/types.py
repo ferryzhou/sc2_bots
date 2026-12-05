@@ -64,6 +64,7 @@ class EnemyRead:
     seen_ling_flood: bool = False
     seen_tempest: bool = False
     threat: ThreatProfile = field(default_factory=ThreatProfile)
+    remembered_army_value: float = 0.0
 
 
 @dataclass(frozen=True)

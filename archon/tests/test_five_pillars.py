@@ -65,6 +65,47 @@ class FivePillarTests(unittest.TestCase):
         self.assertLess(siege_fight.win_prob, open_fight.win_prob)
         self.assertGreater(battery_fight.win_prob, open_fight.win_prob)
 
+    def test_pillar1_fog_of_war_memory_persistence_pruning_and_ttl(self) -> None:
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+
+        class _FakeUnits(list):
+            def closest_distance_to(self, u):
+                return 50.0
+
+        def _bot(t, enemies, dead=()):
+            return SimpleNamespace(
+                enemy_race=SimpleNamespace(name="Terran"),
+                time=t,
+                enemy_units=enemies,
+                enemy_structures=[],
+                townhalls=_FakeUnits([SimpleNamespace(position=Point2((10.0, 10.0)))]),
+                state=SimpleNamespace(dead_units=dead),
+                calculate_unit_value=lambda ut: SimpleNamespace(minerals=150, vespene=100),
+            )
+
+        tr = IntelTracker()
+        u1 = SimpleNamespace(tag=101, type_id=UnitID.BANSHEE, position=Point2((50.0, 50.0)), is_cloaked=False, is_burrowed=False)
+        u2 = SimpleNamespace(tag=102, type_id=UnitID.BANSHEE, position=Point2((52.0, 50.0)), is_cloaked=False, is_burrowed=False)
+
+        r1 = tr.update(_bot(300.0, [u1, u2]))
+        self.assertEqual(r1.remembered_army_value, 500.0)
+
+        # Units step into fog of war: visible drops to 0, remembered stays 500
+        r2 = tr.update(_bot(330.0, []))
+        self.assertEqual(r2.enemy_army_value, 0.0)
+        self.assertEqual(r2.remembered_army_value, 500.0)
+
+        # u1 dies -> pruned from memory, u2 remains
+        r3 = tr.update(_bot(340.0, [], dead=(101,)))
+        self.assertEqual(r3.remembered_army_value, 250.0)
+
+        # Past 90s TTL -> u2 expires
+        r4 = tr.update(_bot(395.0, []))
+        self.assertEqual(r4.remembered_army_value, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
