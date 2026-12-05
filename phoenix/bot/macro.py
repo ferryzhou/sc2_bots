@@ -1195,7 +1195,14 @@ class MacroMixin:
             or self.not_started_but_in_building_tracker(UnitID.PHOTONCANNON)
         ):
             return reserve_m, free_m
-        target_per_base = 2 if (len(ready_ths) >= 3 and self.minerals >= 350) else 1
+        target_per_base = (
+            2
+            if (
+                (len(ready_ths) >= 3 and self.minerals >= 350)
+                or (len(enemy_dict[UnitID.BANSHEE]) >= 3 and self.time >= 420.0)
+            )
+            else 1
+        )
         cannons = self.structures(UnitID.PHOTONCANNON)
         if cannons.amount >= min(6, target_per_base * len(ready_ths)):
             return reserve_m, free_m
@@ -1306,8 +1313,17 @@ class MacroMixin:
         self._plan_supply_and_pylons(
             macro_plan, prod_base, need_urgent_3x3, has_prod_3x3, has_any_3x3
         )
+        saving_for_expand = (
+            not self._emergency
+            and not self._all_in_read
+            and not self._serious_home_threat()
+            and army_supply >= 14.0
+            and len(self.townhalls) < self._desired_bases(army_supply)
+            and not self.already_pending(UnitID.NEXUS)
+            and self.minerals < 675
+        )
         obs_m, obs_g, robo_u_m, robo_u_g, sg_u_m, sg_u_g = (
-            self._train_priority_units(comp)
+            self._train_priority_units(comp, saving_for_expand=saving_for_expand)
         )
         reserve_m, reserve_g = max(obs_m, robo_u_m, sg_u_m), max(
             obs_g, robo_u_g, sg_u_g

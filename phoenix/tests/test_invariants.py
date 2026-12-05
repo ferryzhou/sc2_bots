@@ -1206,6 +1206,53 @@ def test_cyclone_focus_priority_and_close_lockon_fights_back():
     assert any(isinstance(b, PathUnitToTarget) for b in rec_far.items)
 
 
+# ---------------------------------------------------------------------------
+# 16. Expansion Priority Over Robo Drain & Mass Banshee Cannons (Iter 49)
+# ---------------------------------------------------------------------------
+def test_saving_for_expand_pauses_robo_drain_and_3_banshees_unlock_2_cannons():
+    th1 = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    th2 = make_unit(UnitID.NEXUS, (50.0, 20.0))
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    bot = make_bot(
+        time=420.0,
+        minerals=320,
+        vespene=200,
+        supply_cap=100,
+        supply_used=80,
+        townhalls=[th1, th2],
+        structures=[th1, th2, robo],
+        units=[make_unit(UnitID.STALKER) for _ in range(10)],
+    )
+    bot._non_det_observers_made = 2
+    # When saving_for_expand=True, Robo must NOT spend 275m on an Immortal!
+    obs_m, obs_g, robo_m, robo_g, sg_m, sg_g = bot._train_priority_units(
+        MIXED_ROBO_COMP, saving_for_expand=True
+    )
+    assert (robo_m, robo_g, sg_m, sg_g) == (0, 0, 0, 0)
+    assert not robo.train.called
+
+    # 3+ Banshees after 07:00 on 2 bases with 1 Cannon each -> queues a 2nd Cannon!
+    forge = make_unit(UnitID.FORGE, is_ready=True)
+    c1 = make_unit(UnitID.PHOTONCANNON, (25.0, 20.0))
+    c2 = make_unit(UnitID.PHOTONCANNON, (55.0, 20.0))
+    bot2 = make_bot(
+        time=450.0,
+        minerals=250,
+        townhalls=[th1, th2],
+        structures=[th1, th2, forge, c1, c2],
+        enemy_army_dict={
+            UnitID.BANSHEE: [make_unit(UnitID.BANSHEE) for _ in range(3)]
+        },
+    )
+    plan = MacroPlan()
+    res_m, _ = bot2._plan_anti_harass_cannons(plan, Point2((20.0, 20.0)), 20.0, 0, 250)
+    assert res_m == 150
+    assert any(
+        isinstance(m, BuildStructure) and m.structure_id == UnitID.PHOTONCANNON
+        for m in plan.macros
+    )
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)
