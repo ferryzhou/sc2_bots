@@ -152,13 +152,7 @@ class MacroExecutor:
                 )
             )
 
-        # 9. Normal Gateway/WarpGate execution — strictly warps the exact units allocated by
-        #    ProductionAllocator so SpawnController NEVER overrides deficits or starves gas units.
-        if decision.train_gateway and not decision.prioritize_gateway_spawn:
-            _add_gateway_spawns()
-
-        # 10. Secondary tech structures strictly from remaining unreserved budget
-        if decision.allow_secondary_tech:
+        def _add_secondary_tech() -> None:
             if (
                 plan.want_twilight
                 and not bot.structures(UnitID.TWILIGHTCOUNCIL)
@@ -182,6 +176,27 @@ class MacroExecutor:
                 and bot.structures(UnitID.ROBOTICSFACILITY).ready
             ):
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.ROBOTICSBAY))
+
+        # L031 (VeTerran-revived): When floating >=350 gas and not in critical army shortage,
+        # place TwilightCouncil/TemplarArchive/RoboticsBay (150m) BEFORE normal WarpGate warps
+        # so 100-125m warps cannot starve gas-sink tech structures for 4+ minutes.
+        high_gas_tech_priority = (
+            decision.allow_secondary_tech
+            and bot.vespene >= 350
+            and not decision.prioritize_gateway_spawn
+        )
+        if high_gas_tech_priority:
+            _add_secondary_tech()
+
+        # 9. Normal Gateway/WarpGate execution — strictly warps the exact units allocated by
+        #    ProductionAllocator so SpawnController NEVER overrides deficits or starves gas units.
+        if decision.train_gateway and not decision.prioritize_gateway_spawn:
+            _add_gateway_spawns()
+
+        # 10. Secondary tech structures strictly from remaining unreserved budget
+        if decision.allow_secondary_tech:
+            if not high_gas_tech_priority:
+                _add_secondary_tech()
 
             if (
                 plan.want_fleet_beacon

@@ -884,6 +884,41 @@ class AllocatorMultiUnitPlanTests(unittest.TestCase):
         self.assertIn(UnitID.PHOENIX, by_unit)
         self.assertIn("phoenix", by_name)
 
+    def test_l031_gas_float_unlocks_robo_reservation_with_three_units(self) -> None:
+        """L031 (VeTerran-revived): floating >=300 gas with >=3 units reserves for Immortal instead of starving Robo."""
+        plan = compute_plan(
+            _snap(
+                time=420.0,
+                bases=2,
+                workers=31,
+                minerals=140,
+                vespene=520,
+                gateways=4,
+                robos=1,
+                army_value=725.0,
+                army_supply=10.0,
+                opening_complete=True,
+            ),
+            EnemyRead(race="Terran", seen_bases=2, lethal_home_threat=True, home_threat_value=900.0),
+        )
+        state = ProductionState(
+            minerals=140,
+            vespene=520,
+            supply_left=16,
+            idle_robos=1,
+            idle_stargates=0,
+            idle_gates=3,
+            total_gates=4,
+            pending_gates=0,
+            total_bases=2,
+            workers=31,
+            unit_counts={UnitID.STALKER: 3, UnitID.ZEALOT: 1},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.ROBOTICSFACILITY}),
+        )
+        d = allocate_production(state, plan)
+        self.assertGreaterEqual(d.reserved_minerals, 275, "Idle Robo must reserve 275m for Immortal when floating 520g")
+        self.assertEqual(d.train_gateway, (), "WarpGates must not snipe 125m away from Immortal reservation")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
