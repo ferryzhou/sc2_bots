@@ -55,13 +55,25 @@ class ArchonBot(AresBot):
         # Opt-in structured telemetry (inactive on ladder unless ARCHON_TELEMETRY_DIR is set)
         self.telemetry.maybe_log(self, snap, enemy_read, assessment, plan)
 
-        # L009 / L026: Abort the ares build runner if Strategy switches to HOLD/DEFEND, OR if
-        # the opening stalls (natural blocked by cannon/pylon/hatchery -> banking >=500m or >=175s).
+        # L009 / L026 / L036: Abort the ares build runner if Strategy switches to HOLD/DEFEND, OR if
+        # the opening stalls (natural blocked -> banking >=500m or >=175s). Also stop any Probe walking
+        # to start a Natural Nexus and cancel an early (<75%) Natural Nexus against a 12-Pool ling flood.
         opening_stalled = (self.time >= 175.0) or (self.time >= 110.0 and self.minerals >= 500)
         if not self.build_order_runner.build_completed and (
             plan.posture in (Posture.HOLD, Posture.DEFEND) or opening_stalled
         ):
             self.build_order_runner.set_build_completed()
+
+        if plan.posture in (Posture.HOLD, Posture.DEFEND) and not plan.allow_expand and self.time < 165.0:
+            from sc2.ids.ability_id import AbilityId
+
+            for probe in self.workers:
+                if probe.orders and probe.orders[0].ability.id == AbilityId.PROTOSSBUILD_NEXUS:
+                    probe.stop()
+            if enemy_read.seen_ling_flood:
+                for nexus in self.townhalls.not_ready:
+                    if nexus.build_progress < 0.75:
+                        nexus(AbilityId.CANCEL_BUILDINPROGRESS)
 
         # 4. Pillar 4: Execute macro strictly from Plan
         await self.macro.step(self, plan, opening_complete=snap.opening_complete or self.build_order_runner.build_completed)

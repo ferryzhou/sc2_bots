@@ -33,18 +33,19 @@ BuildChoices:
             - GateExpand
 
 Builds:
-    # L034: Standard 1-Gate Fast Expand (~01:45-01:55 Natural Nexus, -75s faster than SafeExpand).
-    # 16 worker_scout arrives ~01:15 (before 20 expand); any scouted 12-Pool / 1-base rush
-    # immediately aborts build_order_runner via Posture.HOLD/DEFEND in main.py.
+    # L034 / L036: Standard GM 1-Gate Fast Expand (~01:48 Natural Nexus).
+    # - 14 worker_scout arrives ~01:02 (before 20 expand), catching 12-Pool in time to abort expand.
+    # - 22 stalker starts immediately as CyberCore finishes (before Gate #2), defending 02:30 Reaper/Cyclone.
     GateExpand:
         ConstantWorkerProductionTill: 44
         OpeningBuildOrder:
             - 14 pylon @ ramp
+            - 14 worker_scout
             - 16 gateway @ ramp
-            - 16 worker_scout
             - 17 gas
             - 20 expand
             - 20 core @ ramp
             - 21 gas
             - 22 pylon
-            - 22 gateway
+            - 22 stalker
+            - 24 gateway
