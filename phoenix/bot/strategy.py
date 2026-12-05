@@ -253,7 +253,10 @@ class StrategyMixin:
 
     def _proactive_colossus_timing(self, armored: float, light: float) -> bool:
         """Start RoboticsBay/Colossus early vs PvT Bio and 3-base PvZ."""
-        if not self.structures(UnitID.ROBOTICSFACILITY).ready:
+        if (
+            not self.structures(UnitID.ROBOTICSFACILITY).ready
+            or self._unit_total(UnitID.COLOSSUS) >= 2
+        ):
             return False
         if (
             self.enemy_race == Race.Terran

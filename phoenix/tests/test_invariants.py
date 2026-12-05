@@ -980,6 +980,113 @@ def test_minor_banshee_or_muta_harass_does_not_freeze_macro_on_large_army():
     assert bot_early._serious_home_threat() is True
 
 
+# ---------------------------------------------------------------------------
+# 13. Balanced Air/Robo Priority & Proactive Colossus Cap (Iter 46)
+# ---------------------------------------------------------------------------
+def test_balanced_air_robo_priority_and_proactive_colossus_cap():
+    from bot.consts import CHARGELOT_CAPITAL_AIR_COMP, CHARGELOT_IMMORTAL_COMP
+
+    th = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
+    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    fb = make_unit(UnitID.FLEETBEACON, is_ready=True)
+    stalkers = [make_unit(UnitID.STALKER) for _ in range(8)]
+    tempests4 = [make_unit(UnitID.TEMPEST, is_flying=True) for _ in range(4)]
+
+    # With 4 Tempests + heavy Bio-Tank ground, Robo reserves (300, 200) for Colossus before Stargate
+    bot = make_bot(
+        time=650.0,
+        minerals=200,
+        vespene=140,
+        supply_cap=120,
+        supply_used=112,
+        townhalls=[th, th, th],
+        structures=[th, robo, bay, sg, fb],
+        units=stalkers + tempests4,
+    )
+    bot._seen_capital_air = True
+    bot._non_det_observers_made = 2
+    bot._enemy_armored_light_supply = lambda: (16.0, 14.0)
+    bot._enemy_air_supply = lambda: 6.0
+    _, _, robo_m, robo_g, sg_m, sg_g = bot._train_priority_units(
+        CHARGELOT_CAPITAL_AIR_COMP
+    )
+    assert (robo_m, robo_g) == (300, 200)
+    assert (sg_m, sg_g) == (0, 0)
+
+    # With only 2 Tempests, Stargate STILL has #1 priority (250, 175)
+    bot2 = make_bot(
+        time=650.0,
+        minerals=200,
+        vespene=140,
+        supply_cap=120,
+        supply_used=112,
+        townhalls=[th, th, th],
+        structures=[th, robo, bay, sg, fb],
+        units=stalkers + tempests4[:2],
+    )
+    bot2._seen_capital_air = True
+    bot2._non_det_observers_made = 2
+    bot2._enemy_armored_light_supply = lambda: (16.0, 14.0)
+    bot2._enemy_air_supply = lambda: 6.0
+    _, _, robo_m2, _, sg_m2, sg_g2 = bot2._train_priority_units(
+        CHARGELOT_CAPITAL_AIR_COMP
+    )
+    assert (sg_m2, sg_g2) == (250, 175)
+    assert robo_m2 == 0
+
+    # With 2 Colossi already out vs pure armored Marauder+Tank+Thor (light < 10), switch to Immortal comp
+    bot3 = make_bot(
+        time=600.0,
+        enemy_race=Race.Terran,
+        townhalls=[th, th, th],
+        structures=[th, robo, bay],
+        units=stalkers + [make_unit(UnitID.COLOSSUS) for _ in range(2)],
+        upgrades={UpgradeId.CHARGE},
+    )
+    bot3._enemy_armored_light_supply = lambda: (28.0, 4.0)
+    bot3._enemy_air_supply = lambda: 6.0
+    assert bot3._proactive_colossus_timing(28.0, 4.0) is False
+    assert bot3._choose_army_comp() is CHARGELOT_IMMORTAL_COMP
+
+
+def test_ground_units_push_forward_under_siege_tank_fire():
+    from ares.behaviors.combat.individual import StutterUnitBack, StutterUnitForward
+
+    class _Rec:
+        def __init__(self):
+            self.items = []
+
+        def add(self, b):
+            self.items.append(b)
+
+    immortal = make_unit(UnitID.IMMORTAL, (20.0, 20.0))
+    immortal.ground_range = 6.0
+    immortal.air_range = 0.0
+    marine = make_unit(UnitID.MARINE, (24.0, 20.0))
+    marine.ground_range = 5.0
+    marine.air_range = 5.0
+    bot = make_bot(time=540.0)
+
+    # Normal fight (no Sieged Tank nearby) -> Immortal stutters back vs Marine
+    m_normal = _Rec()
+    bot._maneuver_ranged_combat(
+        immortal, marine, True, Point2((30.0, 20.0)), None, None, None, m_normal,
+        under_siege_tank=False,
+    )
+    assert any(isinstance(b, StutterUnitBack) for b in m_normal.items)
+
+    # Inside Sieged Tank fire zone -> Immortal pushes forward to break the tank line
+    m_tank = _Rec()
+    bot._maneuver_ranged_combat(
+        immortal, marine, True, Point2((30.0, 20.0)), None, None, None, m_tank,
+        under_siege_tank=True,
+    )
+    assert any(isinstance(b, StutterUnitForward) for b in m_tank.items)
+    assert not any(isinstance(b, StutterUnitBack) for b in m_tank.items)
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)
