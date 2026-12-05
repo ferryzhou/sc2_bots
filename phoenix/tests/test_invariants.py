@@ -808,6 +808,47 @@ def test_zealot_meatshield_warps_in_while_saving_gas_for_robo():
     assert len(spawns) == 1, "Expected 0-gas Zealot SpawnController when free_m=150 and free_g=-20"
 
 
+def test_robo_keeps_training_immortals_below_four_and_colossus_in_air_comp():
+    from bot.consts import CHARGELOT_CAPITAL_AIR_COMP, MIXED_ROBO_COMP
+
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
+    trained = []
+    robo.train = lambda uid: trained.append(uid)
+
+    # Case 1: 2 Immortals + 6 Stalkers (25% ratio) with no Bay yet -> must train 3rd Immortal!
+    bot = make_bot(
+        time=420.0,
+        minerals=350,
+        vespene=200,
+        supply_cap=100,
+        supply_used=90,
+        structures=[robo],
+        units=[make_unit(UnitID.IMMORTAL) for _ in range(2)]
+        + [make_unit(UnitID.STALKER) for _ in range(6)],
+    )
+    bot._enemy_armored_light_supply = lambda: (8.0, 4.0)
+    bot._enemy_air_supply = lambda: 0.0
+    bot._train_robo_units(MIXED_ROBO_COMP)
+    assert trained == [UnitID.IMMORTAL]
+
+    # Case 2: CHARGELOT_CAPITAL_AIR_COMP with ready Bay vs 14 Hydralisk light ground -> train Colossus!
+    trained.clear()
+    bot2 = make_bot(
+        time=840.0,
+        minerals=400,
+        vespene=250,
+        supply_cap=100,
+        supply_used=90,
+        structures=[robo, bay],
+        units=[make_unit(UnitID.STALKER) for _ in range(8)],
+    )
+    bot2._enemy_armored_light_supply = lambda: (10.0, 28.0)
+    bot2._enemy_air_supply = lambda: 6.0
+    bot2._train_robo_units(CHARGELOT_CAPITAL_AIR_COMP)
+    assert trained == [UnitID.COLOSSUS]
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

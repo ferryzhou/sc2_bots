@@ -1,6 +1,6 @@
 # PhoenixBot Benchmark Scorecard, Modular Architecture & Iteration Progression
 
-> **Live Snapshot:** Iteration 41 shipped on `main` (uploaded to AI Arena `bot-id 772`) | **Unit Tests:** **`22/22` passing** ([`phoenix/tests/test_invariants.py`](./tests/test_invariants.py)) | **Online Iter 40 Verification:** **`3W–0L`** so far (`#5176726 Newt` **WIN `13:41`**, `#5176727 AuraFlow` **WIN `21:54`**, `#5176728 Neuromorphic` **WIN `14:45`**) | **`VeTerran-revived` (`1932` Elo, Div 1 T):** **OUTRIGHT VICTORY `10:22`** (`77v0` wk, `2.48x` trade, only `4` Tank kills!) | **Div 1 Target:** `Elo 1802`
+> **Live Snapshot:** Iteration 42 shipped on `main` (uploaded to AI Arena `bot-id 772`) | **Unit Tests:** **`23/23` passing** ([`phoenix/tests/test_invariants.py`](./tests/test_invariants.py)) | **Online Iter 40 Verification:** **`3W–1L`** (`#5176726 Newt` **WIN `13:41`**, `#5176727 AuraFlow` **WIN `21:54`**, `#5176728 Neuromorphic` **WIN `14:45`**, `#5176729 Snow` `22:31` L) | **`VeTerran-revived` (`1932` Elo, Div 1 T):** **OUTRIGHT VICTORY `10:22`** (`77v0` wk, `2.48x` trade, `4` Tank kills) | **Div 1 Target:** `Elo 1802`
 
 ---
 
@@ -87,3 +87,7 @@ Decomposed the remaining giant methods (`_macro` at `1,308` lines / `155` `if`s,
   1. **0-Gas Zealot Frontline Unlock (`macro.py`):** Lowered 0-gas Zealot warp-in threshold while saving gas for Colossi/Immortals from `free_m >= 275` (`575+` total minerals!) to **`free_m >= 100`** (since `free_m = minerals - reserve_m` already protects all reserves!), added a pre-Charge meatshield fallback (`< 4` Zealots with `>= 2` Robo units), and lowered surplus Gateway scaling from `free_m >= 350` → `free_m >= 200`.
   2. **Earlier Natural Verification (`intel.py`, `defense.py`):** Moved `_midgame_nat_rescout` 20s earlier (`170s` P/Z, `195s` T) and `_obs_nat_check_active` from `270s` → `220s` so macro opponents aren't misread as 1-base all-ins.
   3. **Verification:** **`22/22` unit tests PASS** (+1 new test). **`VeTerran-revived` (`1932` Elo, Div 1 Terran, `1800s` timeout) flipped from `14:06` Defeat (`88` Tank kills) to an OUTRIGHT VICTORY in `10:22`** (`77v0` workers, `6,100v850` army, `2.48x` trade, only **`4`** Tank kills!).
+- **Iteration 42 (Uninterrupted Robo Immortal Floor & Colossus Splash in Air-Breaker Comps):**
+  1. **Uninterrupted Immortal Floor (`production.py`):** In `_train_robo_units`, allow Immortal training whenever `immortals < 4` (or below proportion) AND while `RoboticsBay` is still building (`want_col and not has_bay`), preventing 2 Robos from sitting idle in mid-game PvP/PvZ when Stalkers die (`#5176734 LiquidP`, `#5176735 Enyo`).
+  2. **Colossus Splash Inside Air-Breaker Comps (`production.py`):** In `_train_fallback_immortal`, keep training up to `3` Colossi from idle Robos when `RoboticsBay` is ready and `light_ground >= 8.0` even while Stargates produce Tempests (`#5176729 Snow`, where `9` Tempests held Lurkers even at `14:00` before `20` Hydralisks got `148` kills).
+  3. **Verification:** **`23/23` unit tests PASS** (+1 new test), `macroprotoss` sparring **Victory**.

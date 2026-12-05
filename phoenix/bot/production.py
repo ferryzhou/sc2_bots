@@ -144,8 +144,18 @@ class ProductionMixin:
         immortals: int,
     ) -> tuple[int, int]:
         """Opportunistically train Immortals when active comp has no Robo entry."""
-        armored_ground = self._enemy_armored_light_supply()[0]
+        armored_ground, light_ground = self._enemy_armored_light_supply()
         air_sup = self._enemy_air_supply()
+        if (
+            self.structures(UnitID.ROBOTICSBAY).ready
+            and light_ground >= 8.0
+            and self._unit_total(UnitID.COLOSSUS) < 3
+            and self.can_afford(UnitID.COLOSSUS)
+            and self.supply_left >= 6
+        ):
+            idle_robos.first.train(UnitID.COLOSSUS)
+            self._robo_save_since = 0.0
+            return (0, 0)
         emerg_stargate = (
             self._emergency
             and stalkers < 8
@@ -216,10 +226,11 @@ class ProductionMixin:
             and colossi < 6
             and colossi / total < comp[UnitID.COLOSSUS]["proportion"]
         )
+        imm_prop = comp.get(UnitID.IMMORTAL, {}).get("proportion", 0.25)
         need_imm = (
-            want_imm
+            (want_imm or (want_col and not has_bay))
             and immortals < 8
-            and immortals / total < comp[UnitID.IMMORTAL]["proportion"]
+            and (immortals < 4 or immortals / total < imm_prop)
         )
 
         target_unit: Optional[UnitID] = None
