@@ -1,6 +1,7 @@
 skill: observer
 scenarios:
   - name: observer_vs_cloaked_banshees
+    # Banshees actively cloak & snipe_support pressures the Observer
     our_units: { OBSERVER: 1, STALKER: 6 }
     enemy_units: { BANSHEE: 3 }
     spawn_distance: 14
@@ -8,6 +9,8 @@ scenarios:
     max_seconds: 40
     upgrades: true
     objective: survive_detect
+    tier: standard
+    enemy_ai: snipe_support
 
   - name: observer_evade_turrets
     our_units: { OBSERVER: 1, STALKER: 5 }
@@ -17,6 +20,8 @@ scenarios:
     max_seconds: 40
     upgrades: true
     objective: survive_detect
+    tier: standard
+    enemy_ai: snipe_support
 
   - name: observer_vs_dark_templar_turrets
     # Permanently cloaked DTs + Missile Turrets directly test true cloak detection + turret perimeter holding
@@ -27,3 +32,5 @@ scenarios:
     max_seconds: 40
     upgrades: true
     objective: survive_detect
+    tier: hard
+    enemy_ai: snipe_support

@@ -1,0 +1,34 @@
+skill: adept
+scenarios:
+  - name: adepts_vs_zerglings
+    # Core Adept strength: 2-shotting Light Zerglings while kiting melee surround
+    our_units: { ADEPT: 4 }
+    enemy_units: { ZERGLING: 18 }
+    spawn_distance: 11
+    rounds: 3
+    max_seconds: 35
+    upgrades: false
+    tier: standard
+    enemy_ai: a_move
+
+  - name: adepts_vs_marines_kite
+    # Hard parity test: Stim Marines with focus-fire & kiting
+    our_units: { ADEPT: 6 }
+    enemy_units: { MARINE: 14 }
+    spawn_distance: 12
+    rounds: 3
+    max_seconds: 35
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: adepts_vs_zealots
+    # Early PvP light-melee hold: kiting + focusing low-HP Zealots
+    our_units: { ADEPT: 5 }
+    enemy_units: { ZEALOT: 6 }
+    spawn_distance: 11
+    rounds: 3
+    max_seconds: 40
+    upgrades: false
+    tier: hard
+    enemy_ai: focus_fire

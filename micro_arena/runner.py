@@ -5,10 +5,16 @@ single-process multi-round SC2 combat scenarios and enforces non-regression
 against committed baselines.
 
 Examples:
-    # Benchmark a single unit skill (fast, ideal for parallel subagents)
+    # Benchmark a single unit skill (fast, ideal for iterative micro tuning)
     ~/venv312/bin/python micro_arena/runner.py --skill stalker
 
-    # Benchmark all unit skills and save initial baseline
+    # Run a single scenario for ultra-fast iteration (~10s)
+    ~/venv312/bin/python micro_arena/runner.py --skill stalker --scenario blink_stalkers_vs_stim_bio_parity
+
+    # Run only hard-tier scenarios with smart sparring opponent
+    ~/venv312/bin/python micro_arena/runner.py --all --tier hard
+
+    # Benchmark all unit skills and save baseline
     ~/venv312/bin/python micro_arena/runner.py --all --update-baseline archon/benchmarks/micro_scores.json
 
     # Gate check: fail if stalker composite or any scenario regresses vs baseline
@@ -16,6 +22,7 @@ Examples:
 """
 
 import argparse
+from collections import defaultdict
 import json
 import sys
 import tempfile
@@ -35,24 +42,49 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from micro_arena.arena_bot import MicroArenaBot, Scenario
+from micro_arena.opponent_bot import ArenaSharedState, MicroOpponentBot, VALID_ENEMY_AI_MODES
 
 
-def load_scenarios(skill_filter: str | None) -> list[Scenario]:
+def load_scenarios(
+    skill_filter: str | None = None,
+    scenario_filter: str | None = None,
+    tier_filter: str = "all",
+    enemy_ai_override: str | None = None,
+) -> list[Scenario]:
     files = sorted(SCENARIOS_DIR.glob("*.yml"))
     if skill_filter:
-        files = [f for f in files if f.stem == skill_filter]
+        wanted_skills = {s.strip() for s in skill_filter.split(",") if s.strip()}
+        files = [f for f in files if f.stem in wanted_skills]
         if not files:
             avail = ", ".join(p.stem for p in sorted(SCENARIOS_DIR.glob("*.yml")))
             sys.exit(f"No scenario file for skill '{skill_filter}'. Available: {avail}")
+
+    wanted_scenarios = (
+        {s.strip() for s in scenario_filter.split(",") if s.strip()}
+        if scenario_filter
+        else None
+    )
 
     scenarios: list[Scenario] = []
     for f in files:
         data = yaml.safe_load(f.read_text()) or {}
         skill = data.get("skill", f.stem)
+        default_ai = str(data.get("enemy_ai", "smart"))
+        default_formation = str(data.get("formation", "layered"))
         for item in data.get("scenarios", []):
+            name = str(item["name"])
+            if wanted_scenarios is not None and name not in wanted_scenarios:
+                continue
+            tier = str(item.get("tier", "standard"))
+            if tier_filter != "all" and tier != tier_filter:
+                continue
+            enemy_ai = enemy_ai_override or str(item.get("enemy_ai", default_ai))
+            if enemy_ai not in VALID_ENEMY_AI_MODES:
+                sys.exit(f"Invalid enemy_ai '{enemy_ai}' in {f.name}:{name}. Valid: {VALID_ENEMY_AI_MODES}")
+            enemy_upg = item.get("enemy_upgrades", None)
             scenarios.append(
                 Scenario(
-                    name=item["name"],
+                    name=name,
                     skill=skill,
                     our_units=item["our_units"],
                     enemy_units=item["enemy_units"],
@@ -61,8 +93,18 @@ def load_scenarios(skill_filter: str | None) -> list[Scenario]:
                     max_seconds=float(item.get("max_seconds", 40.0)),
                     upgrades=bool(item.get("upgrades", False)),
                     objective=str(item.get("objective", "destroy")),
+                    enemy_ai=enemy_ai,
+                    tier=tier,
+                    formation=str(item.get("formation", default_formation)),
+                    enemy_upgrades=None if enemy_upg is None else bool(enemy_upg),
+                    posture=str(item.get("posture", "attack")),
                 )
             )
+
+    if not scenarios:
+        sys.exit(
+            f"No scenarios matched filters (skill={skill_filter}, scenario={scenario_filter}, tier={tier_filter})."
+        )
     return scenarios
 
 
@@ -81,25 +123,48 @@ def pick_map(preferred: str | None) -> str:
     return available[0]
 
 
-def run_skill_group(scenarios: list[Scenario], map_name: str, enemy_race: Race) -> dict:
-    # Split by upgrades flag because debug_upgrade() is irreversible within one SC2 match
-    no_upg = [s for s in scenarios if not s.upgrades]
-    with_upg = [s for s in scenarios if s.upgrades]
-    merged: dict = {"skills": {}}
+def run_skill_group(
+    scenarios: list[Scenario],
+    map_name: str,
+    enemy_race: Race,
+    save_replay: str | None = None,
+) -> dict:
+    # Split by (engine_mode, our_upgrades, enemy_upgrades) because debug_upgrade() is irreversible
+    batches: dict[tuple[str, bool, bool], list[Scenario]] = defaultdict(list)
+    for sc in scenarios:
+        engine = "computer" if sc.enemy_ai == "computer" else "bot"
+        key = (engine, sc.upgrades, sc.effective_enemy_upgrades if engine == "bot" else False)
+        batches[key].append(sc)
 
-    for batch in (no_upg, with_upg):
+    merged: dict = {"skills": {}}
+    batch_idx = 0
+
+    for (engine, _our_upg, _enemy_upg), batch in batches.items():
         if not batch:
             continue
+        batch_idx += 1
+        replay_arg = None
+        if save_replay:
+            rp = Path(save_replay)
+            replay_arg = str(rp if len(batches) == 1 else rp.with_stem(f"{rp.stem}_{batch_idx}"))
+
         with tempfile.TemporaryDirectory(prefix="micro_arena_") as td:
             out_path = Path(td) / "results.json"
-            arena_bot = MicroArenaBot(batch, out_json=out_path)
+            shared = ArenaSharedState()
+            arena_bot = MicroArenaBot(batch, out_json=out_path, shared=shared)
+            if engine == "bot":
+                p2 = Bot(enemy_race, MicroOpponentBot(shared), "MicroSparringBot")
+            else:
+                p2 = Computer(enemy_race, Difficulty.VeryHard)
+
             run_game(
                 maps.get(map_name),
                 [
                     Bot(Race.Protoss, arena_bot, "ArchonMicroArena"),
-                    Computer(enemy_race, Difficulty.VeryHard),
+                    p2,
                 ],
                 realtime=False,
+                save_replay_as=replay_arg,
             )
             if not out_path.is_file():
                 sys.exit("MicroArenaBot exited without writing results JSON.")
@@ -125,10 +190,14 @@ def print_summary(results: dict, baseline: dict | None = None) -> None:
         for sc_name, m in sk_data["scenarios"].items():
             b_sc = base_sk.get("scenarios", {}).get(sc_name, {})
             b_str = f" (base {b_sc['score']:.2f}, {m['score'] - b_sc['score']:+.2f})" if "score" in b_sc else ""
+            tier_tag = f"[{m.get('tier', 'std')[:3]}/{m.get('enemy_ai', '?')}]"
+            hp_str = f" hp={m['hp_surv_pct']:5.1f}%" if "hp_surv_pct" in m else ""
+            dps_str = f" dps={m['dps_uptime_pct']:4.1f}%" if "dps_uptime_pct" in m else ""
+            el_str = f" t={m['avg_elapsed_s']:4.1f}s" if "avg_elapsed_s" in m else ""
             print(
-                f"  - {sc_name:36s} score={m['score']:6.2f}{b_str} | "
-                f"win={m['win_pct']:5.1f}% surv={m['survival_pct']:5.1f}% "
-                f"kill={m['killed_pct']:5.1f}% trade={m['trade_ratio']:.2f}"
+                f"  - {sc_name:36s} {tier_tag:16s} score={m['score']:6.2f}{b_str} | "
+                f"win={m['win_pct']:5.1f}% surv={m['survival_pct']:5.1f}%{hp_str} "
+                f"kill={m['killed_pct']:5.1f}% trade={m['trade_ratio']:5.2f}{dps_str}{el_str}"
             )
 
 
@@ -154,25 +223,34 @@ def check_regression(results: dict, baseline: dict, tolerance: float) -> list[st
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run dedicated Per-Unit Micro Arena benchmarks.")
-    parser.add_argument("--skill", default=None, help="single unit skill name (e.g. stalker, void_ray, observer)")
+    parser.add_argument("--skill", default=None, help="unit skill name(s), comma-separated (e.g. stalker,adept)")
+    parser.add_argument("--scenario", default=None, help="specific scenario name(s), comma-separated")
+    parser.add_argument("--tier", choices=("all", "standard", "hard"), default="all", help="filter by difficulty tier")
+    parser.add_argument("--enemy-ai", choices=VALID_ENEMY_AI_MODES, default=None, help="override enemy_ai mode")
     parser.add_argument("--all", action="store_true", help="run all unit skill scenario suites")
     parser.add_argument("--map", default=None, help="SC2 map name (default: PylonAIE_v4)")
     parser.add_argument("--rounds", type=int, default=None, help="override rounds per scenario")
+    parser.add_argument("--save-replay", default=None, help="optional path to save arena SC2Replay")
     parser.add_argument("--compare", default=None, help="baseline JSON to enforce non-regression against")
     parser.add_argument("--tolerance", type=float, default=3.0, help="allowed score noise tolerance (default: 3.0)")
     parser.add_argument("--update-baseline", default=None, help="merge/write results into baseline JSON path")
     args = parser.parse_args()
 
-    if not args.skill and not args.all:
-        sys.exit("Pass --skill <name> or --all")
+    if not args.skill and not args.all and not args.scenario:
+        sys.exit("Pass --skill <name>, --scenario <name>, or --all")
 
-    scenarios = load_scenarios(None if args.all else args.skill)
+    scenarios = load_scenarios(
+        skill_filter=None if args.all else args.skill,
+        scenario_filter=args.scenario,
+        tier_filter=args.tier,
+        enemy_ai_override=args.enemy_ai,
+    )
     if args.rounds is not None:
         for s in scenarios:
             s.rounds = args.rounds
 
     map_name = pick_map(args.map)
-    results = run_skill_group(scenarios, map_name, Race.Terran)
+    results = run_skill_group(scenarios, map_name, Race.Terran, save_replay=args.save_replay)
 
     baseline = None
     if args.compare and Path(args.compare).is_file():

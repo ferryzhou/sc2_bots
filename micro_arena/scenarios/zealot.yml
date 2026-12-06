@@ -2,11 +2,13 @@ skill: zealot
 scenarios:
   - name: charge_zealots_vs_marines
     our_units: { ZEALOT: 8 }
-    enemy_units: { MARINE: 16 }
+    enemy_units: { MARINE: 12 }
     spawn_distance: 13
     rounds: 3
     max_seconds: 35
     upgrades: true
+    tier: standard
+    enemy_ai: focus_fire
 
   - name: charge_zealots_vs_siege_line
     our_units: { ZEALOT: 8 }
@@ -15,3 +17,16 @@ scenarios:
     rounds: 3
     max_seconds: 40
     upgrades: true
+    tier: standard
+    enemy_ai: smart
+
+  - name: charge_zealots_vs_kiting_bio
+    # Hard surround test: Stim Marines + Marauders + Medivac actively kiting back
+    our_units: { ZEALOT: 10 }
+    enemy_units: { MARINE: 10, MARAUDER: 2, MEDIVAC: 1 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: hard
+    enemy_ai: kite

@@ -1,0 +1,34 @@
+skill: phoenix
+scenarios:
+  - name: phoenix_vs_mutalisks
+    # Core Phoenix strength: move-shoot kiting & focus-firing Light air
+    our_units: { PHOENIX: 6 }
+    enemy_units: { MUTALISK: 8 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 40
+    upgrades: false
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: phoenix_vs_banshees_vikings
+    # Hard air superiority: prioritize Banshees/Vikings while pulling wounded Phoenixes
+    our_units: { PHOENIX: 6 }
+    enemy_units: { BANSHEE: 3, VIKINGFIGHTER: 3 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 45
+    upgrades: false
+    tier: hard
+    enemy_ai: smart
+
+  - name: phoenix_lift_vs_siege_tanks
+    # Combined arms: Phoenixes lift Sieged Tanks while dodging Marine AA
+    our_units: { PHOENIX: 4, STALKER: 6 }
+    enemy_units: { SIEGETANK: 3, MARINE: 8 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart

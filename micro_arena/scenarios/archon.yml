@@ -2,16 +2,31 @@ skill: archon
 scenarios:
   - name: archons_vs_zerglings_hydras
     our_units: { ARCHON: 4 }
-    enemy_units: { ZERGLING: 24, HYDRALISK: 6 }
+    enemy_units: { ZERGLING: 20, HYDRALISK: 5 }
     spawn_distance: 13
     rounds: 3
     max_seconds: 35
     upgrades: true
+    tier: standard
+    enemy_ai: focus_fire
 
   - name: archons_vs_marines_medivacs
     our_units: { ARCHON: 4 }
-    enemy_units: { MARINE: 20, MEDIVAC: 2 }
+    enemy_units: { MARINE: 14, MEDIVAC: 2 }
     spawn_distance: 13
     rounds: 3
     max_seconds: 35
     upgrades: true
+    tier: standard
+    enemy_ai: kite
+
+  - name: archons_vs_muta_ling
+    # Hard splash & shield preservation test: Mutalisks + Zerglings focus-firing Archons
+    our_units: { ARCHON: 4 }
+    enemy_units: { MUTALISK: 10, ZERGLING: 18 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: hard
+    enemy_ai: focus_fire

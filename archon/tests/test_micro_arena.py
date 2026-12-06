@@ -1,0 +1,151 @@
+"""Gate 1 pure-Python validation for the Per-Unit Micro Arena harness and scenarios."""
+
+from pathlib import Path
+import sys
+import unittest
+from types import SimpleNamespace
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+ARCHON_DIR = REPO_ROOT / "archon"
+for p in (str(REPO_ROOT), str(ARCHON_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from sc2.ids.unit_typeid import UnitTypeId as UnitID
+from sc2.position import Point2
+
+from bot.skills.registry import ALL_SKILL_CLASSES
+from micro_arena.arena_bot import compute_round_score
+from micro_arena.opponent_bot import MicroOpponentBot, VALID_ENEMY_AI_MODES
+from micro_arena.runner import load_scenarios
+
+
+def _fake_unit(
+    ut: UnitID,
+    x: float,
+    y: float,
+    *,
+    hp: float = 100.0,
+    hp_max: float = 100.0,
+    shield: float = 0.0,
+    shield_max: float = 0.0,
+    is_flying: bool = False,
+    ground_range: float = 6.0,
+    air_range: float = 6.0,
+    can_attack_ground: bool = True,
+    can_attack_air: bool = True,
+    radius: float = 0.6,
+):
+    pos = Point2((x, y))
+    u = SimpleNamespace(
+        type_id=ut,
+        position=pos,
+        health=hp,
+        health_max=hp_max,
+        shield=shield,
+        shield_max=shield_max,
+        is_flying=is_flying,
+        is_cloaked=False,
+        is_revealed=True,
+        ground_range=ground_range,
+        air_range=air_range,
+        can_attack_ground=can_attack_ground,
+        can_attack_air=can_attack_air,
+        radius=radius,
+    )
+    u.distance_to = lambda other: pos.distance_to(other.position)
+    return u
+
+
+class MicroArenaHarnessTests(unittest.TestCase):
+    def test_all_combat_skills_have_scenario_coverage_and_hard_tier(self):
+        scenarios = load_scenarios()
+        by_skill: dict[str, list] = {}
+        seen_names: set[str] = set()
+        for sc in scenarios:
+            self.assertNotIn(sc.name, seen_names, f"Duplicate scenario name: {sc.name}")
+            seen_names.add(sc.name)
+            self.assertIn(sc.enemy_ai, VALID_ENEMY_AI_MODES)
+            self.assertIn(sc.tier, ("standard", "hard"))
+            self.assertGreater(len(sc.our_units), 0)
+            self.assertGreater(len(sc.enemy_units), 0)
+            for uname, qty in {**sc.our_units, **sc.enemy_units}.items():
+                self.assertIn(uname.upper(), UnitID.__members__, f"Unknown UnitTypeId '{uname}' in {sc.name}")
+                self.assertGreater(int(qty), 0)
+            by_skill.setdefault(sc.skill, []).append(sc)
+
+        # Every non-worker UnitSkill must have a Micro Arena suite with >=1 hard scenario
+        for cls in ALL_SKILL_CLASSES:
+            name = cls.name
+            if name == "probe":
+                continue
+            self.assertIn(name, by_skill, f"Skill '{name}' has no Micro Arena scenario suite")
+            tiers = {sc.tier for sc in by_skill[name]}
+            self.assertIn("hard", tiers, f"Skill '{name}' must have at least one 'hard' tier scenario")
+
+    def test_load_scenarios_filters_by_skill_scenario_tier_and_ai(self):
+        hard_stalker = load_scenarios(skill_filter="stalker", tier_filter="hard", enemy_ai_override="kite")
+        self.assertGreaterEqual(len(hard_stalker), 2)
+        for sc in hard_stalker:
+            self.assertEqual(sc.skill, "stalker")
+            self.assertEqual(sc.tier, "hard")
+            self.assertEqual(sc.enemy_ai, "kite")
+
+        single = load_scenarios(scenario_filter="phoenix_vs_mutalisks")
+        self.assertEqual(len(single), 1)
+        self.assertEqual(single[0].skill, "phoenix")
+
+    def test_compute_round_score_destroy_and_detect(self):
+        won, score = compute_round_score(
+            objective="destroy",
+            our_alive=True,
+            obs_alive=False,
+            enemy_combat_left=0,
+            mobile_enemies_left=0,
+            survival_pct=0.8,
+            killed_pct=1.0,
+        )
+        self.assertEqual(won, 1.0)
+        self.assertAlmostEqual(score, 95.0)
+
+        won_l, score_l = compute_round_score(
+            objective="destroy",
+            our_alive=False,
+            obs_alive=False,
+            enemy_combat_left=3,
+            mobile_enemies_left=3,
+            survival_pct=0.0,
+            killed_pct=0.4,
+        )
+        self.assertEqual(won_l, 0.0)
+        self.assertAlmostEqual(score_l, 10.0)
+
+        won_obs, score_obs = compute_round_score(
+            objective="survive_detect",
+            our_alive=True,
+            obs_alive=False,
+            enemy_combat_left=0,
+            mobile_enemies_left=0,
+            survival_pct=0.9,
+            killed_pct=1.0,
+        )
+        self.assertEqual(won_obs, 0.0)
+        self.assertAlmostEqual(score_obs, 25.0)
+
+    def test_opponent_bot_snipes_support_and_focuses_low_hp(self):
+        viking = _fake_unit(UnitID.VIKINGFIGHTER, 0.0, 0.0, is_flying=True, air_range=9.0, can_attack_ground=False)
+        colossus = _fake_unit(UnitID.COLOSSUS, 5.0, 0.0, hp=200.0, hp_max=200.0, shield=150.0, shield_max=150.0, is_flying=True)
+        phoenix = _fake_unit(UnitID.PHOENIX, 4.5, 0.0, hp=120.0, hp_max=120.0, shield=60.0, shield_max=60.0, is_flying=True)
+
+        target = MicroOpponentBot._pick_target(viking, [phoenix, colossus], snipe_support=True)
+        self.assertIs(target, colossus)
+
+        marine = _fake_unit(UnitID.MARINE, 0.0, 0.0, ground_range=5.0)
+        full_stalker = _fake_unit(UnitID.STALKER, 4.0, 0.0, hp=80.0, hp_max=80.0, shield=80.0, shield_max=80.0)
+        low_stalker = _fake_unit(UnitID.STALKER, 4.5, 0.0, hp=20.0, hp_max=80.0, shield=0.0, shield_max=80.0)
+        target2 = MicroOpponentBot._pick_target(marine, [full_stalker, low_stalker], snipe_support=False)
+        self.assertIs(target2, low_stalker)
+
+
+if __name__ == "__main__":
+    unittest.main()

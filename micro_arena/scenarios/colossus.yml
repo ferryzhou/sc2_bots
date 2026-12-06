@@ -8,6 +8,8 @@ scenarios:
     rounds: 3
     max_seconds: 45
     upgrades: true
+    tier: standard
+    enemy_ai: smart
 
   - name: colossus_vs_zerg_swarm
     our_units: { COLOSSUS: 2, ZEALOT: 4 }
@@ -16,3 +18,16 @@ scenarios:
     rounds: 3
     max_seconds: 45
     upgrades: true
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: colossus_vs_bio_vikings
+    # Hard hunter-evasion test: Vikings actively snipe Colossi while Stim Bio pressures frontline
+    our_units: { COLOSSUS: 2, STALKER: 6 }
+    enemy_units: { MARINE: 20, VIKINGFIGHTER: 4, MEDIVAC: 2 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: snipe_support

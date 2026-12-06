@@ -7,6 +7,8 @@ scenarios:
     rounds: 3
     max_seconds: 40
     upgrades: false
+    tier: standard
+    enemy_ai: focus_fire
 
   - name: immortals_vs_marauders
     our_units: { IMMORTAL: 4 }
@@ -15,3 +17,16 @@ scenarios:
     rounds: 3
     max_seconds: 40
     upgrades: true
+    tier: standard
+    enemy_ai: smart
+
+  - name: immortals_vs_roach_ravager
+    # Hard parity test: Roaches + Ravagers casting Corrosive Bile + focus-firing
+    our_units: { IMMORTAL: 4 }
+    enemy_units: { ROACH: 10, RAVAGER: 4 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 45
+    upgrades: false
+    tier: hard
+    enemy_ai: smart
