@@ -270,7 +270,10 @@ class MicroArenaBot(BotAI):
             self.shared.fight_active = False
             self.shared.done = True
             self._write_report()
-            await self.client.leave()
+            try:
+                await self.client.leave()
+            except Exception:
+                pass
             return
 
         sc, round_idx = self._queue[self._q_idx]

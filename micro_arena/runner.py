@@ -157,15 +157,19 @@ def run_skill_group(
             else:
                 p2 = Computer(enemy_race, Difficulty.VeryHard)
 
-            run_game(
-                maps.get(map_name),
-                [
-                    Bot(Race.Protoss, arena_bot, "ArchonMicroArena"),
-                    p2,
-                ],
-                realtime=False,
-                save_replay_as=replay_arg,
-            )
+            try:
+                run_game(
+                    maps.get(map_name),
+                    [
+                        Bot(Race.Protoss, arena_bot, "ArchonMicroArena"),
+                        p2,
+                    ],
+                    realtime=False,
+                    save_replay_as=replay_arg,
+                )
+            except AssertionError:
+                if not out_path.is_file():
+                    raise
             if not out_path.is_file():
                 sys.exit("MicroArenaBot exited without writing results JSON.")
             part = json.loads(out_path.read_text())

@@ -1,9 +1,11 @@
 """Isolated Colossus micro skill.
 
 Core behaviors:
-- Target clumped light units along the perpendicular Thermal Lance beam line for maximum splash + low-HP finishes.
-- Stay at max beam range (7, or 9 with Extended Thermal Lance) behind friendly frontline using pathing-grid-safe kiting.
-- Evade melee threats and anti-air hunters (Vikings, Corruptors, Void Rays, Tempests).
+- Target clumped light units along the perpendicular Thermal Lance beam line for maximum splash + low-HP finishes,
+  with extra urgency for close melee swarms threatening the Colossus or frontline.
+- Stay at max beam range (7, or 9 with Extended Thermal Lance) behind friendly frontline using pathing-grid-safe kiting,
+  starting kiting early enough against fast melee swarms (Zerglings/Zealots) to prevent surrounds.
+- Evade anti-air hunters (Vikings, Corruptors, Void Rays, Tempests) and preserve wounded Colossi.
 """
 
 import math
@@ -17,11 +19,11 @@ from bot.types import SkillContext
 
 ANTI_COLOSSUS_AIR = {UnitID.VIKINGFIGHTER, UnitID.CORRUPTOR, UnitID.VOIDRAY, UnitID.TEMPEST}
 LIGHT_SWARM_BONUS: dict[UnitID, float] = {
-    UnitID.MARINE: 36.0,
-    UnitID.HYDRALISK: 34.0,
-    UnitID.ZERGLING: 28.0,
-    UnitID.BANELING: 32.0,
-    UnitID.ZEALOT: 26.0,
+    UnitID.MARINE: 38.0,
+    UnitID.HYDRALISK: 36.0,
+    UnitID.ZERGLING: 32.0,
+    UnitID.BANELING: 36.0,
+    UnitID.ZEALOT: 28.0,
     UnitID.ADEPT: 26.0,
     UnitID.GHOST: 28.0,
     UnitID.MARAUDER: 16.0,
@@ -46,7 +48,11 @@ def _safe_retreat_point(
 
     vx = 0.0
     vy = 0.0
+    tx_sum = 0.0
+    ty_sum = 0.0
     for t in threats:
+        tx_sum += t.position.x
+        ty_sum += t.position.y
         dx = unit.position.x - t.position.x
         dy = unit.position.y - t.position.y
         d = math.hypot(dx, dy)
@@ -58,6 +64,7 @@ def _safe_retreat_point(
         vx += (dx / d) * w
         vy += (dy / d) * w
 
+    threat_center = Point2((tx_sum / len(threats), ty_sum / len(threats)))
     mag = math.hypot(vx, vy)
     if mag < 1e-4:
         dx = fallback.x - unit.position.x
@@ -69,8 +76,8 @@ def _safe_retreat_point(
     else:
         ux, uy = vx / mag, vy / mag
 
-    # Mildly bias retreat toward shelter behind friendly frontline if available
-    if shelter_bias is not None:
+    # Only bias toward shelter behind friendly frontline if shelter is actually safer than our current position
+    if shelter_bias is not None and shelter_bias.distance_to(threat_center) > unit.position.distance_to(threat_center):
         sdx = shelter_bias.x - unit.position.x
         sdy = shelter_bias.y - unit.position.y
         smag = math.hypot(sdx, sdy)
@@ -136,16 +143,26 @@ def _pick_splash_target(unit: Unit, ground_enemies: list[Unit]) -> Unit | None:
             perp = abs(ox * px + oy * py)
             para = abs(ox * rx + oy * ry)
             if perp <= 1.75 + o.radius and para <= 0.70 + o.radius:
-                beam_splash_val += 1.5 if o.is_light else 0.9
+                beam_splash_val += 1.6 if o.is_light else 0.9
 
-        in_range = 48.0 if dist <= rng + 0.15 else -10.0 * (dist - rng)
+        in_range = 52.0 if dist <= rng + 0.15 else -10.0 * (dist - rng)
         hp_max = max(1.0, float(e.health_max + e.shield_max))
         hp_frac = float(e.health + e.shield) / hp_max
         low_hp_bonus = 20.0 * (1.0 - hp_frac)
         type_bonus = LIGHT_SWARM_BONUS.get(e.type_id, 0.0)
-        light_bonus = 10.0 if e.is_light else 0.0
+        light_bonus = 12.0 if e.is_light else 0.0
+        # Urgently clear close melee swarms (Zerglings/Zealots) diving onto the Colossus
+        close_swarm_bonus = 22.0 if (dist < 5.5 and e.is_light) else 0.0
 
-        score = in_range + type_bonus + light_bonus + low_hp_bonus + 18.0 * beam_splash_val - 1.4 * dist
+        score = (
+            in_range
+            + type_bonus
+            + light_bonus
+            + low_hp_bonus
+            + close_swarm_bonus
+            + 20.0 * beam_splash_val
+            - 1.4 * dist
+        )
         if score > best_score:
             best_score = score
             best = e
@@ -179,6 +196,7 @@ class ColossusSkill(UnitSkill):
             a for a in ctx.allies
             if not a.is_flying and a.type_id not in (UnitID.COLOSSUS, UnitID.PROBE, UnitID.OBSERVER)
         ]
+        healthy_colossi = sum(1 for c in units if c.shield_percentage >= 0.30)
 
         for u in units:
             close_hunters = [
@@ -193,8 +211,8 @@ class ColossusSkill(UnitSkill):
                 ecy = sum(e.position.y for e in ref_threats) / len(ref_threats)
                 fcx = sum(a.position.x for a in frontline) / len(frontline)
                 fcy = sum(a.position.y for a in frontline) / len(frontline)
-                # Point 3.5 units behind the friendly frontline away from enemy center
-                shelter_pt = Point2((fcx, fcy)).towards(Point2((ecx, ecy)), -3.5)
+                # Point 4.5 units behind the friendly frontline away from enemy center
+                shelter_pt = Point2((fcx, fcy)).towards(Point2((ecx, ecy)), -4.5)
 
             # Evade dedicated anti-air hunters when weapon on cooldown or shields worn
             if close_hunters and (u.weapon_cooldown > ready_cd or u.shield_percentage < 0.45):
@@ -224,23 +242,39 @@ class ColossusSkill(UnitSkill):
             dist = u.distance_to(target)
             rng = effective_range(u, target)
 
+            # Wounded Colossus steps back when focused and another Colossus/frontline can hold
+            immediate_threats = [
+                e for e in nearby_ground if u.distance_to(e) <= effective_range(e, u) + (3.0 if e.ground_range <= 2.0 else 1.8)
+            ]
+            if (
+                u.shield_percentage < 0.15
+                and (healthy_colossi >= 1 or len(frontline) >= 2)
+                and immediate_threats
+                and u.weapon_cooldown > ready_cd
+            ):
+                pt = _safe_retreat_point(
+                    bot, u, immediate_threats, distance=4.2, fallback=ctx.retreat_point, shelter_bias=shelter_pt
+                )
+                u.move(pt)
+                continue
+
             if u.weapon_cooldown <= ready_cd:
                 u.attack(target)
                 continue
 
-            # Kite back when threats are close enough to endanger the Colossus
+            # Kite back early against fast melee swarms (Zerglings/Zealots) and close ranged threats
             close_threats: list[Unit] = []
             for e in nearby_ground:
                 e_rng = effective_range(e, u)
-                danger_dist = e_rng + (2.5 if e_rng < 2.5 else 1.5)
-                if u.shield_percentage < 0.40:
-                    danger_dist += 0.8
-                if u.distance_to(e) < min(rng - 0.8, danger_dist):
+                danger_dist = e_rng + (4.5 if e_rng < 2.5 else 2.2)
+                if u.shield_percentage < 0.45:
+                    danger_dist += 1.0
+                if u.distance_to(e) < min(rng - 0.5, danger_dist):
                     close_threats.append(e)
 
             if close_threats:
                 pt = _safe_retreat_point(
-                    bot, u, close_threats, distance=2.8, fallback=ctx.retreat_point, shelter_bias=shelter_pt
+                    bot, u, close_threats, distance=3.4, fallback=ctx.retreat_point, shelter_bias=shelter_pt
                 )
                 u.move(pt)
             elif dist > rng - 0.5:
@@ -248,4 +282,3 @@ class ColossusSkill(UnitSkill):
                 u.move(target.position)
             else:
                 u.attack(target)
-
