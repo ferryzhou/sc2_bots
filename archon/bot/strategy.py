@@ -158,7 +158,9 @@ def _plan_economy(snap: MacroSnapshot, intel: EnemyRead, sit: _Situation, postur
     )
     allow_expand = (not major_home_threat) and (total_bases < desired_bases)
 
-    target_workers = min(74, max(22, total_bases * 22))
+    # Keep 2 Nexuses producing Probes up to 50 while saving for 3rd Nexus so we don't idle at 44w
+    expand_probe_headroom = 6 if (total_bases == 2 and desired_bases >= 3 and not sit.one_base_defense) else 0
+    target_workers = min(74, max(22, total_bases * 22 + expand_probe_headroom))
     if sit.one_base_defense:
         target_workers = min(target_workers, 32 if total_bases >= 2 else 22)
     elif posture == Posture.HOLD and t < 240.0:
@@ -232,12 +234,12 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
         and snap.has_cyber
         and (t >= 260.0 or (total_bases >= 2 and snap.gateways >= 4))
     )
-    already_two_branches = snap.has_robo_bay and snap.stargates >= 1
+    active_branches = int(snap.has_robo_bay) + int(snap.has_templar) + int(snap.stargates >= 1)
     want_templar_archive = (
         (not sit.one_base_defense)
         and (not sit.skytoss_needed)
         and (not sit.air_threat_high)
-        and (not already_two_branches)
+        and (snap.has_templar or active_branches < 2)
         and snap.has_twilight
         and total_bases >= 2
         and (snap.vespene >= 400 or (intel.race == "Protoss" and t >= 330.0))
@@ -246,8 +248,8 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
     pvz_wants_robo_bay = intel.race == "Zerg" and (
         t >= 420.0 or intel.seen_splash or (sit.heavy_light_swarm and t >= 300.0)
     )
-    # Tech-branch discipline (v2 Pillar 3): in PvP with TemplarArchive already active, don't
-    # triple-split into RoboticsBay unless ultra-late-game (4+ bases, >=600 gas).
+    # Tech-branch discipline (v2.3 Pillar 3): never open a 3rd tech branch; in PvP with
+    # TemplarArchive already active, don't split into RoboticsBay unless 4+ bases & >=600 gas.
     pvp_templar_committed = (
         intel.race == "Protoss"
         and snap.has_templar
@@ -263,6 +265,7 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
         and (not sit.mass_air)
         and (not sit.skytoss_needed)
         and (not sit.air_threat_high)
+        and (snap.has_robo_bay or active_branches < 2)
         and (not (sit.mass_roach and not sit.heavy_light_swarm))
         and (not intel.seen_tempest)
         and intel.threat.armored_air < 0.30

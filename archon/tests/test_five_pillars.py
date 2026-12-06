@@ -295,6 +295,60 @@ class FivePillarTests(unittest.TestCase):
         with_breakers = estimate_battle({"Stalker": 4, "Immortal": 4, "Tempest": 2}, enemy, in_siege_zone=True)
         self.assertLess(no_breakers.win_prob, with_breakers.win_prob)
 
+    def test_v23_execution_reserves_fleet_beacon_and_third_nexus(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.allocator import ProductionState, allocate_production
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        # 1. Expanding 2->3 bases must not plateau target_workers at 44
+        snap = MacroSnapshot(
+            time=270.0, minerals=260, vespene=140, supply_used=64, supply_cap=78, supply_left=14,
+            workers=42, bases=2, pending_bases=0, gateways=4, robos=1, stargates=0, forges=0,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=1000.0, army_supply=12.0, opening_complete=True,
+        )
+        plan = compute_plan(snap, EnemyRead(race="Terran", seen_bases=2))
+        self.assertTrue(plan.allow_expand)
+        self.assertGreaterEqual(plan.target_workers, 48)
+
+        # 2. Allocator reserves 400m for 3rd Nexus at 5 army units & 260m instead of draining on WarpGates
+        state_exp = ProductionState(
+            minerals=260, vespene=140, supply_left=14,
+            idle_robos=0, idle_stargates=0, idle_gates=4, total_gates=4, pending_gates=0,
+            total_bases=2, workers=42, unit_counts={UnitID.STALKER: 5},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.TWILIGHTCOUNCIL}),
+            total_robos=1, total_stargates=0,
+        )
+        dec_exp = allocate_production(state_exp, plan)
+        self.assertTrue(dec_exp.allow_expand)
+        self.assertGreaterEqual(dec_exp.reserved_minerals, 400)
+        self.assertEqual(dec_exp.train_gateway, ())
+
+        # 3. FleetBeacon reserves ahead of WarpGates when CAPITAL_AIR_TEMPEST is active
+        snap_bc = MacroSnapshot(
+            time=540.0, minerals=220, vespene=160, supply_used=110, supply_cap=140, supply_left=30,
+            workers=62, bases=3, pending_bases=0, gateways=8, robos=1, stargates=2, forges=2,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=2400.0, army_supply=48.0, opening_complete=True,
+        )
+        plan_bc = compute_plan(
+            snap_bc,
+            EnemyRead(race="Terran", seen_bases=3, seen_air_combat=True, seen_capital_air=True,
+                      threat=ThreatProfile(armored_air=0.35, armored_ground=0.40)),
+        )
+        state_bc = ProductionState(
+            minerals=220, vespene=160, supply_left=30,
+            idle_robos=0, idle_stargates=0, idle_gates=8, total_gates=8, pending_gates=0,
+            total_bases=3, workers=62, unit_counts={UnitID.STALKER: 12},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.TWILIGHTCOUNCIL}),
+            total_robos=1, total_stargates=2,
+        )
+        dec_bc = allocate_production(state_bc, plan_bc)
+        self.assertGreaterEqual(dec_bc.reserved_minerals, 300)
+        self.assertGreaterEqual(dec_bc.reserved_vespene, 200)
+        self.assertEqual(dec_bc.train_gateway, ())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
