@@ -22,9 +22,10 @@ def should_dispatch_observer_scout(
     time_since_last_scout: float,
     seen_cloak_or_burrow: bool,
     game_time: float,
+    scout_loss_cooldown_active: bool = False,
 ) -> bool:
     """Pure budget decision: dispatch Observer to sweep enemy expansions when intel is stale."""
-    if game_time < 180.0:
+    if game_time < 180.0 or scout_loss_cooldown_active:
         return False
     # Never strip our army's sole detector when cloak/burrow is active
     if seen_cloak_or_burrow:
@@ -38,22 +39,30 @@ def should_dispatch_observer_scout(
 
 
 class ScoutController:
-    """Lightweight active scout dispatcher with cost/visit tracking."""
+    """Lightweight active scout dispatcher with cost/loss-cooldown budget (L041)."""
 
-    def __init__(self) -> None:
+    def __init__(self, loss_cooldown_s: float = 60.0) -> None:
+        self._loss_cooldown_s: float = loss_cooldown_s
         self._last_scout_t: float = 0.0
+        self._lost_scout_until: float = 0.0
         self._waypoint_idx: int = 0
         self._assigned_obs_tag: int | None = None
         self.scout_visits: int = 0
 
     def step(self, bot, intel: EnemyRead, assessment: OpponentAssessment) -> None:
         observers = list(bot.units(UnitID.OBSERVER).ready)
+        # Detect if our active scout Observer was killed -> pause scouting for loss_cooldown_s
+        if self._assigned_obs_tag is not None and not any(o.tag == self._assigned_obs_tag for o in observers):
+            self._assigned_obs_tag = None
+            self._lost_scout_until = bot.time + self._loss_cooldown_s
+
         if not should_dispatch_observer_scout(
             observer_count=len(observers),
             confidence=assessment.confidence,
             time_since_last_scout=bot.time - self._last_scout_t,
             seen_cloak_or_burrow=intel.seen_cloak_or_burrow,
             game_time=bot.time,
+            scout_loss_cooldown_active=bot.time < self._lost_scout_until,
         ):
             return
 

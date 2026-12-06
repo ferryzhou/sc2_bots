@@ -235,7 +235,13 @@ class MacroExecutor:
         want_supply = bot.supply_cap < 200 and bot.supply_left <= supply_buf
 
         obs_count = bot.units(UnitID.OBSERVER).ready.amount + int(bot.already_pending(UnitID.OBSERVER))
-        want_observer_now = plan.want_observers > 0 and obs_count < plan.want_observers
+        combat_cnt = sum(1 for u in bot.units if u.type_id not in {UnitID.PROBE, UnitID.OBSERVER, UnitID.INTERCEPTOR})
+        # L041: Observer #1 is always Tier-0 urgent; Observer #2 waits for >=4 combat units so Robo isn't starved
+        want_observer_now = (
+            plan.want_observers > 0
+            and obs_count < plan.want_observers
+            and (obs_count == 0 or combat_cnt >= 4)
+        )
 
         unit_counts: dict[UnitID, int] = {}
         tracked = set(plan.composition.keys()) | {UnitID.ARCHON, UnitID.HIGHTEMPLAR}
