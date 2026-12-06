@@ -145,9 +145,12 @@ class ZealotSkill(UnitSkill):
                 continue
 
             # Pull back critically low Zealot taking fire when healthier Zealots are alive to tank
+            # (only if not already swinging in melee range, where turning around forfeits DPS for free hits).
             recently_hit = (now - self._last_hit_at.get(u.tag, -10.0)) <= 0.65
+            in_melee = any(u.distance_to(e) <= effective_range(u, e) + 0.5 for e in nearby)
             if (
-                healthy_zealots >= 2
+                not in_melee
+                and healthy_zealots >= 2
                 and u.shield <= 5.0
                 and u.health <= 45.0
                 and (recently_hit or u.health <= 30.0)
