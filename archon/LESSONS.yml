@@ -474,4 +474,16 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l041_scout_loss_cooldown_prevents_observer_feed"
     status: codified
 
+  - id: L042
+    date: "2026-12-06"
+    source: "Div 3 Live Loss Audit (DannyMars 3rd=9:19, Copycat 3rd=11:04, neuromorph 3rd=9:20) + MicroMachine v2.6"
+    layer: macro
+    symptom: "3rd Nexus slipped to 09:19-11:04 Blizzard (or never started) across all 3 Div 3 losses despite SQ=144-160."
+    root_cause: "Tier 2c 3rd Nexus reservation required avail_m >= 180; 100-125m WarpGates pinned minerals between 0-175m every cycle so the 400m reserve never triggered."
+    safeguards:
+      - "archon/bot/allocator.py::_allocate_tier2_infra (unconditional 400m reserve for 3rd Nexus when total_bases == 2, total_army >= 6, and posture != DEFEND)"
+      - "archon/tests/test_five_pillars.py::test_v23_execution_reserves_fleet_beacon_and_third_nexus"
+    status: codified
+
+
 

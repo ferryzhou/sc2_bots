@@ -312,11 +312,11 @@ class FivePillarTests(unittest.TestCase):
         self.assertTrue(plan.allow_expand)
         self.assertGreaterEqual(plan.target_workers, 48)
 
-        # 2. Allocator reserves 400m for 3rd Nexus at 5 army units & 260m instead of draining on WarpGates
+        # 2. L042: Allocator reserves 400m for 3rd Nexus at 6 army units even from 90m so WarpGates cannot starve it
         state_exp = ProductionState(
-            minerals=260, vespene=140, supply_left=14,
+            minerals=90, vespene=140, supply_left=14,
             idle_robos=0, idle_stargates=0, idle_gates=4, total_gates=4, pending_gates=0,
-            total_bases=2, workers=42, unit_counts={UnitID.STALKER: 5},
+            total_bases=2, workers=42, unit_counts={UnitID.STALKER: 6},
             ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.TWILIGHTCOUNCIL}),
             total_robos=1, total_stargates=0,
         )
