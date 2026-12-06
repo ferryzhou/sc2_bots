@@ -608,7 +608,14 @@ class MacroMixin:
             if can_pause:
                 reserve_m, reserve_g = max(reserve_m, 175), max(reserve_g, 150)
         elif (
-            UnitID.COLOSSUS in comp
+            (
+                UnitID.COLOSSUS in comp
+                or (
+                    len(self.townhalls) >= 3
+                    and self.structure_present_or_pending(UnitID.STARGATE)
+                    and self._enemy_armored_light_supply()[1] >= 10.0
+                )
+            )
             and self.structures(UnitID.ROBOTICSFACILITY).ready
             and not self.structures(UnitID.ROBOTICSBAY)
         ):
@@ -1319,9 +1326,9 @@ class MacroMixin:
             and not self._all_in_read
             and not self._serious_home_threat()
             and army_supply >= 14.0
-            and len(self.townhalls) < self._desired_bases(army_supply)
+            and len(self.townhalls) < min(3, self._desired_bases(army_supply))
             and not self.already_pending(UnitID.NEXUS)
-            and self.minerals < 675
+            and 225 <= self.minerals < 675
         )
         obs_m, obs_g, robo_u_m, robo_u_g, sg_u_m, sg_u_g = (
             self._train_priority_units(comp, saving_for_expand=saving_for_expand)

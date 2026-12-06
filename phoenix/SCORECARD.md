@@ -2,7 +2,7 @@
 
 > **Standing Rules:** Benchmark locally **only against downloadable AI Arena bots** with **`2400s` timeout** (+ pure-Python invariant unit tests and occasional online match requests; no weak sparring bots). Preserve one permanent snapshot row per iteration below.
 
-## 0. Iteration Snapshots (Iter 35 → Iter 50)
+## 0. Iteration Snapshots (Iter 35 → Iter 51)
 
 | Iter | PR / Commit | Unit Tests | Live Ladder (Comp 38) | Key Downloadable / Online Benchmarks | Headline Change |
 |---|---|---|---|---|---|
@@ -21,7 +21,8 @@
 | **47** | [#172](https://github.com/ferryzhou/sc2_bots/pull/172) (`e4089aa`) | `32/32` | **Div 4**, `1677` (`207` games) | Online **`who` (`1796`) W** (`#5177010`, **`4W–2L`**) + online **`VeTerran-revived` (`1932`) W** (`#5177011`, **`2/2` wins!**) | Large-army minor-harass split, instant 2-base anti-Mutalisk `TemplarArchives` (`Archons`), Ultralisk `CHARGELOT_IMMORTAL_COMP`, air-dominant Colossus guard |
 | **48** | [#177](https://github.com/ferryzhou/sc2_bots/pull/177) (`ea30092`) | `33/33` | **Div 4**, `1677` | **`MicroMachine` (`2340`, #1 Div 1) `14:41`, `8,600 / 11,200` (`0.77x` trade — all-time high, Cyclones shut down!)** | Added `CYCLONE` to `SIEGE_PRIORITY_TYPES`, close-range non-Blink Lock-On fight-back, `12.0` armored AA+Immortal threshold |
 | **49** | [#178](https://github.com/ferryzhou/sc2_bots/pull/178) (`47dd756`) | `34/34` | **Div 4**, `1677` | **`MicroMachine` (`2340`, #1 Div 1) `15:04` (longest yet!): `83v79` wk @ `11:25`, `+1,250` army lead & `1.50x` trade @ `10:00`, Banshees shut down!** | `saving_for_expand` pauses Robo/Stargate direct drain until 3rd/4th Nexus drops (`-80s` faster 3rd!), 2 Cannons/base vs `3+` Banshees after `07:00` |
-| **50** | [#179](https://github.com/ferryzhou/sc2_bots/pull/179) | **`35/35`** | **Div 4**, `1677` | Targeted fix for `MicroMachine`'s `11:30` Mass Battlecruiser jump (`0` Tempests -> parallel 3-Stargate + unstarved `FleetBeacon`) | Pause `VoidRay` training before `FleetBeacon` on `3+` bases + parallel Stargates (`pend_sgs < 2`) vs capital air |
+| **50** | [#179](https://github.com/ferryzhou/sc2_bots/pull/179) (`4a0b8e0`) | `35/35` | **Div 4**, `1669` (`215` games) | Targeted fix for `MicroMachine`'s `11:30` Mass Battlecruiser jump (`0` Tempests -> parallel 3-Stargate + unstarved `FleetBeacon`) | Pause `VoidRay` training before `FleetBeacon` on `3+` bases + parallel Stargates (`pend_sgs < 2`) vs capital air |
+| **51** | [#182](https://github.com/ferryzhou/sc2_bots/pull/182) | **`36/36`** | **Div 4**, `1669` | `VeTerran-revived` `+41%` kills (`3,325→4,700`, unblocked Colossi/Immortals after fixing 4th-Nexus Robo freeze); fixes `#5179087 AuraFlow` 0-Immortal rush loss | Scope `saving_for_expand` Robo pause to `<=3rd` Nexus (`225<=m<675`), Immortal #1 before Observer #1 vs armored rushes, `RoboticsBay` vs Bio+BC in air comps |
 
 ---
 
