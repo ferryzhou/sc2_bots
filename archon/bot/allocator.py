@@ -456,17 +456,18 @@ def _allocate_tier2_infra(
         need_robo, 150, 100, budget, allow_reserve=infra_can_reserve and not sg_reserved, max_min_gap=60, max_gas_gap=30
     )
 
-    # Tier 2c: 3rd+ Nexus reservation BEFORE extra Gateways once required_gates & army gates are met
+    # Tier 2c: 3rd+ Nexus reservation BEFORE extra Gateways & WarpGates (L042).
+    # On 2 bases with >=6 standing combat units and not in DEFEND, reserve 400m unconditionally
+    # (~17s of 2-base income) so 100-125m WarpGates cannot pin minerals below 180m for 4+ minutes.
     if plan.allow_expand and state.total_bases >= 2:
         required_gates = 3 if state.total_bases == 2 else (state.total_bases - 1) * 3
-        min_army_for_exp = 5 if state.total_bases == 2 else 8
         if state.total_gates >= required_gates or state.minerals >= 700:
             allow_expand = True
-            can_res_exp = (tech_reserved_m == 0 or (state.total_bases == 2 and state.minerals >= 250))
-            if (
-                can_res_exp
-                and (budget.avail_m >= 180 or (state.total_bases == 2 and state.minerals >= 200))
-                and total_army >= min_army_for_exp
+            if state.total_bases == 2 and total_army >= 6 and plan.posture != Posture.DEFEND:
+                budget.reserve(400, 0)
+            elif (
+                tech_reserved_m == 0
+                and total_army >= 8
                 and (plan.posture != Posture.DEFEND or total_army >= 12)
             ):
                 budget.reserve(400, 0)
