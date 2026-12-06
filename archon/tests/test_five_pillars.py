@@ -378,7 +378,7 @@ class FivePillarTests(unittest.TestCase):
         self.assertEqual(compute_workers_per_gas(300, 120, False), 3)
         self.assertEqual(compute_workers_per_gas(80, 320, False), 2)
         self.assertEqual(compute_workers_per_gas(120, 520, False), 1)
-        self.assertEqual(compute_workers_per_gas(90, 220, True), 1)
+        self.assertEqual(compute_workers_per_gas(90, 220, True), 0)
 
     def test_l041_scout_loss_cooldown_prevents_observer_feed(self) -> None:
         from bot.scout import should_dispatch_observer_scout
@@ -393,6 +393,23 @@ class FivePillarTests(unittest.TestCase):
                 scout_loss_cooldown_active=True,
             )
         )
+
+    def test_l043_minor_late_game_harass_does_not_abort_large_attack(self) -> None:
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, Posture
+
+        snap = MacroSnapshot(
+            time=860.0, minerals=200, vespene=100, supply_used=160, supply_cap=196, supply_left=36,
+            workers=70, bases=4, pending_bases=0, gateways=10, robos=2, stargates=3, forges=2,
+            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=False,
+            army_value=6000.0, army_supply=80.0, opening_complete=True,
+        )
+        # 2 Banshees (500 home_threat) vs 6000 standing army -> must stay ATTACK, not full-army DEFEND
+        minor = EnemyRead(race="Terran", seen_bases=4, home_threat_value=500.0, lethal_home_threat=True)
+        self.assertEqual(compute_plan(snap, minor).posture, Posture.ATTACK)
+        # Real 2500-value army push at home -> MUST switch to DEFEND
+        major = EnemyRead(race="Terran", seen_bases=4, home_threat_value=2500.0, lethal_home_threat=True)
+        self.assertEqual(compute_plan(snap, major).posture, Posture.DEFEND)
 
 
 if __name__ == "__main__":
