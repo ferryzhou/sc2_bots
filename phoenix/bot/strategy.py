@@ -550,7 +550,12 @@ class StrategyMixin:
         if self._commenced_attack:
             if (
                 (forces_supply < eff_reg_sup and not dominant_push)
-                or (fight is not None and fight in LOSS_CLOSE_OR_WORSE)
+                or (
+                    fight is not None
+                    and fight in LOSS_CLOSE_OR_WORSE
+                    and forces_supply < self._pressure_valve_supply
+                    and self.supply_used < 180
+                )
                 or shredded_retreat
                 or (blind_to_cloak and forces_supply < self._pressure_valve_supply)
                 or (siege_hold and bool(enemy_army))
