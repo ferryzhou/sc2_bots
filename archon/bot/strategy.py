@@ -119,7 +119,14 @@ def _classify_situation(snap: MacroSnapshot, intel: EnemyRead) -> _Situation:
 def _plan_posture(snap: MacroSnapshot, intel: EnemyRead, sit: _Situation, attack_supply: int) -> Posture:
     if not snap.opening_complete and not intel.lethal_home_threat and not sit.one_base_defense:
         return Posture.OPENING
-    if intel.lethal_home_threat:
+    # L043 (MicroMachine): In mid/late game with a large standing army (>=2500 value), minor harass
+    # (e.g. 2 Banshees = 500 value) must NOT trigger full-army Posture.DEFEND and abort our attack.
+    minor_harass_only = (
+        snap.time >= 360.0
+        and snap.army_value >= 2500.0
+        and intel.home_threat_value < max(900.0, snap.army_value * 0.25)
+    )
+    if intel.lethal_home_threat and not minor_harass_only:
         return Posture.DEFEND
     if sit.one_base_defense or (snap.time < 240.0 and intel.seen_early_aggression):
         return Posture.HOLD

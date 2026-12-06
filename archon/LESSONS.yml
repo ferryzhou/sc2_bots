@@ -485,5 +485,18 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_v23_execution_reserves_fleet_beacon_and_third_nexus"
     status: codified
 
+  - id: L043
+    date: "2026-12-06"
+    source: "MicroMachine v2.7 29:35 Audit (6500 vs 3000 army lead aborted by 500-value Banshee harass)"
+    layer: strategy
+    symptom: "While holding a 2:1 army lead (6500 vs 3000) and attacking across the map, 2 Banshees (500 value) at our outer base triggered Posture.DEFEND for 2 full minutes, letting the opponent expand to 7 bases and remax."
+    root_cause: "IntelTracker's lethal_home_threat used a flat 450-value threshold regardless of game time or standing army size, and _plan_posture blindly switched to Posture.DEFEND (clearing _attack_committed)."
+    safeguards:
+      - "archon/bot/strategy.py::_plan_posture (ignore minor harass < max(900, 0.25*army_value) when t>=360s and army_value>=2500)"
+      - "archon/bot/allocator.py::compute_workers_per_gas (0 workers/gas during 1-base freeze_gas when >=200g banked)"
+      - "archon/tests/test_five_pillars.py::test_l043_minor_late_game_harass_does_not_abort_large_attack"
+    status: codified
+
+
 
 
