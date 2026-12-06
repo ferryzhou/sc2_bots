@@ -228,6 +228,7 @@ class IntelTracker:
         self._seen_one_base_allin = False
         self._seen_ling_flood = False
         self._seen_tempest = False
+        self._seen_capital_air = False
         self._peak_air_units = 0
         self._seen_air_tech_count = 0
         self._peak_roach_ravager = 0
@@ -265,6 +266,9 @@ class IntelTracker:
                 self._seen_cloak_or_burrow = True
             if ut == UnitID.GREATERSPIRE:
                 self._seen_greater_spire_or_broodlord = True
+                self._seen_capital_air = True
+            if ut == UnitID.FUSIONCORE:
+                self._seen_capital_air = True
             if ut == UnitID.FLEETBEACON:
                 self._seen_tempest = True
             if ut in LURKER_TYPES:
@@ -305,6 +309,9 @@ class IntelTracker:
                 self._seen_cloak_or_burrow = True
             if ut == UnitID.BROODLORD:
                 self._seen_greater_spire_or_broodlord = True
+                self._seen_capital_air = True
+            if ut in {UnitID.BATTLECRUISER, UnitID.CARRIER, UnitID.MOTHERSHIP}:
+                self._seen_capital_air = True
             if ut == UnitID.TEMPEST:
                 self._seen_tempest = True
             if ut in LURKER_TYPES:
@@ -500,6 +507,7 @@ class IntelTracker:
             seen_one_base_allin=self._seen_one_base_allin and seen_bases <= 1,
             seen_ling_flood=self._seen_ling_flood,
             seen_tempest=self._seen_tempest,
+            seen_capital_air=self._seen_capital_air,
             threat=threat_profile,
             remembered_army_value=remembered_army_val,
         )

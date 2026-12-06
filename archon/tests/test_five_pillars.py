@@ -204,6 +204,97 @@ class FivePillarTests(unittest.TestCase):
             )
         )
 
+    def test_v2_capital_air_triggers_fleet_beacon_and_tempest_plan(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        snap = MacroSnapshot(
+            time=540.0, minerals=400, vespene=350, supply_used=110, supply_cap=140, supply_left=30,
+            workers=62, bases=3, pending_bases=0, gateways=8, robos=1, stargates=2, forges=2,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=2400.0, army_supply=48.0, opening_complete=True,
+        )
+        intel = EnemyRead(
+            race="Terran", seen_bases=3, seen_air_combat=True, seen_capital_air=True,
+            seen_siege_tanks=True, enemy_army_value=2800.0,
+            threat=ThreatProfile(light_ground=0.20, armored_ground=0.35, armored_air=0.30, long_range_siege=0.15),
+        )
+        plan = compute_plan(snap, intel)
+        self.assertEqual(plan.plan_id, "CAPITAL_AIR_TEMPEST")
+        self.assertTrue(plan.want_fleet_beacon)
+        self.assertFalse(plan.want_robo_bay)
+        self.assertFalse(plan.want_templar_archive)
+        self.assertGreaterEqual(plan.target_stargates, 2)
+        self.assertGreaterEqual(plan.composition.get(UnitID.TEMPEST, 0.0), 0.30)
+
+    def test_v2_strategy_planner_hysteresis_prevents_oscillation(self) -> None:
+        from bot.strategy import StrategyPlanner
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        planner = StrategyPlanner(min_hold_s=45.0)
+        base_snap = dict(
+            minerals=200, vespene=200, supply_used=90, supply_cap=120, supply_left=30,
+            workers=52, bases=3, pending_bases=0, gateways=6, robos=1, stargates=2, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=1800.0, army_supply=36.0, opening_complete=True,
+        )
+        # t=360: light air dominant -> ANTI_AIR_PHOENIX
+        p1 = planner.step(
+            MacroSnapshot(time=360.0, **base_snap),
+            EnemyRead(race="Terran", seen_bases=2, seen_air_combat=True, threat=ThreatProfile(light_air=0.35)),
+        )
+        self.assertEqual(p1.plan_id, "ANTI_AIR_PHOENIX")
+
+        # t=375 (15s later): brief flicker to armored air -> hysteresis holds ANTI_AIR_PHOENIX
+        p2 = planner.step(
+            MacroSnapshot(time=375.0, **base_snap),
+            EnemyRead(race="Terran", seen_bases=2, seen_air_combat=True, threat=ThreatProfile(armored_air=0.35)),
+        )
+        self.assertEqual(p2.plan_id, "ANTI_AIR_PHOENIX")
+
+        # t=410 (50s later >= 45s): now cleanly switches to ANTI_AIR_VOIDRAY
+        p3 = planner.step(
+            MacroSnapshot(time=410.0, **base_snap),
+            EnemyRead(race="Terran", seen_bases=2, seen_air_combat=True, threat=ThreatProfile(armored_air=0.35)),
+        )
+        self.assertEqual(p3.plan_id, "ANTI_AIR_VOIDRAY")
+
+        # t=415 (5s later): emergency Battlecruiser scouted -> switches IMMEDIATELY to CAPITAL_AIR_TEMPEST
+        p4 = planner.step(
+            MacroSnapshot(time=415.0, **base_snap),
+            EnemyRead(race="Terran", seen_bases=2, seen_air_combat=True, seen_capital_air=True, threat=ThreatProfile(armored_air=0.40)),
+        )
+        self.assertEqual(p4.plan_id, "CAPITAL_AIR_TEMPEST")
+
+    def test_v2_tech_branch_discipline_prevents_pvp_triple_split(self) -> None:
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        snap = MacroSnapshot(
+            time=420.0, minerals=250, vespene=300, supply_used=100, supply_cap=120, supply_left=20,
+            workers=50, bases=3, pending_bases=0, gateways=7, robos=2, stargates=0, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=True,
+            army_value=2000.0, army_supply=40.0, opening_complete=True,
+        )
+        # PvP with TemplarArchive already built + 3 Phoenix harass (low air_share=0.10):
+        # must NOT open both RoboticsBay AND Stargate into a 3-way tech split.
+        intel = EnemyRead(
+            race="Protoss", seen_bases=3, seen_air_combat=True, enemy_army_value=2000.0,
+            threat=ThreatProfile(light_ground=0.25, armored_ground=0.65, light_air=0.10),
+        )
+        plan = compute_plan(snap, intel)
+        self.assertFalse(plan.want_robo_bay)
+        self.assertEqual(plan.target_stargates, 0)
+
+    def test_v2_siege_penalty_sharper_without_siege_breakers(self) -> None:
+        from bot.battle_eval import estimate_battle
+
+        enemy = {"SiegeTankSieged": 4, "Marine": 16}
+        no_breakers = estimate_battle({"Stalker": 10, "Zealot": 6}, enemy, in_siege_zone=True)
+        with_breakers = estimate_battle({"Stalker": 4, "Immortal": 4, "Tempest": 2}, enemy, in_siege_zone=True)
+        self.assertLess(no_breakers.win_prob, with_breakers.win_prob)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

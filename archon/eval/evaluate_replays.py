@@ -211,12 +211,193 @@ def audit_telemetry(paths: list[str]) -> None:
         )
 
 
+TOWN_HALL_NAMES = {
+    "Nexus", "CommandCenter", "OrbitalCommand", "PlanetaryFortress",
+    "Hatchery", "Lair", "Hive",
+}
+TECH_BRANCH_BUILDINGS = {"RoboticsBay", "TemplarArchive", "Stargate"}
+
+
+def extract_ground_truth_timeline(path: str, my_pid: int = 1) -> dict:
+    """Extract real-time (gameloop / 22.4) ground-truth snapshots for joint telemetry scoring."""
+    arc = mpyq.MPQArchive(path)
+    evts = TrackerEventsReader()(arc.read_file("replay.tracker.events"), _FakeReplay())
+    opp_pid = 3 - my_pid
+
+    unit_info: dict[int, tuple[int, str, bool]] = {}
+    live_army: dict[int, Counter] = {1: Counter(), 2: Counter()}
+    live_bases: dict[int, int] = {1: 0, 2: 0}
+    opp_workers_series: list[tuple[float, int]] = []
+    my_tech_branches: set[str] = set()
+    timeline: list[tuple[float, Counter, Counter, int]] = []  # (real_t, my_army, opp_army, opp_bases)
+    last_t = -999.0
+
+    for e in evts:
+        real_t = float(e.frame) / 22.4
+        n = e.name
+        if n == "UnitBornEvent" and e.control_pid in (1, 2):
+            name = e.unit_type_name
+            if name in TOWN_HALL_NAMES:
+                unit_info[e.unit_id] = (e.control_pid, name, True)
+                live_bases[e.control_pid] += 1
+            elif name.lower() in UNIT_VALUE_BY_NAME and name.lower() not in FREE_SUMMONS:
+                unit_info[e.unit_id] = (e.control_pid, name, True)
+                live_army[e.control_pid][name] += 1
+        elif n == "UnitInitEvent" and e.control_pid in (1, 2):
+            name = e.unit_type_name
+            if e.control_pid == my_pid and name in TECH_BRANCH_BUILDINGS:
+                my_tech_branches.add(name)
+            if name in TOWN_HALL_NAMES:
+                unit_info[e.unit_id] = (e.control_pid, name, False)
+            elif name.lower() in UNIT_VALUE_BY_NAME and name.lower() not in FREE_SUMMONS:
+                unit_info[e.unit_id] = (e.control_pid, name, False)
+        elif n == "UnitDoneEvent":
+            info = unit_info.get(e.unit_id)
+            if info is not None and not info[2]:
+                pid, name, _ = info
+                unit_info[e.unit_id] = (pid, name, True)
+                if name in TOWN_HALL_NAMES:
+                    live_bases[pid] += 1
+                else:
+                    live_army[pid][name] += 1
+        elif n == "UnitDiedEvent":
+            info = unit_info.pop(e.unit_id, None)
+            if info is not None:
+                pid, name, counted = info
+                if counted:
+                    if name in TOWN_HALL_NAMES and live_bases[pid] > 0:
+                        live_bases[pid] -= 1
+                    elif live_army[pid][name] > 0:
+                        live_army[pid][name] -= 1
+        elif n == "PlayerStatsEvent" and e.pid == opp_pid:
+            opp_workers_series.append((real_t, int(e.workers_active_count)))
+
+        if real_t - last_t >= 5.0:
+            timeline.append((real_t, Counter(live_army[my_pid]), Counter(live_army[opp_pid]), live_bases[opp_pid]))
+            last_t = real_t
+
+    return {
+        "timeline": timeline,
+        "opp_workers": opp_workers_series,
+        "my_tech_branches": sorted(my_tech_branches),
+    }
+
+
+def _nearest(series: list, target_t: float):
+    if not series:
+        return None
+    best = series[0]
+    best_d = abs(series[0][0] - target_t)
+    for item in series[1:]:
+        d = abs(item[0] - target_t)
+        if d < best_d:
+            best, best_d = item, d
+        elif item[0] > target_t:
+            break
+    return best
+
+
+def evaluate_pair(replay_path: str, telemetry_path: str, my_pid: int = 1) -> dict:
+    """Join a .SC2Replay with its telemetry JSONL to score all 5 pillars against ground truth."""
+    import json
+
+    rep = evaluate_replay(replay_path, my_pid=my_pid)
+    gt = extract_ground_truth_timeline(replay_path, my_pid=my_pid)
+    with open(telemetry_path, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f if line.strip()]
+
+    base_errs: list[float] = []
+    vis_ratios: list[float] = []
+    est_base_errs: list[float] = []
+    est_worker_errs: list[float] = []
+    est_army_errs: list[float] = []
+    comp_l1_errs: list[float] = []
+
+    for r in rows:
+        t = float(r["t"])
+        if t < 60.0:
+            continue
+        snap = _nearest(gt["timeline"], t)
+        if snap is None:
+            continue
+        _, my_army, opp_army, true_opp_bases = snap
+        true_opp_val = sum(_unit_val(u) * c for u, c in opp_army.items())
+        seen_bases = float(r["intel"]["seen_bases"])
+        base_errs.append(abs(seen_bases - true_opp_bases))
+
+        if t >= 180.0 and true_opp_val >= 200.0:
+            known_val = max(float(r["intel"]["enemy_army_val"]), float(r["intel"].get("remembered_army_val", 0.0)))
+            vis_ratios.append(min(1.0, known_val / true_opp_val))
+
+        a = r["assessment"]
+        est_base_errs.append(abs(float(a["est_bases"]) - true_opp_bases))
+        est_army_errs.append(abs(float(a["est_army_val"]) - true_opp_val))
+        wk = _nearest(gt["opp_workers"], t)
+        if wk is not None:
+            est_worker_errs.append(abs(float(a["est_workers"]) - wk[1]))
+
+        # Pillar 4 composition L1 error against active plan.comp
+        plan_comp = r["plan"].get("comp", {})
+        if t >= 240.0 and plan_comp:
+            my_val_by_u: dict[str, float] = {}
+            total_my_val = 0.0
+            for u, c in my_army.items():
+                v = _unit_val(u) * c
+                if v > 0:
+                    k = u.upper()
+                    my_val_by_u[k] = my_val_by_u.get(k, 0.0) + v
+                    total_my_val += v
+            if total_my_val >= 500.0:
+                keys = set(plan_comp.keys()) | set(my_val_by_u.keys())
+                l1 = sum(abs(my_val_by_u.get(k, 0.0) / total_my_val - float(plan_comp.get(k, 0.0))) for k in keys)
+                comp_l1_errs.append(l1)
+
+    plan_ids = [r["plan"]["id"] for r in rows]
+    switches = sum(1 for a, b in zip(plan_ids, plan_ids[1:]) if a != b)
+    max_t = float(rows[-1]["t"]) if rows else 1.0
+    battles = rep["battles"]
+    bad_engages = sum(1 for b in battles if b["pred_prob"] < 0.35)
+
+    def _avg(xs: list[float]) -> float:
+        return round(sum(xs) / len(xs), 3) if xs else 0.0
+
+    return {
+        "p1_base_count_mae": _avg(base_errs),
+        "p1_army_vis_ratio": _avg(vis_ratios),
+        "p2_est_bases_mae": _avg(est_base_errs),
+        "p2_est_workers_mae": round(sum(est_worker_errs) / len(est_worker_errs), 1) if est_worker_errs else 0.0,
+        "p2_est_army_mae": round(sum(est_army_errs) / len(est_army_errs), 1) if est_army_errs else 0.0,
+        "p3_plan_switches": switches,
+        "p3_switches_per_5m": round(switches / max(0.5, max_t / 300.0), 2),
+        "p3_tech_branches": gt["my_tech_branches"],
+        "p4_sq": rep["sq"],
+        "p4_avg_unspent_m": rep["avg_unspent_m"],
+        "p4_avg_unspent_g": rep["avg_unspent_g"],
+        "p4_comp_l1_error": _avg(comp_l1_errs),
+        "p5_battles": len(battles),
+        "p5_win_acc": round(100.0 * sum(b["correct"] for b in battles) / len(battles), 1) if battles else 0.0,
+        "p5_brier": _avg([b["brier"] for b in battles]),
+        "p5_bad_engage_rate": round(bad_engages / len(battles), 3) if battles else 0.0,
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Offline 5-Pillar Replay & Telemetry Evaluator")
     ap.add_argument("--replays", nargs="*", help="Explicit replay paths")
     ap.add_argument("--telemetry", nargs="*", help="Telemetry JSONL paths to audit")
+    ap.add_argument("--pair", nargs=2, metavar=("REPLAY", "TELEMETRY"), help="Joint ground-truth 5-pillar score")
     ap.add_argument("--limit", type=int, default=12, help="Most recent N replays from archon/replays/versus/")
     args = ap.parse_args()
+
+    if args.pair:
+        m = evaluate_pair(args.pair[0], args.pair[1])
+        print("=== 5-Pillar Joint Ground-Truth Scorecard ===")
+        print(f"  Pillar 1 (Intel)      : base_count_mae={m['p1_base_count_mae']:.2f}  army_vis_ratio={m['p1_army_vis_ratio']:.2f}")
+        print(f"  Pillar 2 (Assessment) : est_bases_mae={m['p2_est_bases_mae']:.2f}  est_workers_mae={m['p2_est_workers_mae']:.1f}  est_army_mae={m['p2_est_army_mae']:.0f}")
+        print(f"  Pillar 3 (Planner)    : plan_switches={m['p3_plan_switches']} ({m['p3_switches_per_5m']}/5m)  tech_branches={m['p3_tech_branches']}")
+        print(f"  Pillar 4 (Execution)  : SQ={m['p4_sq']:.1f}  AvgM={m['p4_avg_unspent_m']:.0f}  AvgG={m['p4_avg_unspent_g']:.0f}  comp_l1_err={m['p4_comp_l1_error']:.2f}")
+        print(f"  Pillar 5 (BattleEval) : battles={m['p5_battles']}  win_acc={m['p5_win_acc']:.1f}%  brier={m['p5_brier']:.3f}  bad_engage_rate={m['p5_bad_engage_rate']:.2f}")
+        return
 
     if args.telemetry:
         audit_telemetry(args.telemetry)

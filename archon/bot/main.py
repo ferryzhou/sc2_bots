@@ -17,7 +17,7 @@ from bot.combat import CombatCoordinator
 from bot.intel import NON_COMBAT, IntelTracker, unit_value
 from bot.macro import MacroExecutor
 from bot.scout import ScoutController
-from bot.strategy import compute_plan
+from bot.strategy import StrategyPlanner
 from bot.telemetry import TelemetryLogger
 from bot.types import MacroSnapshot, Posture
 
@@ -27,6 +27,7 @@ class ArchonBot(AresBot):
         super().__init__(game_step_override)
         self.intel = IntelTracker()
         self.scout = ScoutController()
+        self.planner = StrategyPlanner()
         self.macro = MacroExecutor()
         self.combat = CombatCoordinator()
         self.telemetry = TelemetryLogger()
@@ -48,9 +49,9 @@ class ArchonBot(AresBot):
         # 2. Pillar 2: Infer hidden opponent state, archetype, and weaknesses
         assessment = assess_opponent(enemy_read, self.time)
 
-        # 3. Build immutable snapshot & compute Pillar 3 declarative strategic Plan
+        # 3. Build immutable snapshot & compute Pillar 3 declarative strategic Plan (with v2 hysteresis)
         snap = self._snapshot()
-        plan = compute_plan(snap, enemy_read, assessment)
+        plan = self.planner.step(snap, enemy_read, assessment)
 
         # Opt-in structured telemetry (inactive on ladder unless ARCHON_TELEMETRY_DIR is set)
         self.telemetry.maybe_log(self, snap, enemy_read, assessment, plan)

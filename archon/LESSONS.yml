@@ -438,15 +438,15 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l038_defensive_regroup_prevents_trickle_into_home_siege"
     status: codified
 
-
-
-
-
-
-
-
-
-
-
-
-
+  - id: L039
+    date: "2026-12-05"
+    source: "5-Pillar v2 Joint Replay+Telemetry Audit (MicroMachine 15:38 + LiquidP 16:17)"
+    layer: strategy
+    symptom: "Joint 5-pillar scorecard exposed 8 plan switches (2.56/5m), 3-way tech splitting (RoboticsBay + Stargate + TemplarArchive), no FleetBeacon/Tempest pivot into 5 Battlecruisers + 14 Vikings + 13 Siege Tanks, and 0.50 bad_engage_rate."
+    root_cause: "Stateless compute_plan oscillated between ANTI_AIR_PHOENIX/VOIDRAY/MACRO_BLINK_COLOSSUS, lacked a generic seen_capital_air -> CAPITAL_AIR_TEMPEST pivot, allowed simultaneous 3-branch tech unlocks, and combat.py ignored BattleAction.STAGE."
+    safeguards:
+      - "archon/eval/evaluate_replays.py::evaluate_pair (--pair joint ground-truth 5-pillar scorecard)"
+      - "archon/bot/intel.py::_seen_capital_air + archon/bot/strategy.py::StrategyPlanner (45s non-emergency hysteresis, CAPITAL_AIR_TEMPEST, tech-branch discipline)"
+      - "archon/bot/battle_eval.py::estimate_battle + archon/bot/combat.py::CombatCoordinator.step (siege-breaker penalty + BattleAction.STAGE + 0.38 siege retreat cutoff)"
+      - "archon/tests/test_five_pillars.py::test_v2_*"
+    status: codified

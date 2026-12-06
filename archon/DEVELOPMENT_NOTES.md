@@ -112,3 +112,8 @@ flowchart LR
   - Upgrade `strategy.py` to generate concrete candidate plans with explicit `PlanMilestone` timelines & EV scoring, consuming `OpponentAssessment`.
 - **Phase 5 (Pillar 1 — Budgeted Active Scouting)**:
   - Add `archon/bot/scout.py` (timed Probe / Observer / Hallucinated Phoenix scouting with explicit cost/benefit budget) and track `tech_detection_latency_s` & `base_count_mae`.
+- **v2 Upgrade (Closed-Loop Calibration, Hysteresis & Tactical Staging)**:
+  - **Joint Ground-Truth Evaluator (`--pair REPLAY TELEMETRY`)**: Scores all 5 pillars in one pass (`base_count_mae`, `army_vis_ratio`, `est_bases/workers/army_mae`, `plan_switches`, `tech_branches`, `SQ`, `comp_l1_err`, `win_acc`, `brier`, `bad_engage_rate`).
+  - **Pillar 1/3 Capital-Air & Plan Hysteresis (`StrategyPlanner`)**: Generic `seen_capital_air` latch (`Battlecruiser`/`FusionCore`/`Carrier`/`Mothership`/`BroodLord`) -> `CAPITAL_AIR_TEMPEST` (`FleetBeacon` + `Tempest` + Blink `Stalker`), `45s` non-emergency plan hysteresis, and tech-branch discipline preventing 3-way tech splits.
+  - **Pillar 5 Tactical Staging**: Siege-breaker-aware `siege_penalty` in `battle_eval.py` + `BattleAction.STAGE` and siege-aware retreat cutoff (`0.38`) wired into `combat.py`.
+
