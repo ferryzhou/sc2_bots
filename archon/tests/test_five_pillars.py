@@ -178,6 +178,32 @@ class FivePillarTests(unittest.TestCase):
             )
         )
 
+    def test_l038_defensive_regroup_prevents_trickle_into_home_siege(self) -> None:
+        from bot.combat import should_regroup_home_defense
+        from bot.types import Posture
+
+        # 2 Stalkers (4 supply) facing a Sieged Tank outside ramp -> must regroup on high ground
+        self.assertTrue(
+            should_regroup_home_defense(
+                posture=Posture.DEFEND, combat_supply=4.0, home_threat_value=650.0,
+                has_home_siege=True, enemies_inside_main=False, near_shield_batteries=1,
+            )
+        )
+        # Once we group 6 Stalkers (12 supply) -> break the contain together!
+        self.assertFalse(
+            should_regroup_home_defense(
+                posture=Posture.DEFEND, combat_supply=12.0, home_threat_value=650.0,
+                has_home_siege=True, enemies_inside_main=False, near_shield_batteries=1,
+            )
+        )
+        # If enemies breach our main mineral line -> fight immediately regardless of supply
+        self.assertFalse(
+            should_regroup_home_defense(
+                posture=Posture.DEFEND, combat_supply=4.0, home_threat_value=650.0,
+                has_home_siege=True, enemies_inside_main=True, near_shield_batteries=1,
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

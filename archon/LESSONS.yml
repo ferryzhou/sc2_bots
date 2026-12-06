@@ -427,6 +427,17 @@ lessons:
       - "archon/tests/test_allocator.py (L037 Gate 1 tests)"
     status: codified
 
+  - id: L038
+    date: "2026-12-05"
+    source: "Final-2 Telemetry Sweep (MicroMachine IncorporealAIE_v4)"
+    layer: combat
+    symptom: "During Posture.DEFEND against a Sieged Tank + Cyclone contain at our natural, newly spawned Stalkers walked out 1-by-1 (army sawtooth 175->100->175->350->100->0) instead of grouping to break the contain."
+    root_cause: "should_stage_before_siege only ran when _attack_committed was True and home_threat_value <= 0; Posture.DEFEND had no anti-trickle regroup gate against home siege/ranged contains."
+    safeguards:
+      - "archon/bot/combat.py::should_regroup_home_defense (hold high-ground ramp until >=12 supply vs home siege or >4 supply vs heavy non-siege pressure, unless enemies breach main)"
+      - "archon/tests/test_five_pillars.py::test_l038_defensive_regroup_prevents_trickle_into_home_siege"
+    status: codified
+
 
 
 
