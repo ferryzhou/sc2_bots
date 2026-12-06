@@ -9,12 +9,19 @@ Core behaviors:
 import math
 
 from sc2.ids.buff_id import BuffId
+from sc2.ids.effect_id import EffectId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.position import Point2
 from sc2.unit import Unit
 
 from bot.skills.base import UnitSkill, can_shoot_target, effective_range
 from bot.types import SkillContext
+
+DANGER_EFFECT_RADIUS: dict[EffectId, float] = {
+    EffectId.RAVAGERCORROSIVEBILECP: 2.0,
+    EffectId.PSISTORMPERSISTENT: 2.2,
+    EffectId.NUKEPERSISTENT: 8.5,
+}
 
 IMMORTAL_PRIORITY: dict[UnitID, float] = {
     UnitID.SIEGETANKSIEGED: 42.0,
@@ -25,6 +32,7 @@ IMMORTAL_PRIORITY: dict[UnitID, float] = {
     UnitID.IMMORTAL: 28.0,
     UnitID.ROACH: 26.0,
     UnitID.MARAUDER: 26.0,
+    UnitID.RAVAGER: 22.0,
     UnitID.STALKER: 22.0,
     UnitID.LURKERMPBURROWED: 34.0,
 }
@@ -32,6 +40,31 @@ IMMORTAL_PRIORITY: dict[UnitID, float] = {
 _SEARCH_ANGLES_RAD: tuple[float, ...] = tuple(
     math.radians(deg) for deg in (0, 30, -30, 60, -60, 90, -90, 120, -120)
 )
+
+
+def _dodge_effect_point(bot, unit: Unit, danger_centers: list[Point2], fallback: Point2) -> Point2:
+    vx, vy = 0.0, 0.0
+    for c in danger_centers:
+        dx = unit.position.x - c.x
+        dy = unit.position.y - c.y
+        d = math.hypot(dx, dy)
+        if d < 0.05:
+            dx = fallback.x - unit.position.x
+            dy = fallback.y - unit.position.y
+            d = max(0.05, math.hypot(dx, dy))
+        vx += dx / d
+        vy += dy / d
+    mag = math.hypot(vx, vy)
+    base_angle = math.atan2(vy / mag, vx / mag) if mag > 1e-4 else 0.0
+    for dist_try in (2.8, 2.2, 3.6):
+        for offset in _SEARCH_ANGLES_RAD:
+            ang = base_angle + offset
+            cand = Point2(
+                (unit.position.x + dist_try * math.cos(ang), unit.position.y + dist_try * math.sin(ang))
+            )
+            if bot.in_pathing_grid(cand) and all(cand.distance_to(c) > 1.8 for c in danger_centers):
+                return cand
+    return fallback
 
 
 def _safe_retreat_point(
@@ -137,6 +170,15 @@ class ImmortalSkill(UnitSkill):
         game_step = float(getattr(getattr(bot, "client", None), "game_step", 4))
         ready_cd = game_step + 1.5
 
+        # Collect active ground-splash danger zones (Corrosive Bile, Psi Storm, Nuke)
+        danger_effects: list[tuple[Point2, float]] = []
+        state = getattr(bot, "state", None)
+        for eff in getattr(state, "effects", ()) or ():
+            rad = DANGER_EFFECT_RADIUS.get(eff.id)
+            if rad is not None:
+                for pos in eff.positions:
+                    danger_effects.append((Point2((pos.x, pos.y)), rad))
+
         # Track damage taken per Immortal for Barrier-aware aggro drop
         live_tags = {u.tag for u in units}
         for store in (self._prev_ehp, self._last_hit_at):
@@ -161,6 +203,13 @@ class ImmortalSkill(UnitSkill):
         units_sorted = sorted(units, key=lambda s: (s.weapon_cooldown > ready_cd, s.weapon_cooldown, s.tag))
 
         for u in units_sorted:
+            # 0. Immediately sidestep Corrosive Biles / Psi Storms
+            if danger_effects:
+                hitting = [pos for pos, rad in danger_effects if u.position.distance_to(pos) <= rad]
+                if hitting:
+                    u.move(_dodge_effect_point(bot, u, hitting, ctx.retreat_point))
+                    continue
+
             nearby = [e for e in ground_enemies if u.distance_to(e) <= 13.0]
             if not nearby:
                 closest_e = min(ground_enemies, key=lambda e: u.distance_to(e))

@@ -7,6 +7,8 @@ scenarios:
     rounds: 3
     max_seconds: 45
     upgrades: false
+    tier: standard
+    enemy_ai: focus_fire
 
   - name: voidrays_vs_corruptors
     our_units: { VOIDRAY: 4 }
@@ -15,3 +17,16 @@ scenarios:
     rounds: 3
     max_seconds: 45
     upgrades: false
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: voidrays_vs_blink_stalkers
+    # Hard parity test: 7 Blink Stalkers focus-firing & blinking back wounded units
+    our_units: { VOIDRAY: 4 }
+    enemy_units: { STALKER: 7 }
+    spawn_distance: 11
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart

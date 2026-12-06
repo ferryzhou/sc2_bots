@@ -7,28 +7,58 @@ scenarios:
     rounds: 3
     max_seconds: 40
     upgrades: false
+    tier: standard
+    enemy_ai: focus_fire
 
   - name: blink_stalkers_vs_marines_medivac
     our_units: { STALKER: 8 }
-    enemy_units: { MARINE: 22, MEDIVAC: 2 }
-    spawn_distance: 11
+    enemy_units: { MARINE: 14, MEDIVAC: 2 }
+    spawn_distance: 12
     rounds: 3
     max_seconds: 45
     upgrades: true
+    tier: standard
+    enemy_ai: focus_fire
 
   - name: blink_stalkers_vs_roaches
-    our_units: { STALKER: 6 }
-    enemy_units: { ROACH: 12 }
-    spawn_distance: 11
+    our_units: { STALKER: 8 }
+    enemy_units: { ROACH: 10 }
+    spawn_distance: 12
     rounds: 3
     max_seconds: 40
     upgrades: true
+    tier: standard
+    enemy_ai: focus_fire
 
   - name: blink_stalkers_vs_voidrays
-    # Direct Micro Arena benchmark derived from Season 2 VoidrayBot losses
-    our_units: { STALKER: 9 }
-    enemy_units: { VOIDRAY: 5 }
-    spawn_distance: 10
+    # Direct Micro Arena benchmark derived from Season 2 VoidrayBot losses (resource parity)
+    our_units: { STALKER: 10 }
+    enemy_units: { VOIDRAY: 4 }
+    spawn_distance: 11
     rounds: 3
     max_seconds: 45
     upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: blink_stalkers_vs_stim_bio_parity
+    # Hard parity test: Stim Marines + Marauders + Medivacs with focus-fire & kiting
+    our_units: { STALKER: 10 }
+    enemy_units: { MARINE: 12, MARAUDER: 3, MEDIVAC: 2 }
+    spawn_distance: 12
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: blink_stalkers_vs_siege_bio
+    # Hard siege engagement: blink-back & target priority vs Sieged Tanks + Stim Marines
+    our_units: { STALKER: 10 }
+    enemy_units: { SIEGETANK: 2, MARINE: 8 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
