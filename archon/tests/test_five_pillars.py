@@ -372,6 +372,14 @@ class FivePillarTests(unittest.TestCase):
         self.assertNotIn(outside_tank_escort, res)
         self.assertIn(base_raider, res)
 
+    def test_v25_dynamic_workers_per_gas_rebalances_when_mineral_starved(self) -> None:
+        from bot.allocator import compute_workers_per_gas
+
+        self.assertEqual(compute_workers_per_gas(300, 120, False), 3)
+        self.assertEqual(compute_workers_per_gas(80, 320, False), 2)
+        self.assertEqual(compute_workers_per_gas(120, 520, False), 1)
+        self.assertEqual(compute_workers_per_gas(90, 220, True), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

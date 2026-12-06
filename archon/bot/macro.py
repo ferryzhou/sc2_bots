@@ -28,8 +28,10 @@ class MacroExecutor:
     """Executes economy, supply, production, tech, upgrades, and chrono from Plan."""
 
     async def step(self, bot, plan: Plan, *, opening_complete: bool) -> None:
-        # L014: Throttle gas mining when vespene is heavily banked so Probes mine minerals for army
-        workers_per_gas = 2 if bot.vespene >= 800 else 3
+        # v2.5: Dynamically rebalance gas probes onto minerals when floating gas & starving minerals
+        from bot.allocator import compute_workers_per_gas
+
+        workers_per_gas = compute_workers_per_gas(bot.minerals, bot.vespene, plan.freeze_gas_and_tech)
         bot.register_behavior(Mining(workers_per_gas=workers_per_gas))
 
         # Chrono Boost every idle Nexus energy pool
@@ -98,8 +100,15 @@ class MacroExecutor:
         if decision.allow_expand and state.total_bases < plan.target_bases:
             macro.add(ExpansionController(to_count=plan.target_bases, can_afford_check=False))
 
-        # 5. Planned production infrastructure scaling BEFORE normal Gateway spawning (so MacroPlan's
-        #    short-circuit never lets Gateway warps starve Stargate #2, Robo #2, or Gateways #4-6)
+        # 5. Planned production infrastructure & Tier-3 FleetBeacon BEFORE normal Gateway spawning
+        if (
+            plan.want_fleet_beacon
+            and not bot.structures(UnitID.FLEETBEACON)
+            and not bot.already_pending(UnitID.FLEETBEACON)
+            and bot.structures(UnitID.STARGATE).ready
+        ):
+            macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.FLEETBEACON))
+
         if decision.allow_stargate_build:
             macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.STARGATE))
 
@@ -159,6 +168,11 @@ class MacroExecutor:
             )
 
         def _add_secondary_tech() -> None:
+            has_rb = bool(bot.structures(UnitID.ROBOTICSBAY)) or bool(bot.already_pending(UnitID.ROBOTICSBAY))
+            has_ta = bool(bot.structures(UnitID.TEMPLARARCHIVE)) or bool(bot.already_pending(UnitID.TEMPLARARCHIVE))
+            has_sg = bool(bot.structures(UnitID.STARGATE)) or bool(bot.already_pending(UnitID.STARGATE))
+            active_branches = int(has_rb) + int(has_ta) + int(has_sg)
+
             if (
                 plan.want_twilight
                 and not bot.structures(UnitID.TWILIGHTCOUNCIL)
@@ -169,19 +183,21 @@ class MacroExecutor:
 
             if (
                 plan.want_templar_archive
-                and not bot.structures(UnitID.TEMPLARARCHIVE)
-                and not bot.already_pending(UnitID.TEMPLARARCHIVE)
+                and not has_ta
+                and active_branches < 2
                 and bot.structures(UnitID.TWILIGHTCOUNCIL).ready
             ):
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.TEMPLARARCHIVE))
+                active_branches += 1
 
             if (
                 plan.want_robo_bay
-                and not bot.structures(UnitID.ROBOTICSBAY)
-                and not bot.already_pending(UnitID.ROBOTICSBAY)
+                and not has_rb
+                and active_branches < 2
                 and bot.structures(UnitID.ROBOTICSFACILITY).ready
             ):
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.ROBOTICSBAY))
+                active_branches += 1
 
         # L031 (VeTerran-revived): When floating >=350 gas and not in critical army shortage,
         # place TwilightCouncil/TemplarArchive/RoboticsBay (150m) BEFORE normal WarpGate warps
@@ -203,14 +219,6 @@ class MacroExecutor:
         if decision.allow_secondary_tech:
             if not high_gas_tech_priority:
                 _add_secondary_tech()
-
-            if (
-                plan.want_fleet_beacon
-                and not bot.structures(UnitID.FLEETBEACON)
-                and not bot.already_pending(UnitID.FLEETBEACON)
-                and bot.structures(UnitID.STARGATE).ready
-            ):
-                macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.FLEETBEACON))
 
             if plan.target_forges > 0:
                 forges = bot.structures(UnitID.FORGE).amount + int(bot.already_pending(UnitID.FORGE))
