@@ -114,6 +114,17 @@ class ProductionMixin:
             return (0, 0)
         if (
             not self._need_detection
+            and imm_now == 0
+            and armored_now >= 4.0
+            and (
+                self._emergency
+                or self._all_in_read
+                or bool(self._home_threat())
+            )
+        ):
+            return (0, 0)
+        if (
+            not self._need_detection
             and self._non_det_observers_made >= 1
             and armored_now >= 10.0
             and imm_now < 4

@@ -1297,6 +1297,56 @@ def test_fast_tempest_ramp_pauses_voidray_for_fleetbeacon_and_parallel_stargates
     )
 
 
+# ---------------------------------------------------------------------------
+# 18. Immortal-First vs Armored Rush & RoboticsBay vs Bio+BC (Iter 51)
+# ---------------------------------------------------------------------------
+def test_immortal_first_vs_armored_rush_and_robotics_bay_vs_bio_bc():
+    from bot.consts import CHARGELOT_CAPITAL_AIR_COMP
+
+    th1 = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    # 1. Early Marauder emergency (armored >= 4, 0 Immortals, no cloak): do NOT train Observer #1 first!
+    bot = make_bot(
+        time=240.0,
+        minerals=300,
+        vespene=150,
+        supply_cap=60,
+        supply_used=45,
+        townhalls=[th1],
+        structures=[th1, robo],
+        units=[make_unit(UnitID.STALKER) for _ in range(4)],
+    )
+    bot._emergency = True
+    bot._need_detection = False
+    bot._non_det_observers_made = 0
+    bot._enemy_armored_light_supply = lambda: (8.0, 2.0)
+    assert bot._train_observers(urgent_only=True) == (0, 0)
+    assert not robo.train.called
+
+    # 2. In CHARGELOT_CAPITAL_AIR_COMP on 3+ bases with Stargate & >=10 light ground, still queue RoboticsBay!
+    ths = [make_unit(UnitID.NEXUS, (20.0 * i, 20.0)) for i in range(1, 4)]
+    sg1 = make_unit(UnitID.STARGATE, is_ready=True)
+    sg2 = make_unit(UnitID.STARGATE, is_ready=True)
+    fb = make_unit(UnitID.FLEETBEACON, is_ready=True)
+    bot2 = make_bot(
+        time=640.0,
+        minerals=400,
+        vespene=250,
+        townhalls=ths,
+        structures=ths + [robo, sg1, sg2, fb],
+    )
+    bot2._seen_capital_air = True
+    bot2._enemy_armored_light_supply = lambda: (12.0, 16.0)
+    plan = MacroPlan()
+    bot2._plan_primary_tech_branch(
+        plan, CHARGELOT_CAPITAL_AIR_COMP, Point2((20.0, 20.0)), True, False, True, 0, 0
+    )
+    assert any(
+        isinstance(m, BuildStructure) and m.structure_id == UnitID.ROBOTICSBAY
+        for m in plan.macros
+    )
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)
