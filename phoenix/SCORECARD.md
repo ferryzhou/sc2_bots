@@ -2,7 +2,7 @@
 
 > **Standing Rules:** Benchmark locally **only against downloadable AI Arena bots** with **`2400s` timeout** (+ pure-Python invariant unit tests and occasional online match requests; no weak sparring bots). Preserve one permanent snapshot row per iteration below.
 
-## 0. Iteration Snapshots (Iter 35 → Iter 52)
+## 0. Iteration Snapshots (Iter 35 → Iter 53)
 
 | Iter | PR / Commit | Unit Tests | Live Ladder (Comp 38) | Key Downloadable / Online Benchmarks | Headline Change |
 |---|---|---|---|---|---|
@@ -23,7 +23,8 @@
 | **49** | [#178](https://github.com/ferryzhou/sc2_bots/pull/178) (`47dd756`) | `34/34` | **Div 4**, `1677` | **`MicroMachine` (`2340`, #1 Div 1) `15:04` (longest yet!): `83v79` wk @ `11:25`, `+1,250` army lead & `1.50x` trade @ `10:00`, Banshees shut down!** | `saving_for_expand` pauses Robo/Stargate direct drain until 3rd/4th Nexus drops (`-80s` faster 3rd!), 2 Cannons/base vs `3+` Banshees after `07:00` |
 | **50** | [#179](https://github.com/ferryzhou/sc2_bots/pull/179) (`4a0b8e0`) | `35/35` | **Div 4**, `1669` (`215` games) | Targeted fix for `MicroMachine`'s `11:30` Mass Battlecruiser jump (`0` Tempests -> parallel 3-Stargate + unstarved `FleetBeacon`) | Pause `VoidRay` training before `FleetBeacon` on `3+` bases + parallel Stargates (`pend_sgs < 2`) vs capital air |
 | **51** | [#182](https://github.com/ferryzhou/sc2_bots/pull/182) (`a5ef907`) | `36/36` | **Div 4**, `1677` (`221` games) | **`VeTerran-revived` `3W–2L` across 5 maps** (`Pylon` W `13:05`, `Torches` W `11:14`, `Persephone` W `11:50`) | Scope `saving_for_expand` Robo pause to `<=3rd` Nexus (`225<=m<675`), Immortal #1 before Observer #1 vs armored rushes, `RoboticsBay` vs Bio+BC |
-| **52** | [#184](https://github.com/ferryzhou/sc2_bots/pull/184) | **`37/37`** | **Div 4**, `1677` | **`VeTerran-revived` `2W–1L`** (`Torches` **W `09:36`** `1.77x` `-1:38` faster!, `Persephone` **W `13:20`** `83v0` wk) | Fixed 1-frame `_commenced_attack` oscillation deadlock at valve/180 sup, no VoidRays into Terran Bio/Vikings before `FleetBeacon`, Chargelot-first comps & earlier 3-base `TemplarArchives` |
+| **52** | [#184](https://github.com/ferryzhou/sc2_bots/pull/184) (`c02d0a7`) | `37/37` | **Div 4**, `1677` | **`VeTerran-revived` `2W–1L`** (`Torches` **W `09:36`** `1.77x`, `Persephone` **W `13:20`** `83v0` wk); **`who` `2W–1L`** (`Pylon` W `08:20`, `Persephone` W `17:53` `6.35x`) | Fixed 1-frame `_commenced_attack` oscillation deadlock, no VoidRays into Terran Bio/Vikings before `FleetBeacon`, Chargelot-first comps |
+| **53** | *(this PR)* | **`42/42`** | *(offline goal)* | **`who` Protoss 2-Gate/Probe rush `4W–0L`** (`03:53–04:30`, `4.0x–4.5x`); **`who` Terran Pure Marine W `15:54` (`3.93x`)**; **`VeTerran-revived` `Pylon` W `11:37` (`82v0` wk, `8,950v450` army, `1.53x`)** | `_tech_slot_is_prod` fallback, `50g` Colossus/Tempest/FleetBeacon anti-starvation, 2-Gate no-gas + `_defend_early_worker_rush`, `_enemy_all_in` `07:30` cap, block expand in `_emergency`/proxy, Tempest free-spawn deprioritization & range-10 hold, keep Immortals active & require `2+` BCs vs heavy ground |
 
 ---
 

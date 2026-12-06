@@ -261,8 +261,12 @@ class ProductionMixin:
         )
         imm_prop = comp.get(UnitID.IMMORTAL, {}).get("proportion", 0.25)
         need_imm = (
-            (want_imm or (want_col and not has_bay))
-            and immortals < 8
+            (
+                want_imm
+                or (want_col and not has_bay)
+                or (armored_sup >= 12.0 and self._enemy_air_supply() < 24.0)
+            )
+            and immortals < (8 if want_imm else 5)
             and (immortals < 4 or immortals / total < imm_prop)
         )
 
@@ -289,8 +293,8 @@ class ProductionMixin:
         elif need_col or (
             has_bay
             and colossi < 3
-            and immortals >= 3
-            and self._enemy_air_supply() < 12.0
+            and (immortals >= 3 or light_sup >= LIGHT_TRIGGER)
+            and self._enemy_air_supply() < 16.0
         ) or (
             want_imm
             and has_bay
@@ -312,7 +316,7 @@ class ProductionMixin:
             return (0, 0)
 
         is_col = target_unit == UnitID.COLOSSUS
-        min_gas = 120 if is_col else 50
+        min_gas = 50 if (not is_col or colossi < 3) else 100
         # Reserve for 6-supply Colossi even while the next Pylon is warping so
         # SpawnController doesn't consume supply_left and deadlock Colossus production.
         supply_ok = self.supply_left >= supply_need or (
@@ -356,15 +360,26 @@ class ProductionMixin:
         want_tempest = self._seen_capital_air and bool(
             self.structures(UnitID.FLEETBEACON).ready
         )
-        if (
-            self._seen_capital_air
-            and not want_tempest
-            and self.enemy_race == Race.Terran
-            and (
-                self._enemy_armored_light_supply()[1] >= 6.0
-                or len(self.mediator.get_enemy_army_dict[UnitID.VIKINGFIGHTER]) >= 2
+        enemy_dict = self.mediator.get_enemy_army_dict
+        skip_voidray_for_tempest = self._seen_capital_air and not want_tempest and (
+            (
+                self.enemy_race == Race.Terran
+                and (
+                    self._enemy_armored_light_supply()[1] >= 6.0
+                    or len(enemy_dict[UnitID.VIKINGFIGHTER]) >= 2
+                )
             )
-        ):
+            or (
+                self.enemy_race == Race.Zerg
+                and (
+                    len(enemy_dict[UnitID.QUEEN]) >= 4
+                    or len(enemy_dict[UnitID.HYDRALISK]) >= 3
+                    or len(enemy_dict[UnitID.SWARMHOSTMP]) >= 1
+                    or len(enemy_dict[UnitID.SWARMHOSTBURROWEDMP]) >= 1
+                )
+            )
+        )
+        if skip_voidray_for_tempest:
             self._stargate_save_since = 0.0
             return (0, 0)
         sg_unit = UnitID.TEMPEST if want_tempest else UnitID.VOIDRAY
@@ -374,13 +389,16 @@ class ProductionMixin:
             self._stargate_save_since = 0.0
             return (0, 0)
 
-        sg_count = self._unit_total(UnitID.VOIDRAY) + self._unit_total(
-            UnitID.TEMPEST
+        sg_count = (
+            self._unit_total(UnitID.VOIDRAY)
+            + self._unit_total(UnitID.TEMPEST)
+            + self._unit_total(UnitID.CARRIER)
         )
         supply_ok = self.supply_left >= supply_need or (
             self.supply_cap < 200
             and (self.already_pending(UnitID.PYLON) > 0 or self.supply_left >= 2)
         )
+        sg_min_gas = 50 if (want_tempest or sg_count < 4) else 100
         if not (
             self._army_supply() >= 8.0
             and (
@@ -388,7 +406,7 @@ class ProductionMixin:
                 + self._unit_total(UnitID.ZEALOT)
             )
             >= 4
-            and self.vespene >= 100
+            and self.vespene >= sg_min_gas
             and supply_ok
             and self.time >= self._stargate_save_cooldown_until
         ):

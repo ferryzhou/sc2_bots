@@ -181,6 +181,40 @@ class MicroMixin:
             in_range = combat
 
         uid = unit.type_id
+        if uid == UnitID.TEMPEST:
+            free_spawns = {
+                UnitID.LOCUSTMP,
+                UnitID.LOCUSTMPFLYING,
+                UnitID.BROODLING,
+                UnitID.INTERCEPTOR,
+            }
+            if non_free := [u for u in in_range if u.type_id not in free_spawns]:
+                in_range = non_free
+            elif all_close:
+                key_structs = cy_in_attack_range(
+                    unit,
+                    all_close.filter(
+                        lambda s: s.type_id
+                        in (
+                            UnitID.HATCHERY,
+                            UnitID.LAIR,
+                            UnitID.HIVE,
+                            UnitID.SPINECRAWLER,
+                            UnitID.SPORECRAWLER,
+                            UnitID.PHOTONCANNON,
+                            UnitID.BUNKER,
+                            UnitID.PLANETARYFORTRESS,
+                            UnitID.NEXUS,
+                            UnitID.COMMANDCENTER,
+                            UnitID.ORBITALCOMMAND,
+                        )
+                    ),
+                )
+                if key_structs:
+                    maneuver.add(
+                        ShootTargetInRange(unit=unit, targets=key_structs)
+                    )
+                    return True
         caps = [u for u in in_range if u.type_id in CAPITAL_AIR_TYPES]
         siege = (
             [u for u in in_range if u.type_id in SIEGE_PRIORITY_TYPES]
@@ -550,6 +584,18 @@ class MicroMixin:
         enemy_range = (
             enemy_target.air_range if unit.is_flying else enemy_target.ground_range
         )
+        if unit.type_id == UnitID.CARRIER:
+            if unit.distance_to(enemy_target) <= 8.0:
+                maneuver.add(AttackTarget(unit=unit, target=enemy_target))
+            else:
+                maneuver.add(
+                    PathUnitToTarget(
+                        unit=unit, grid=air_grid, target=enemy_target.position
+                    )
+                )
+            return
+        if unit.type_id == UnitID.TEMPEST and in_range_unit and enemy_range == 0.0:
+            return
         if (
             in_range_unit
             and not under_siege_tank
@@ -558,7 +604,7 @@ class MicroMixin:
                 enemy_target.type_id != UnitID.BATTLECRUISER
                 or unit.type_id == UnitID.TEMPEST
             )
-            and enemy_range <= own_range + 0.5
+            and 0.0 < enemy_range <= own_range + 0.5
         ):
             maneuver.add(
                 StutterUnitBack(

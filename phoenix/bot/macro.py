@@ -529,6 +529,8 @@ class MacroMixin:
         desired_bases = self._desired_bases(army_supply)
         need_expand = (
             not self._all_in_read
+            and not self._emergency
+            and not (self.time < 300.0 and self._enemy_proxy_aggression())
             and not self._serious_home_threat()
             and len(self.townhalls) < desired_bases
             and not self.already_pending(UnitID.NEXUS)
@@ -585,9 +587,9 @@ class MacroMixin:
                 prod_base,
                 UnitID.FLEETBEACON,
                 to_count=1,
-                production=False,
+                production=self._tech_slot_is_prod(prod_base, has_prod_3x3),
             )
-            if can_pause and self.vespene >= 150:
+            if can_pause and self.vespene >= 50:
                 reserve_m, reserve_g = max(reserve_m, 300), max(reserve_g, 200)
         elif (
             UnitID.VOIDRAY in comp
@@ -666,7 +668,7 @@ class MacroMixin:
                 prod_base,
                 UnitID.TWILIGHTCOUNCIL,
                 to_count=1,
-                production=False,
+                production=self._tech_slot_is_prod(prod_base, has_prod_3x3),
             )
             if reserve_m == 0 and can_pause:
                 reserve_m, reserve_g = 150, max(reserve_g, 100)
@@ -739,7 +741,7 @@ class MacroMixin:
                 prod_base,
                 UnitID.TEMPLARARCHIVE,
                 to_count=1,
-                production=False,
+                production=self._tech_slot_is_prod(prod_base, has_prod_3x3),
             )
             if reserve_m == 0 and can_pause and self.vespene >= 150:
                 reserve_m, reserve_g = 150, max(reserve_g, 150)
@@ -1114,7 +1116,11 @@ class MacroMixin:
             and self._can_queue_unique(UnitID.FORGE)
         ):
             self._queue_structure(
-                macro_plan, prod_base, UnitID.FORGE, to_count=1, production=False
+                macro_plan,
+                prod_base,
+                UnitID.FORGE,
+                to_count=1,
+                production=self._tech_slot_is_prod(prod_base),
             )
 
         want_base_cannon = (
@@ -1145,6 +1151,7 @@ class MacroMixin:
             )
         if (
             not self._all_in_read
+            and not self._emergency
             and not need_expand
             and not two_base_hold
             and free_m >= 400
@@ -1191,7 +1198,11 @@ class MacroMixin:
             return reserve_m, free_m
         if self._can_queue_unique(UnitID.FORGE):
             self._queue_structure(
-                macro_plan, prod_base, UnitID.FORGE, to_count=1, production=False
+                macro_plan,
+                prod_base,
+                UnitID.FORGE,
+                to_count=1,
+                production=self._tech_slot_is_prod(prod_base),
             )
             reserve_m = max(reserve_m, 150)
             return reserve_m, self.minerals - reserve_m

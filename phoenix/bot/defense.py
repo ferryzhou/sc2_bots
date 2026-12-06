@@ -132,6 +132,47 @@ class DefenseMixin:
             return min(safe_ths, key=lambda th: th.distance_to(probe)).position
         return probe.position.towards(raider.position, -9.0)
 
+    def _defend_early_worker_rush(self) -> bool:
+        """Pull healthy Probes to fight early worker rushes or low-army main breaches."""
+        if self.time >= 300.0 or not self.workers or not self.townhalls.ready:
+            return False
+        inv_workers = [
+            u
+            for u in self.enemy_units
+            if not u.is_memory
+            and u.type_id in WORKER_TYPES
+            and u.distance_to(self.start_location) < 18.0
+        ]
+        inv_melee = [
+            u
+            for u in self.enemy_units
+            if not u.is_memory
+            and u.type_id in (UnitID.ZEALOT, UnitID.ZERGLING)
+            and u.distance_to(self.start_location) < 16.0
+        ]
+        if len(inv_workers) < 3 and not (
+            len(inv_melee) >= 2
+            and self._army_supply() < 6.0
+            and len(self.townhalls.ready) <= 2
+        ):
+            return False
+        targets = inv_melee + inv_workers
+        anchor = targets[0].position
+        need = min(
+            max(0, self.workers.amount - 3),
+            len(inv_workers) + 4 * len(inv_melee) + 4,
+        )
+        pulled = 0
+        for probe in sorted(self.workers, key=lambda p: p.distance_to(anchor)):
+            if pulled >= need:
+                break
+            if probe.shield_percentage < 0.2 and probe.health_percentage < 0.45:
+                continue
+            target = min(targets, key=lambda e: e.distance_to(probe))
+            probe.attack(target.position)
+            pulled += 1
+        return pulled > 0
+
     def _evacuate_harassed_probes(self) -> None:
         """Evacuate mineral-line Probes from burst raiders and restore when clear."""
         if not self.townhalls.ready or not self.workers:

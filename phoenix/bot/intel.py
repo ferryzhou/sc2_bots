@@ -86,10 +86,22 @@ class IntelMixin:
             {UnitID.GATEWAY, UnitID.WARPGATE}
         ).amount
         p_gas = self.enemy_structures(UnitID.ASSIMILATOR).amount
-        if gates >= 3 or (
-            gates >= ONE_BASE_MIN_GATES
-            and p_gas >= ONE_BASE_MIN_GAS
-            and self.time >= 150.0
+        enemy_rush_workers = sum(
+            1
+            for u in self.enemy_units
+            if not u.is_memory
+            and u.type_id in WORKER_TYPES
+            and u.distance_to(self.start_location) < 35.0
+        )
+        if (
+            gates >= 3
+            or (gates >= ONE_BASE_MIN_GATES and p_gas == 0 and self.time < 150.0)
+            or (
+                gates >= ONE_BASE_MIN_GATES
+                and p_gas >= ONE_BASE_MIN_GAS
+                and self.time >= 150.0
+            )
+            or (self.time < 210.0 and enemy_rush_workers >= 4)
         ):
             return True
         rax = self.enemy_structures.of_type(
@@ -450,7 +462,7 @@ class IntelMixin:
     @property
     def _enemy_all_in(self) -> bool:
         """1-base emergency all-in read when still on 1 base or proxy-contained."""
-        if not (210.0 < self.time < 660.0) or self._enemy_has_expanded:
+        if not (210.0 < self.time < 450.0) or self._enemy_has_expanded:
             return False
         proxy_contain = (
             self._fortified_static_supply(self.start_location, 45.0) >= 5.0
