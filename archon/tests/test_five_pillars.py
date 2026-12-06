@@ -349,6 +349,29 @@ class FivePillarTests(unittest.TestCase):
         self.assertGreaterEqual(dec_bc.reserved_vespene, 200)
         self.assertEqual(dec_bc.train_gateway, ())
 
+    def test_l040_macro_hold_leash_prevents_siege_suicide(self) -> None:
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.combat import SiegeZone, filter_macro_hold_enemies
+
+        th = Point2((20.0, 20.0))
+        rally = Point2((23.5, 20.0))
+        distant_marine = SimpleNamespace(position=Point2((60.0, 20.0)))
+        outside_tank_escort = SimpleNamespace(position=Point2((40.0, 20.0)))  # 20 tiles from TH, inside siege zone
+        base_raider = SimpleNamespace(position=Point2((30.0, 20.0)))          # 10 tiles from TH (must engage!)
+        outside_siege = SiegeZone(position=Point2((45.0, 20.0)), radius=14.5, unit_type=UnitID.SIEGETANKSIEGED)
+
+        res = filter_macro_hold_enemies(
+            [distant_marine, outside_tank_escort, base_raider],
+            rally=rally,
+            townhall_positions=[th],
+            siege_zones=[outside_siege],
+        )
+        self.assertNotIn(distant_marine, res)
+        self.assertNotIn(outside_tank_escort, res)
+        self.assertIn(base_raider, res)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
