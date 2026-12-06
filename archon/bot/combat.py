@@ -302,6 +302,39 @@ def should_regroup_home_defense(
     return home_threat_value >= 450.0 and combat_supply <= 4.0 and near_shield_batteries == 0
 
 
+def filter_macro_hold_enemies(
+    enemies: Sequence,
+    *,
+    rally: Point2,
+    townhall_positions: Sequence[Point2],
+    siege_zones: Sequence[SiegeZone],
+    base_leash: float = 22.0,
+    rally_leash: float = 13.0,
+) -> list:
+    """L040: During MACRO/HOLD (not attack-committed, not DEFEND), keep our army leashed to our bases/rally.
+
+    Prevents combat skills from chasing distant armies or marching out of our natural into an
+    entrenched Siege Tank / Liberator line parked outside our base.
+    """
+    filtered = []
+    for e in enemies:
+        ep = e.position
+        near_base = any(ep.distance_to(th) <= base_leash for th in townhall_positions)
+        near_rally = ep.distance_to(rally) <= rally_leash
+        if not (near_base or near_rally):
+            continue
+        # Do not walk into an entrenched siege zone outside our bases while macroing/holding
+        inside_outside_siege = any(
+            ep.distance_to(z.position) <= z.radius + 0.5
+            and all(z.position.distance_to(th) > 18.0 for th in townhall_positions)
+            for z in siege_zones
+        )
+        if inside_outside_siege and not any(ep.distance_to(th) <= 15.0 for th in townhall_positions):
+            continue
+        filtered.append(e)
+    return filtered
+
+
 class CombatCoordinator:
     """Routes each unit type cleanly to its isolated UnitSkill."""
 
@@ -500,6 +533,14 @@ class CombatCoordinator:
                         for e in enemies
                         if any(e.position.distance_to(u.position) <= 12.0 for u in sub_group)
                     ]
+                elif not self._attack_committed and plan.posture != Posture.DEFEND and unit_type not in NON_COMBAT_ARMY:
+                    # L040: Leash MACRO/HOLD army to bases & rally; never suicide into outside siege lines.
+                    sub_enemies = filter_macro_hold_enemies(
+                        enemies,
+                        rally=retreat_point,
+                        townhall_positions=[th.position for th in bot.townhalls],
+                        siege_zones=siege_zones,
+                    )
                 else:
                     sub_enemies = enemies
 
@@ -543,7 +584,7 @@ class CombatCoordinator:
         if bot.townhalls.amount >= 2:
             nat = bot.mediator.get_own_nat
             if nat:
-                return nat.towards(bot.game_info.map_center, 5.5)
+                return nat.towards(bot.game_info.map_center, 3.5)
         return bot.main_base_ramp.top_center.towards(bot.start_location, 2.5)
 
     def _pick_objective(self, bot, plan: Plan, intel: EnemyRead, rally: Point2) -> Point2:

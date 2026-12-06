@@ -450,3 +450,15 @@ lessons:
       - "archon/bot/battle_eval.py::estimate_battle + archon/bot/combat.py::CombatCoordinator.step (siege-breaker penalty + BattleAction.STAGE + 0.38 siege retreat cutoff)"
       - "archon/tests/test_five_pillars.py::test_v2_*"
     status: codified
+
+  - id: L040
+    date: "2026-12-06"
+    source: "Multi-Game v2.3 Execution Audit (VeTerran-revived + MicroMachine bad_engage=0.67-0.86)"
+    layer: combat
+    symptom: "8 of 10 bad engagements (pred_prob < 0.35, -825 to -1800 resources lost each) occurred during Posture.MACRO / Posture.HOLD with home_threat=0."
+    root_cause: "CombatCoordinator passed all visible enemies to UnitSkills even when _attack_committed was False, causing MACRO/HOLD armies to walk out of the natural rally into entrenched siege lines parked outside our base."
+    safeguards:
+      - "archon/bot/combat.py::filter_macro_hold_enemies (leash MACRO/HOLD army to bases/rally and exclude enemies inside outside SiegeZones)"
+      - "archon/tests/test_five_pillars.py::test_l040_macro_hold_leash_prevents_siege_suicide"
+    status: codified
+
