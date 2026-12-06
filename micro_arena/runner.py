@@ -262,6 +262,15 @@ def main() -> None:
 
     print_summary(results, baseline)
 
+    if baseline is not None:
+        failures = check_regression(results, baseline, args.tolerance)
+        if failures:
+            print("\nREGRESSION GATE FAILED:")
+            for f in failures:
+                print(f"  - {f}")
+            sys.exit(1)
+        print("\nNON-REGRESSION GATE PASSED.")
+
     if args.update_baseline:
         out = Path(args.update_baseline)
         existing = json.loads(out.read_text()) if out.is_file() else {"skills": {}}
@@ -280,15 +289,6 @@ def main() -> None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(existing, indent=2) + "\n")
         print(f"\nUpdated baseline: {out}")
-
-    if baseline is not None:
-        failures = check_regression(results, baseline, args.tolerance)
-        if failures:
-            print("\nREGRESSION GATE FAILED:")
-            for f in failures:
-                print(f"  - {f}")
-            sys.exit(1)
-        print("\nNON-REGRESSION GATE PASSED.")
 
 
 if __name__ == "__main__":

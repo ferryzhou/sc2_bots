@@ -113,7 +113,9 @@ def _safe_retreat_point(
     return fallback
 
 
-def _pick_splash_target(unit: Unit, ground_enemies: list[Unit]) -> Unit | None:
+def _pick_splash_target(
+    unit: Unit, ground_enemies: list[Unit], sync_target: Unit | None = None
+) -> Unit | None:
     """Pick the target whose perpendicular Thermal Lance beam hits the highest weighted enemy cluster."""
     best: Unit | None = None
     best_score = -1e9
@@ -153,6 +155,12 @@ def _pick_splash_target(unit: Unit, ground_enemies: list[Unit]) -> Unit | None:
         light_bonus = 12.0 if e.is_light else 0.0
         # Urgently clear close melee swarms (Zerglings/Zealots) diving onto the Colossus
         close_swarm_bonus = 22.0 if (dist < 5.5 and e.is_light) else 0.0
+        # Synchronize 2nd Colossus onto same >40 HP cluster (Combat Shield Marines / Hydras) to delete before Medivac heal
+        sync_bonus = (
+            28.0
+            if (sync_target is not None and e.tag == sync_target.tag and dist <= rng + 0.2 and (e.health + e.shield) > 40.0)
+            else 0.0
+        )
 
         score = (
             in_range
@@ -160,6 +168,7 @@ def _pick_splash_target(unit: Unit, ground_enemies: list[Unit]) -> Unit | None:
             + light_bonus
             + low_hp_bonus
             + close_swarm_bonus
+            + sync_bonus
             + 20.0 * beam_splash_val
             - 1.4 * dist
         )
@@ -197,6 +206,7 @@ class ColossusSkill(UnitSkill):
             if not a.is_flying and a.type_id not in (UnitID.COLOSSUS, UnitID.PROBE, UnitID.OBSERVER)
         ]
         healthy_colossi = sum(1 for c in units if c.shield_percentage >= 0.30)
+        sync_target: Unit | None = None
 
         for u in units:
             close_hunters = [
@@ -233,11 +243,13 @@ class ColossusSkill(UnitSkill):
                     u.attack(closest_g.position if closest_g is not None else ctx.target)
                 continue
 
-            target = _pick_splash_target(u, nearby_ground)
+            target = _pick_splash_target(u, nearby_ground, sync_target=sync_target)
             if target is None:
                 closest_g = min(nearby_ground, key=lambda e: u.distance_to(e))
                 u.attack(closest_g)
                 continue
+            if sync_target is None and u.weapon_cooldown <= ready_cd:
+                sync_target = target
 
             dist = u.distance_to(target)
             rng = effective_range(u, target)

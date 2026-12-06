@@ -184,46 +184,46 @@
       }
     },
     "colossus": {
-      "composite_score": 73.66,
+      "composite_score": 81.07,
       "scenarios": {
         "colossus_vs_terran_bio": {
-          "score": 64.19,
-          "win_pct": 66.7,
-          "survival_pct": 34.1,
-          "hp_surv_pct": 32.4,
-          "killed_pct": 89.3,
-          "trade_ratio": 1.7,
-          "dps_uptime_pct": 97.8,
+          "score": 85.57,
+          "win_pct": 100.0,
+          "survival_pct": 42.3,
+          "hp_surv_pct": 18.1,
+          "killed_pct": 100.0,
+          "trade_ratio": 1.78,
+          "dps_uptime_pct": 90.7,
           "timeout_pct": 0.0,
-          "avg_elapsed_s": 17.8,
+          "avg_elapsed_s": 24.6,
           "tier": "standard",
           "enemy_ai": "smart",
           "rounds": 3
         },
         "colossus_vs_zerg_swarm": {
-          "score": 63.59,
+          "score": 65.18,
           "win_pct": 66.7,
-          "survival_pct": 23.8,
-          "hp_surv_pct": 8.6,
-          "killed_pct": 97.2,
-          "trade_ratio": 1.73,
+          "survival_pct": 35.7,
+          "hp_surv_pct": 16.3,
+          "killed_pct": 91.7,
+          "trade_ratio": 2.49,
           "dps_uptime_pct": 97.2,
           "timeout_pct": 0.0,
-          "avg_elapsed_s": 16.7,
+          "avg_elapsed_s": 16.0,
           "tier": "standard",
           "enemy_ai": "focus_fire",
           "rounds": 3
         },
         "colossus_vs_bio_vikings": {
-          "score": 93.19,
+          "score": 92.45,
           "win_pct": 100.0,
-          "survival_pct": 72.8,
-          "hp_surv_pct": 59.4,
-          "killed_pct": 100.0,
-          "trade_ratio": 4.2,
-          "dps_uptime_pct": 88.8,
+          "survival_pct": 75.6,
+          "hp_surv_pct": 66.3,
+          "killed_pct": 94.2,
+          "trade_ratio": 4.6,
+          "dps_uptime_pct": 92.4,
           "timeout_pct": 0.0,
-          "avg_elapsed_s": 18.9,
+          "avg_elapsed_s": 16.9,
           "tier": "hard",
           "enemy_ai": "snipe_support",
           "rounds": 3
@@ -466,6 +466,6 @@
       }
     }
   },
-  "updated_at": "2026-12-06T18:15:59.733932+00:00",
+  "updated_at": "2026-12-06T18:51:51.369990+00:00",
   "map": "PylonAIE_v4"
 }

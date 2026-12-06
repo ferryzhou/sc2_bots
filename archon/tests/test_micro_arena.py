@@ -146,6 +146,92 @@ class MicroArenaHarnessTests(unittest.TestCase):
         target2 = MicroOpponentBot._pick_target(marine, [full_stalker, low_stalker], snipe_support=False)
         self.assertIs(target2, low_stalker)
 
+    def test_immortal_dodges_corrosive_bile_effect(self):
+        from sc2.ids.effect_id import EffectId
+        from bot.skills.immortal import ImmortalSkill
+        from bot.types import Posture, SkillContext
+
+        moves: list[Point2] = []
+        attacks: list = []
+        imm = _fake_unit(UnitID.IMMORTAL, 20.0, 20.0, hp=200.0, hp_max=200.0, shield=100.0, shield_max=100.0)
+        imm.tag = 1
+        imm.weapon_cooldown = 0.0
+        imm.attack_upgrade_level = 0
+        imm.has_buff = lambda _b: False
+        imm.move = lambda pt: moves.append(pt)
+        imm.attack = lambda t: attacks.append(t)
+
+        rav = _fake_unit(UnitID.RAVAGER, 25.0, 20.0, hp=120.0, hp_max=120.0, ground_range=6.0)
+        rav.tag = 2
+        rav.is_armored = False
+        rav.armor = 1
+        rav.armor_upgrade_level = 0
+        rav.shield_upgrade_level = 0
+
+        bile = SimpleNamespace(id=EffectId.RAVAGERCORROSIVEBILECP, positions=[Point2((20.2, 20.0))])
+        fake_bot = SimpleNamespace(
+            time=10.0,
+            client=SimpleNamespace(game_step=4),
+            state=SimpleNamespace(effects=[bile]),
+            in_pathing_grid=lambda _pt: True,
+        )
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=[imm],
+            allies=[imm],
+            enemies=[rav],
+            target=Point2((25.0, 20.0)),
+            retreat_point=Point2((10.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        ImmortalSkill().execute(ctx)
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(len(attacks), 0)
+        self.assertGreater(moves[0].distance_to(Point2((20.2, 20.0))), 1.8)
+
+    def test_adept_shoots_when_weapon_ready_even_at_low_shield(self):
+        from bot.skills.adept import AdeptSkill
+        from bot.types import Posture, SkillContext
+
+        moves: list[Point2] = []
+        attacks: list = []
+        adept = _fake_unit(UnitID.ADEPT, 20.0, 20.0, hp=70.0, hp_max=70.0, shield=5.0, shield_max=70.0, ground_range=4.0)
+        adept.tag = 1
+        adept.weapon_cooldown = 0.0
+        adept.shield_percentage = 5.0 / 70.0
+        adept.health_percentage = 1.0
+        adept.target_in_range = lambda e, bonus_distance=0.0: adept.distance_to(e) <= 4.0 + bonus_distance
+        adept.move = lambda pt: moves.append(pt)
+        adept.attack = lambda t: attacks.append(t)
+
+        ling = _fake_unit(UnitID.ZERGLING, 22.0, 20.0, hp=35.0, hp_max=35.0, ground_range=0.1)
+        ling.tag = 2
+        ling.is_light = True
+
+        fake_bot = SimpleNamespace(
+            time=10.0,
+            client=SimpleNamespace(game_step=4),
+            in_pathing_grid=lambda _pt: True,
+        )
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=[adept],
+            allies=[adept],
+            enemies=[ling],
+            target=Point2((22.0, 20.0)),
+            retreat_point=Point2((10.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        AdeptSkill().execute(ctx)
+        self.assertEqual(len(attacks), 1)
+        self.assertEqual(len(moves), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
