@@ -85,14 +85,20 @@ def _classify_situation(snap: MacroSnapshot, intel: EnemyRead) -> _Situation:
     heavy_light_swarm = intel.threat.light_ground >= 0.40 and intel.threat.armored_air < 0.25
 
     # L004 + L030: Suppress Stargate pivot vs pure Terran Bio+Medivac+Viking (light_air == 0,
-    # armored_air == 0), but ALWAYS build Stargates vs combat air (Banshees, BCs).
+    # armored_air == 0), and require meaningful air investment (>=450 value or seen_mass_air)
+    # so 1 lone Banshee doesn't thrash the entire macro plan.
     terran_pure_bio_support_air = (
         intel.race == "Terran"
         and intel.seen_bio
         and intel.threat.armored_air < 0.20
         and intel.threat.light_air < 0.15
     )
-    air_threat_high = intel.threat.air_share >= 0.30 and not terran_pure_bio_support_air
+    est_air_val = max(intel.enemy_air_value, intel.remembered_army_value * intel.threat.air_share)
+    air_threat_high = (
+        intel.threat.air_share >= 0.30
+        and (est_air_val >= 450.0 or intel.seen_mass_air or intel.enemy_army_value == 0.0)
+        and not terran_pure_bio_support_air
+    )
     light_air_dominant = intel.threat.light_air >= 0.20 and intel.threat.light_air >= intel.threat.armored_air
 
     return _Situation(
@@ -226,10 +232,12 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
         and snap.has_cyber
         and (t >= 260.0 or (total_bases >= 2 and snap.gateways >= 4))
     )
+    already_two_branches = snap.has_robo_bay and snap.stargates >= 1
     want_templar_archive = (
         (not sit.one_base_defense)
         and (not sit.skytoss_needed)
         and (not sit.air_threat_high)
+        and (not already_two_branches)
         and snap.has_twilight
         and total_bases >= 2
         and (snap.vespene >= 400 or (intel.race == "Protoss" and t >= 330.0))
@@ -642,7 +650,7 @@ class StrategyPlanner:
     require `min_hold_s` seconds of persistence before switching, keeping tech/composition stable.
     """
 
-    def __init__(self, min_hold_s: float = 45.0) -> None:
+    def __init__(self, min_hold_s: float = 90.0) -> None:
         self._min_hold_s = min_hold_s
         self._active_plan_id: str = ""
         self._committed_at: float = -999.0
