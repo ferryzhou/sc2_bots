@@ -380,6 +380,20 @@ class FivePillarTests(unittest.TestCase):
         self.assertEqual(compute_workers_per_gas(120, 520, False), 1)
         self.assertEqual(compute_workers_per_gas(90, 220, True), 1)
 
+    def test_l041_scout_loss_cooldown_prevents_observer_feed(self) -> None:
+        from bot.scout import should_dispatch_observer_scout
+
+        self.assertFalse(
+            should_dispatch_observer_scout(
+                observer_count=2,
+                confidence=0.40,
+                time_since_last_scout=90.0,
+                seen_cloak_or_burrow=True,
+                game_time=400.0,
+                scout_loss_cooldown_active=True,
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

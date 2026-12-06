@@ -462,3 +462,16 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l040_macro_hold_leash_prevents_siege_suicide"
     status: codified
 
+  - id: L041
+    date: "2026-12-06"
+    source: "MicroMachine v2.5 Replay Audit (7 Observers lost, only 2 Immortals + 1 Colossus built)"
+    layer: intel
+    symptom: "ArchonBot built and lost 7 Observers (525 gas + 2.5 min of Robo time) while only producing 2 Immortals + 1 Colossus."
+    root_cause: "ScoutController had no cooldown after losing an Observer to anti-air/turrets and immediately fed the replacement Observer, while Tier-0 want_observer_now starved Immortal/Colossus production."
+    safeguards:
+      - "archon/bot/scout.py::ScoutController (60s _lost_scout_until cooldown after losing assigned scout Observer)"
+      - "archon/bot/macro.py::_build_production_state (Observer #2 gated behind >=4 combat units)"
+      - "archon/tests/test_five_pillars.py::test_l041_scout_loss_cooldown_prevents_observer_feed"
+    status: codified
+
+
