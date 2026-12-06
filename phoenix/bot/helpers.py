@@ -64,6 +64,16 @@ class BotHelpersMixin:
             is not None
         )
 
+    def _tech_slot_is_prod(
+        self, base_location: Point2, has_prod_3x3: Optional[bool] = None
+    ) -> bool:
+        """Use non-production 3x3 slot when available; fall back to production slot."""
+        if self._has_psionic_3x3_slot(base_location, False):
+            return False
+        if has_prod_3x3 is None:
+            has_prod_3x3 = self._has_psionic_3x3_slot(base_location, True)
+        return has_prod_3x3
+
     @staticmethod
     def _queue_structure(
         macro_plan: MacroPlan,

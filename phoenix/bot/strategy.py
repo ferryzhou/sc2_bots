@@ -164,7 +164,7 @@ class StrategyMixin:
         )
         has_charge = UpgradeId.CHARGE in self.state.upgrades
         ground = armored + light
-        if self._needs_capital_air_transition(enemy_dict, capital_air):
+        if self._needs_capital_air_transition(enemy_dict, capital_air, ground):
             self._seen_capital_air = True
         if self._seen_capital_air or voidray_supply >= 12.0:
             return (
@@ -177,6 +177,7 @@ class StrategyMixin:
             2.0 * self._unit_total(UnitID.STALKER)
             + 4.0 * self._unit_total(UnitID.VOIDRAY)
             + 5.0 * self._unit_total(UnitID.TEMPEST)
+            + 6.0 * self._unit_total(UnitID.CARRIER)
             + 4.0 * self.units(UnitID.ARCHON).amount
         )
         air_raiders = (
@@ -283,7 +284,7 @@ class StrategyMixin:
         )
 
     def _needs_capital_air_transition(
-        self, enemy_dict: dict, capital_air: float
+        self, enemy_dict: dict, capital_air: float, ground: float = 0.0
     ) -> bool:
         """True when capital air, Swarm Hosts, or mass Lurkers warrant Stargate/Tempest."""
         lurkers = len(enemy_dict[UnitID.LURKERMP]) + len(
@@ -295,17 +296,21 @@ class StrategyMixin:
         locusts = len(enemy_dict[UnitID.LOCUSTMP]) + len(
             enemy_dict[UnitID.LOCUSTMPFLYING]
         )
+        cap_thresh = 12.0 if ground >= 24.0 else 6.0
         return (
-            capital_air >= 6.0
+            capital_air >= cap_thresh
             or swarmhosts >= 1
             or locusts >= 4
             or (
                 len(self.townhalls) >= 3
                 and (lurkers >= 3 or (lurkers >= 2 and self.time >= 540.0))
             )
-            or any(
-                s.type_id in (UnitID.FUSIONCORE, UnitID.FLEETBEACON)
-                for s in self.enemy_structures
+            or (
+                ground < 24.0
+                and any(
+                    s.type_id in (UnitID.FUSIONCORE, UnitID.FLEETBEACON)
+                    for s in self.enemy_structures
+                )
             )
         )
 
@@ -472,18 +477,29 @@ class StrategyMixin:
                 {UnitID.IMMORTAL, UnitID.COLOSSUS, UnitID.ARCHON}
             ).amount
             >= 3
-            or forces.of_type({UnitID.VOIDRAY, UnitID.TEMPEST}).amount >= 2
+            or forces.of_type(
+                {UnitID.VOIDRAY, UnitID.TEMPEST, UnitID.CARRIER}
+            ).amount
+            >= 2
+        )
+        enemy_dict = self.mediator.get_enemy_army_dict
+        swarmhosts = len(enemy_dict[UnitID.SWARMHOSTMP]) + len(
+            enemy_dict[UnitID.SWARMHOSTBURROWEDMP]
+        )
+        swarmhost_hold = (
+            swarmhosts >= 2
+            and forces.of_type({UnitID.CARRIER, UnitID.TEMPEST}).amount < 2
+            and forces_supply < self._pressure_valve_supply
+            and self.supply_used < 180
         )
         siege_hold = (
-            heavy_siege >= 2
-            and not has_breakers
-            and forces_supply < self._pressure_valve_supply
-        )
+            (heavy_siege >= 2 and not has_breakers) or swarmhost_hold
+        ) and forces_supply < self._pressure_valve_supply
         static_sup = self._fortified_static_supply(atk_pos, 18.0)
         bypass_static = (
             forces_supply >= self._pressure_valve_supply
             or self.supply_used >= 180
-            or forces(UnitID.TEMPEST).amount >= 2
+            or forces.of_type({UnitID.TEMPEST, UnitID.CARRIER}).amount >= 2
         )
         fort_hold = (
             static_sup >= 5.0

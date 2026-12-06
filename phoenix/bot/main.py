@@ -158,7 +158,8 @@ class PhoenixBot(
             self._all_in_read = True
         self._update_emergency()
         self._counter_proxy_structures()
-        self._evacuate_harassed_probes()
+        if not self._defend_early_worker_rush():
+            self._evacuate_harassed_probes()
         self._macro()
         await self._fallback_build_robo()
 

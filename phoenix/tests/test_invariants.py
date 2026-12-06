@@ -212,6 +212,7 @@ def make_bot(
     tb._t_mediator = SimpleNamespace(
         get_enemy_army_dict=ea_dict,
         get_building_tracker_dict={},
+        request_building_placement=lambda **kw: Point2((20.0, 20.0)),
     )
     return tb
 
@@ -1398,6 +1399,206 @@ def test_no_pressure_valve_attack_oscillation_and_no_voidray_vs_terran_bio():
     bot2._enemy_armored_light_supply = lambda: (12.0, 14.0)
     assert bot2._train_stargate_units(CHARGELOT_CAPITAL_AIR_COMP) == (0, 0)
     assert not sg.train.called
+
+
+# ---------------------------------------------------------------------------
+# 20. Tech Building Production-Slot Placement Fallback (Iter 53)
+# ---------------------------------------------------------------------------
+def test_tech_building_falls_back_to_production_slot():
+    from ares.behaviors.macro import BuildStructure, MacroPlan
+    from bot.consts import CHARGELOT_CAPITAL_AIR_COMP
+
+    ths = [make_unit(UnitID.NEXUS, (20.0, 20.0)) for _ in range(3)]
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True)
+    sg = make_unit(UnitID.STARGATE, is_ready=True)
+    bot = make_bot(
+        time=540.0,
+        minerals=400,
+        vespene=300,
+        townhalls=ths,
+        structures=ths + [robo, sg],
+    )
+    bot._seen_capital_air = True
+    # Non-production 3x3 slots are full, production 3x3 slot is open
+    bot._has_psionic_3x3_slot = lambda base, production=True: bool(production)
+    assert bot._tech_slot_is_prod(Point2((20.0, 20.0)), True) is True
+
+    plan = MacroPlan()
+    bot._plan_primary_tech_branch(
+        plan, CHARGELOT_CAPITAL_AIR_COMP, Point2((20.0, 20.0)), True, False, True, 0, 0
+    )
+    fb_builds = [
+        m
+        for m in plan.macros
+        if isinstance(m, BuildStructure) and m.structure_id == UnitID.FLEETBEACON
+    ]
+    assert len(fb_builds) == 1 and fb_builds[0].production is True
+
+    # When non-production 3x3 slot IS open, keep production=False
+    bot._has_psionic_3x3_slot = lambda base, production=True: True
+    assert bot._tech_slot_is_prod(Point2((20.0, 20.0)), True) is False
+
+
+def test_swarmhost_colossus_and_fleetbeacon_reserve():
+    from ares.behaviors.macro import MacroPlan
+    from bot.consts import CHARGELOT_CAPITAL_AIR_COMP
+
+    ths = [make_unit(UnitID.NEXUS, (20.0, 20.0)) for _ in range(3)]
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
+    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    fb_pend = make_unit(UnitID.FLEETBEACON, is_ready=False)
+
+    # 1. FleetBeacon reserves at 90 gas so Stalker warpins cannot starve it
+    bot = make_bot(
+        time=520.0,
+        minerals=250,
+        vespene=90,
+        townhalls=ths,
+        structures=ths + [robo, sg],
+    )
+    bot._seen_capital_air = True
+    rm, rg = bot._plan_primary_tech_branch(
+        MacroPlan(), CHARGELOT_CAPITAL_AIR_COMP, Point2((20.0, 20.0)), True, True, True, 0, 0
+    )
+    assert (rm, rg) == (300, 200)
+
+    # 2. Ready RoboticsBay trains Colossus vs light/Locusts even with 1 Immortal in air comp
+    imm = make_unit(UnitID.IMMORTAL)
+    bot2 = make_bot(
+        time=560.0,
+        enemy_race=Race.Zerg,
+        minerals=350,
+        vespene=250,
+        supply_used=110,
+        supply_cap=140,
+        townhalls=ths,
+        structures=ths + [robo, bay, sg, fb_pend],
+        units=[imm],
+        enemy_army_dict={UnitID.SWARMHOSTMP: [make_unit(UnitID.SWARMHOSTMP)]},
+    )
+    bot2._seen_capital_air = True
+    bot2._enemy_armored_light_supply = lambda: (6.0, 14.0)
+    bot2._train_robo_units(CHARGELOT_CAPITAL_AIR_COMP)
+    robo.train.assert_called_with(UnitID.COLOSSUS)
+
+    # 3. Stargate skips VoidRays vs Zerg SwarmHost while FleetBeacon is pending
+    assert bot2._train_stargate_units(CHARGELOT_CAPITAL_AIR_COMP) == (0, 0)
+    assert not sg.train.called
+
+
+def test_two_gate_zealot_and_worker_rush_defense():
+    # 1. 2 Gateways with 0 gas before 02:30 triggers committed one-base defense switch
+    e_gates = [make_unit(UnitID.GATEWAY, (110.0, 20.0)) for _ in range(2)]
+    bot = make_bot(
+        time=85.0,
+        enemy_race=Race.Protoss,
+        enemy_structures=e_gates,
+    )
+    assert bot._enemy_committed_one_base() is True
+
+    # 2. Early Probe + Zealot rush inside main pulls healthy Probes to attack
+    th = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    probes = [make_unit(UnitID.PROBE, (22.0, 20.0)) for _ in range(18)]
+    for p in probes:
+        p.shield_percentage = 1.0
+        p.health_percentage = 1.0
+    invaders = [make_unit(UnitID.PROBE, (24.0, 21.0)) for _ in range(5)] + [
+        make_unit(UnitID.ZEALOT, (25.0, 21.0)) for _ in range(2)
+    ]
+    bot2 = make_bot(
+        time=200.0,
+        enemy_race=Race.Protoss,
+        townhalls=[th],
+        units=probes,
+        enemy_units=invaders,
+    )
+    bot2.workers = FakeUnits(probes)
+    assert bot2._defend_early_worker_rush() is True
+    assert sum(1 for p in probes if p.attack.called) >= 10
+
+    # 3. _enemy_all_in must expire by 07:30 (450s) so tech/expansions are never frozen until 11:00
+    bot3 = make_bot(time=460.0, enemy_race=Race.Terran, townhalls=[th], supply_workers=22)
+    bot3._enemy_has_expanded = False
+    assert bot3._enemy_all_in is False
+
+    # 4. Never expand into an active early emergency / proxy Bunker
+    from ares.behaviors.macro import ExpansionController, MacroPlan
+
+    bot4 = make_bot(time=165.0, enemy_race=Race.Terran, townhalls=[th], supply_workers=20, minerals=450)
+    bot4._emergency = True
+    plan = MacroPlan()
+    _, need_exp = bot4._plan_workers_and_expansions(plan, 4.0, False)
+    assert need_exp is False
+    assert not any(isinstance(m, ExpansionController) for m in plan.macros)
+
+
+def test_tempest_holds_range_against_ground_only_targets():
+    from ares.behaviors.combat.individual import StutterUnitBack, StutterUnitForward
+
+    bot = make_bot(time=900.0, enemy_race=Race.Zerg)
+    tempest = make_unit(UnitID.TEMPEST, (50.0, 50.0), is_flying=True)
+    tempest.ground_range = 10.0
+    tempest.air_range = 14.0
+    locust = make_unit(UnitID.LOCUSTMP, (56.0, 50.0), is_flying=False)
+    locust.air_range = 0.0
+    locust.ground_range = 3.0
+
+    added = []
+    maneuver = SimpleNamespace(add=added.append)
+    bot._maneuver_ranged_combat(
+        unit=tempest,
+        enemy_target=locust,
+        in_range_unit=True,
+        target=Point2((100.0, 100.0)),
+        grid=None,
+        clean_grid=None,
+        air_grid=None,
+        maneuver=maneuver,
+    )
+    assert not any(isinstance(b, StutterUnitBack) for b in added)
+    assert not any(isinstance(b, StutterUnitForward) for b in added)
+
+
+def test_tempest_vs_zerg_swarmhost_and_push_gate():
+    from bot.consts import CHARGELOT_CAPITAL_AIR_COMP
+
+    ths = [make_unit(UnitID.NEXUS, (20.0, 20.0)) for _ in range(3)]
+    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    fb = make_unit(UnitID.FLEETBEACON, is_ready=True)
+    bot = make_bot(
+        time=650.0,
+        enemy_race=Race.Zerg,
+        minerals=400,
+        vespene=300,
+        supply_used=120,
+        supply_cap=160,
+        townhalls=ths,
+        structures=ths + [sg, fb],
+        enemy_army_dict={UnitID.SWARMHOSTMP: [make_unit(UnitID.SWARMHOSTMP)]},
+    )
+    bot._seen_capital_air = True
+    bot._train_stargate_units(CHARGELOT_CAPITAL_AIR_COMP)
+    sg.train.assert_called_with(UnitID.TEMPEST)
+
+    # Against 2+ SwarmHosts, hold ground push until >= 2 Tempests/Carriers are out
+    bot._pressure_valve_supply = 72.0
+    bot.mediator.get_enemy_army_dict[UnitID.SWARMHOSTMP] = [
+        make_unit(UnitID.SWARMHOSTMP),
+        make_unit(UnitID.SWARMHOSTMP),
+    ]
+    stalkers = FakeUnits([make_unit(UnitID.STALKER) for _ in range(20)])
+    _, _, siege_hold, _, _ = bot._evaluate_push_hazards(
+        stalkers, 40.0, FakeUnits([]), FakeUnits([]), Point2((100.0, 100.0))
+    )
+    assert siege_hold is True
+    with_tempests = FakeUnits(
+        list(stalkers) + [make_unit(UnitID.TEMPEST), make_unit(UnitID.TEMPEST)]
+    )
+    _, _, siege_hold2, _, _ = bot._evaluate_push_hazards(
+        with_tempests, 50.0, FakeUnits([]), FakeUnits([]), Point2((100.0, 100.0))
+    )
+    assert siege_hold2 is False
 
 
 if __name__ == "__main__":
