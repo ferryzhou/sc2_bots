@@ -63,6 +63,7 @@ class EnemyRead:
     seen_one_base_allin: bool = False
     seen_ling_flood: bool = False
     seen_tempest: bool = False
+    seen_capital_air: bool = False
     threat: ThreatProfile = field(default_factory=ThreatProfile)
     remembered_army_value: float = 0.0
 

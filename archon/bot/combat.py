@@ -10,7 +10,7 @@ from sc2.position import Point2
 
 from bot.battle_eval import estimate_battle
 from bot.skills.registry import build_skill_registry
-from bot.types import BattleEstimate, EnemyRead, Plan, Posture, SkillContext
+from bot.types import BattleAction, BattleEstimate, EnemyRead, Plan, Posture, SkillContext
 
 ARMY_EXCLUDED = {UnitID.PROBE, UnitID.INTERCEPTOR, UnitID.HIGHTEMPLAR}
 NON_COMBAT_ARMY = {UnitID.OBSERVER, UnitID.WARPPRISM, UnitID.WARPPRISMPHASING}
@@ -354,8 +354,8 @@ class CombatCoordinator:
             engaged_in_breach=engaged_in_breach,
         )
 
-        # Pillar 5 (L035): Tactical Battle Outcome Estimator — abort clearly unwinnable away-from-home
-        # engagements (win_prob < 0.34) so we regroup with reinforcements instead of throwing our army away.
+        # Pillar 5 v2 (L035/L039): Tactical Battle Outcome Estimator — abort unwinnable away-from-home
+        # engagements (win_prob < 0.38 into siege, < 0.34 otherwise) and stage outside siege lines on STAGE.
         battle_retreat = False
         if (
             self._attack_committed
@@ -378,9 +378,12 @@ class CombatCoordinator:
                     cohesion=cohesion,
                 )
                 self.last_battle_estimate: BattleEstimate | None = est
-                if est.win_prob < 0.34:
+                retreat_cutoff = 0.38 if blocking_zones else 0.34
+                if est.win_prob < retreat_cutoff:
                     self._attack_committed = False
                     battle_retreat = True
+                elif est.action == BattleAction.STAGE and blocking_zones:
+                    self._staging_for_siege = True
 
         # L038 (MicroMachine): Defensive anti-trickle against entrenched Siege Tank / Cyclone contains.
         # Hold high-ground ramp until we have enough supply to break the contain together instead of

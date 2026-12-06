@@ -154,7 +154,13 @@ def estimate_battle(
     cohesion_mod = max(0.60, min(1.0, 0.55 + 0.45 * cohesion))
     upgrade_mod = 1.0 + 0.07 * max(-3, min(3, our_upgrade_adv))
     battery_bonus = 220.0 * min(3, max(0, near_shield_batteries))
-    siege_penalty = 0.78 if in_siege_zone else 1.0
+    siege_breakers = sum(
+        _unit_power(k) * v
+        for k, v in our_counts.items()
+        if v > 0 and k.lower() in {"tempest", "colossus", "immortal", "disruptor", "carrier"}
+    )
+    has_siege_breakers = our_raw > 0 and (siege_breakers / our_raw) >= 0.20
+    siege_penalty = (0.80 if has_siege_breakers else 0.68) if in_siege_zone else 1.0
 
     our_eff = (our_raw * our_mult * cohesion_mod * upgrade_mod * siege_penalty) + battery_bonus
     enemy_eff = enemy_raw * enemy_mult

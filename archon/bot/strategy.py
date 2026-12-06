@@ -79,7 +79,7 @@ def _classify_situation(snap: MacroSnapshot, intel: EnemyRead) -> _Situation:
         and t < 300.0
     )
 
-    skytoss_needed = intel.seen_greater_spire_or_broodlord
+    skytoss_needed = intel.seen_greater_spire_or_broodlord or intel.seen_capital_air
     mass_air = intel.seen_mass_air
     mass_roach = intel.seen_mass_roach and intel.race == "Zerg" and not skytoss_needed and not mass_air
     heavy_light_swarm = intel.threat.light_ground >= 0.40 and intel.threat.armored_air < 0.25
@@ -201,7 +201,17 @@ def _plan_production_facilities(
     robos = 1 if (total_bases >= 2 or t >= robo_time or intel.seen_cloak_or_burrow) else 0
     if total_bases >= 3 and (want_robo_bay or snap.vespene >= 400 or intel.race == "Protoss"):
         robos = 2
-    stargates = 1 if (intel.seen_air_combat and total_bases >= 2 and not sit.terran_pure_bio_support_air) else 0
+    pvp_already_has_tech = intel.race == "Protoss" and (snap.has_templar or snap.has_robo_bay)
+    stargates = (
+        1
+        if (
+            intel.seen_air_combat
+            and total_bases >= 2
+            and not sit.terran_pure_bio_support_air
+            and not pvp_already_has_tech
+        )
+        else 0
+    )
     return robos, stargates
 
 
@@ -219,6 +229,7 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
     want_templar_archive = (
         (not sit.one_base_defense)
         and (not sit.skytoss_needed)
+        and (not sit.air_threat_high)
         and snap.has_twilight
         and total_bases >= 2
         and (snap.vespene >= 400 or (intel.race == "Protoss" and t >= 330.0))
@@ -227,11 +238,23 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
     pvz_wants_robo_bay = intel.race == "Zerg" and (
         t >= 420.0 or intel.seen_splash or (sit.heavy_light_swarm and t >= 300.0)
     )
-    non_zerg_wants_robo_bay = intel.race != "Zerg" and (t >= 340.0 or intel.seen_bio or intel.race == "Terran")
+    # Tech-branch discipline (v2 Pillar 3): in PvP with TemplarArchive already active, don't
+    # triple-split into RoboticsBay unless ultra-late-game (4+ bases, >=600 gas).
+    pvp_templar_committed = (
+        intel.race == "Protoss"
+        and snap.has_templar
+        and not (total_bases >= 4 and snap.vespene >= 600)
+    )
+    non_zerg_wants_robo_bay = (
+        intel.race != "Zerg"
+        and not pvp_templar_committed
+        and (t >= 340.0 or intel.seen_bio or intel.race == "Terran")
+    )
     want_robo_bay = (
         (not sit.one_base_defense)
         and (not sit.mass_air)
         and (not sit.skytoss_needed)
+        and (not sit.air_threat_high)
         and (not (sit.mass_roach and not sit.heavy_light_swarm))
         and (not intel.seen_tempest)
         and intel.threat.armored_air < 0.30
@@ -358,6 +381,16 @@ def _base_composition(
         return {UnitID.STALKER: 0.62, UnitID.ZEALOT: 0.38}
 
     if sit.skytoss_needed:
+        if intel.seen_capital_air and not intel.seen_greater_spire_or_broodlord:
+            # L039 (MicroMachine): Battlecruiser/Carrier capital-air counter uses long-range
+            # Tempest + Blink Stalker instead of fragile VoidRay/Phoenix that melt to Vikings/Marines.
+            return {
+                UnitID.TEMPEST: 0.38,
+                UnitID.STALKER: 0.30,
+                UnitID.VOIDRAY: 0.16,
+                UnitID.CARRIER: 0.08,
+                UnitID.ZEALOT: 0.08,
+            }
         return {
             UnitID.TEMPEST: 0.32,
             UnitID.CARRIER: 0.24,
@@ -499,7 +532,11 @@ def _plan_identity_and_milestones(
             PlanMilestone("stabilize", 360.0, 2.0),
         )
     elif sit.skytoss_needed:
-        plan_id = "SKYTOSS_TRANSITION"
+        plan_id = (
+            "CAPITAL_AIR_TEMPEST"
+            if (intel.seen_capital_air and not intel.seen_greater_spire_or_broodlord)
+            else "SKYTOSS_TRANSITION"
+        )
         milestones = (
             PlanMilestone("fleet_beacon", 480.0, 1.0),
             PlanMilestone("stargates_3", 540.0, 3.0),
@@ -542,6 +579,14 @@ def _plan_identity_and_milestones(
     logit = 1.4 * army_adv + 1.1 * worker_adv + 0.6 * base_adv
     win_prob = round(max(0.10, min(0.90, 1.0 / (1.0 + math.exp(-logit)))), 3)
     return plan_id, milestones, win_prob
+
+
+_EMERGENCY_PLANS: frozenset[str] = frozenset({
+    "HOLD_LING_FLOOD",
+    "HOLD_ONE_BASE_ALLIN",
+    "CAPITAL_AIR_TEMPEST",
+    "SKYTOSS_TRANSITION",
+})
 
 
 def compute_plan(
@@ -587,3 +632,74 @@ def compute_plan(
         milestones=milestones,
         win_prob_estimate=win_prob,
     )
+
+
+class StrategyPlanner:
+    """Pillar 3 v2 stateful planner wrapper with hysteresis to prevent mid-game plan thrashing.
+
+    Emergency plans (HOLD_*, CAPITAL_AIR_TEMPEST, SKYTOSS_TRANSITION) activate immediately.
+    Non-emergency plan switches (e.g. ANTI_AIR_PHOENIX <-> ANTI_AIR_VOIDRAY <-> MACRO_BLINK_COLOSSUS)
+    require `min_hold_s` seconds of persistence before switching, keeping tech/composition stable.
+    """
+
+    def __init__(self, min_hold_s: float = 45.0) -> None:
+        self._min_hold_s = min_hold_s
+        self._active_plan_id: str = ""
+        self._committed_at: float = -999.0
+        self._committed_plan: Plan | None = None
+
+    def step(
+        self,
+        snap: MacroSnapshot,
+        intel: EnemyRead,
+        assessment: OpponentAssessment | None = None,
+    ) -> Plan:
+        candidate = compute_plan(snap, intel, assessment)
+        if not self._active_plan_id or self._committed_plan is None:
+            self._commit(candidate, snap.time)
+            return candidate
+
+        if candidate.plan_id == self._active_plan_id:
+            self._committed_plan = candidate
+            return candidate
+
+        # Always allow immediate entry into emergency/capital-air plans, or immediate exit from HOLD_*
+        is_urgent = (
+            candidate.plan_id in _EMERGENCY_PLANS
+            or self._active_plan_id in ("HOLD_LING_FLOOD", "HOLD_ONE_BASE_ALLIN")
+        )
+        if is_urgent or (snap.time - self._committed_at >= self._min_hold_s):
+            self._commit(candidate, snap.time)
+            return candidate
+
+        # Suppress non-emergency oscillation: keep live posture/economy/win_prob, preserve committed tech/comp
+        prev = self._committed_plan
+        return Plan(
+            posture=candidate.posture,
+            target_workers=candidate.target_workers,
+            target_bases=candidate.target_bases,
+            allow_expand=candidate.allow_expand,
+            composition=prev.composition,
+            target_gateways=candidate.target_gateways,
+            target_robos=prev.target_robos,
+            target_stargates=prev.target_stargates,
+            target_forges=candidate.target_forges,
+            want_twilight=prev.want_twilight,
+            want_robo_bay=prev.want_robo_bay,
+            want_observers=candidate.want_observers,
+            upgrades=prev.upgrades,
+            attack_supply=candidate.attack_supply,
+            want_shield_battery_at_nat=candidate.want_shield_battery_at_nat,
+            want_fleet_beacon=prev.want_fleet_beacon,
+            want_templar_archive=prev.want_templar_archive,
+            shield_batteries_target=candidate.shield_batteries_target,
+            freeze_gas_and_tech=candidate.freeze_gas_and_tech,
+            plan_id=self._active_plan_id,
+            milestones=prev.milestones,
+            win_prob_estimate=candidate.win_prob_estimate,
+        )
+
+    def _commit(self, plan: Plan, now: float) -> None:
+        self._active_plan_id = plan.plan_id
+        self._committed_at = now
+        self._committed_plan = plan
