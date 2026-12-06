@@ -34,3 +34,15 @@ scenarios:
     objective: survive_detect
     tier: hard
     enemy_ai: snipe_support
+
+  - name: observer_vs_lurkers_hydras
+    # Elite detection test: burrowing Lurkers + 6-range AA Hydralisks actively sniping the Observer
+    our_units: { OBSERVER: 1, IMMORTAL: 3, STALKER: 5 }
+    enemy_units: { LURKERMP: 3, HYDRALISK: 6 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    objective: survive_detect
+    tier: elite
+    enemy_ai: smart

@@ -229,7 +229,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run dedicated Per-Unit Micro Arena benchmarks.")
     parser.add_argument("--skill", default=None, help="unit skill name(s), comma-separated (e.g. stalker,adept)")
     parser.add_argument("--scenario", default=None, help="specific scenario name(s), comma-separated")
-    parser.add_argument("--tier", choices=("all", "standard", "hard"), default="all", help="filter by difficulty tier")
+    parser.add_argument("--tier", choices=("all", "standard", "hard", "elite"), default="all", help="filter by difficulty tier")
     parser.add_argument("--enemy-ai", choices=VALID_ENEMY_AI_MODES, default=None, help="override enemy_ai mode")
     parser.add_argument("--all", action="store_true", help="run all unit skill scenario suites")
     parser.add_argument("--map", default=None, help="SC2 map name (default: PylonAIE_v4)")

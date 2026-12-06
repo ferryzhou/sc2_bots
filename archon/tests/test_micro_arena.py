@@ -66,7 +66,7 @@ class MicroArenaHarnessTests(unittest.TestCase):
             self.assertNotIn(sc.name, seen_names, f"Duplicate scenario name: {sc.name}")
             seen_names.add(sc.name)
             self.assertIn(sc.enemy_ai, VALID_ENEMY_AI_MODES)
-            self.assertIn(sc.tier, ("standard", "hard"))
+            self.assertIn(sc.tier, ("standard", "hard", "elite"))
             self.assertGreater(len(sc.our_units), 0)
             self.assertGreater(len(sc.enemy_units), 0)
             for uname, qty in {**sc.our_units, **sc.enemy_units}.items():
