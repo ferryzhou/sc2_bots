@@ -431,15 +431,45 @@ def _allocate_tier2_infra(
     cyber_ready = UnitID.CYBERNETICSCORE in state.ready_tech
     infra_can_reserve = allow_tech_reserve and tech_reserved_m == 0 and not natural_reserved and not critical_army_shortage
 
-    need_sg = (not natural_reserved) and cyber_ready and (max(state.total_stargates, state.idle_stargates) < plan.target_stargates)
+    # Tier 2a: Reserve FleetBeacon ahead of Stargate #3 and WarpGates once >=1 Stargate exists
+    need_fleet_beacon = (
+        plan.want_fleet_beacon
+        and UnitID.FLEETBEACON not in state.ready_tech
+        and state.total_stargates >= 1
+        and not natural_reserved
+    )
+    fb_reserved = False
+    if need_fleet_beacon:
+        if budget.can_afford(300, 200):
+            budget.spend(300, 200)
+        elif infra_can_reserve and (300 - budget.avail_m) <= 180 and (200 - budget.avail_g) <= 100:
+            budget.reserve(300, 200)
+            fb_reserved = True
+
+    need_sg = (not natural_reserved) and (not fb_reserved) and cyber_ready and (max(state.total_stargates, state.idle_stargates) < plan.target_stargates)
     allow_sg_build, sg_reserved = _budget_building(
         need_sg, 150, 150, budget, allow_reserve=infra_can_reserve, max_min_gap=60, max_gas_gap=40
     )
 
-    need_robo = (not natural_reserved) and cyber_ready and (max(state.total_robos, state.idle_robos) < plan.target_robos)
+    need_robo = (not natural_reserved) and (not fb_reserved) and cyber_ready and (max(state.total_robos, state.idle_robos) < plan.target_robos)
     allow_robo_build, _ = _budget_building(
         need_robo, 150, 100, budget, allow_reserve=infra_can_reserve and not sg_reserved, max_min_gap=60, max_gas_gap=30
     )
+
+    # Tier 2c: 3rd+ Nexus reservation BEFORE extra Gateways once required_gates & army gates are met
+    if plan.allow_expand and state.total_bases >= 2:
+        required_gates = 3 if state.total_bases == 2 else (state.total_bases - 1) * 3
+        min_army_for_exp = 5 if state.total_bases == 2 else 8
+        if state.total_gates >= required_gates or state.minerals >= 700:
+            allow_expand = True
+            can_res_exp = (tech_reserved_m == 0 or (state.total_bases == 2 and state.minerals >= 250))
+            if (
+                can_res_exp
+                and (budget.avail_m >= 180 or (state.total_bases == 2 and state.minerals >= 200))
+                and total_army >= min_army_for_exp
+                and (plan.posture != Posture.DEFEND or total_army >= 12)
+            ):
+                budget.reserve(400, 0)
 
     # L029: On 1 base with >=2 Gates, wait for >=4 combat units or >=250m before Gate #3/#4
     one_base_gate_cap = state.total_bases <= 1 and state.total_gates >= 2 and total_army < 4 and state.minerals < 250
@@ -467,14 +497,6 @@ def _allocate_tier2_infra(
         and state.existing_batteries < min(3, battery_target)
         and (state.existing_batteries == 0 or total_army >= 3 or budget.avail_m >= 225)
     )
-
-    # Tier 2c: 3rd+ Nexus reservation once Gateway capacity & army gates are met
-    if plan.allow_expand and state.total_bases >= 2:
-        required_gates = 3 if state.total_bases == 2 else (state.total_bases - 1) * 3
-        if state.total_gates >= required_gates or state.minerals >= 700:
-            allow_expand = True
-            if tech_reserved_m == 0 and total_army >= 8 and (plan.posture != Posture.DEFEND or total_army >= 12):
-                budget.reserve(400, 0)
 
     return allow_sg_build, allow_robo_build, allow_gateway_build, allow_shield_battery, allow_expand
 
@@ -582,19 +604,18 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
 
 
 def compute_target_gas_buildings(workers: int, townhalls: int, vespene: int, freeze_gas: bool) -> int:
-    """Mineral-first Assimilator pacing (L033): never pull 12 Probes onto 4 gases at 22 workers.
+    """Mineral-first Assimilator pacing (L033/v2.3): saturate mineral lines before 3rd/4th gas.
 
-    Saturates mineral lines first so 2nd/3rd Nexus, Gateways, and Immortals are never starved
-    while floating 550-850 gas at 06:00 (LoveBuzz / Mr.Moustache / taric).
+    Prevents floating 250-370 gas while starving minerals for 3rd Nexus, Probes, and Gateways.
     """
-    if freeze_gas or workers < 18 or townhalls <= 0 or vespene >= 450:
+    if freeze_gas or workers < 18 or townhalls <= 0 or vespene >= 400:
         return 0
-    if workers < 32:
+    if workers < 36:
         cap = 2
-    elif workers < 46:
-        cap = 4 if vespene < 300 else 3
+    elif workers < 48:
+        cap = 4 if vespene < 200 else 3
     elif workers < 60:
-        cap = 6 if vespene < 300 else 4
+        cap = 6 if vespene < 200 else 4
     else:
         cap = 8 if (townhalls >= 4 and vespene < 250) else 6
     return min(townhalls * 2, cap)
