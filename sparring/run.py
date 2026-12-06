@@ -28,8 +28,6 @@ from sc2.data import Difficulty, Race
 from sc2.main import run_game
 from sc2.player import Bot, Computer
 
-from archetype_bot import (FourGate2, GreedyProtoss2, GreedyTerran2, GreedyZerg2,
-                           MassLing2, OneBaseStalker2, TwelvePool2)
 from four_gate_zealot_bot import FourGateZealotBot
 from mass_ling_bot import MassLingBot
 from twelve_pool_bot import TwelvePoolBot
@@ -38,14 +36,6 @@ SPARRING = {
     "fourgate": (FourGateZealotBot, Race.Protoss),
     "massling": (MassLingBot, Race.Zerg),
     "twelvepool": (TwelvePoolBot, Race.Zerg),
-    # strategy_engine-driven recreations (archetype_bot.py)
-    "fourgate2": (FourGate2, Race.Protoss),
-    "massling2": (MassLing2, Race.Zerg),
-    "twelvepool2": (TwelvePool2, Race.Zerg),
-    "onebasestalker2": (OneBaseStalker2, Race.Protoss),
-    "greedyp": (GreedyProtoss2, Race.Protoss),
-    "greedyt": (GreedyTerran2, Race.Terran),
-    "greedyz": (GreedyZerg2, Race.Zerg),
 }
 
 
@@ -53,7 +43,7 @@ def main():
     if "--LadderServer" in sys.argv:
         bot_cls, race = SPARRING[os.environ.get("SPARRING_BOT", "fourgate")]
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        sys.path.insert(0, os.path.join(repo_root, "griffin"))
+        sys.path.insert(0, os.path.join(repo_root, "phoenix"))
         from ladder import run_ladder_game
         print("Starting ladder game...")
         result, opponent_id = run_ladder_game(Bot(race, bot_cls()))
@@ -70,10 +60,8 @@ def main():
     sparring = Bot(race, bot_cls())
 
     # --- your bot under test --------------------------------------------
-    # Reproduce a loss by replacing this Computer with YOUR bot, e.g.:
-    #     sys.path.insert(0, os.path.join(<repo>, "lishimin"))
-    #     from multi_pylon import MultiPylonBot
-    #     opponent = Bot(Race.Protoss, MultiPylonBot())
+    # To test against PhoenixBot or ArchonBot directly, use sparring/vs_phoenix.py
+    # or sparring/vs_archon.py.
     opponent = Computer(Race[args.opponent_race], Difficulty.VeryHard)
 
     run_game(

@@ -7,7 +7,7 @@ records, a per-opponent table, a maximum-likelihood Elo estimate from games
 vs ranked opponents, and the replays saved for loss analysis.
 
     python harness/measure_strength.py --bot phoenix
-    python harness/measure_strength.py --bot griffin --games 2 --concurrency 3
+    python harness/measure_strength.py --bot archon --games 2 --concurrency 3
     python harness/measure_strength.py --bot phoenix --min-elo 1400
     python harness/measure_strength.py --bot phoenix --opponents MicroMachine,who
     python harness/measure_strength.py --bot phoenix --since 2026-07-24T12:00:00

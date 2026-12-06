@@ -1,4 +1,4 @@
-"""Build an AI Arena ladder zip for a repo bot (PhoenixBot or GriffinBot).
+"""Build an AI Arena ladder zip for a repo bot (PhoenixBot or ArchonBot).
 
 Packages the bot plus all non-standard dependencies as plain packages at the
 zip root (the arena runs `python run.py ...` from the extracted zip, so the
@@ -8,7 +8,7 @@ AI Arena ladder (currently 3.12):
 
     python scripts/create_ladder_zip.py --site-packages \
         /root/venv312/lib/python3.12/site-packages
-    python scripts/create_ladder_zip.py --bot griffin
+    python scripts/create_ladder_zip.py --bot archon
 
 Output: <BotName>.zip in the repo root.
 """
@@ -25,7 +25,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # dir name -> (ladder bot name, builds yml consumed by the ares build runner)
 BOT_REGISTRY = {
     "phoenix": ("PhoenixBot", "protoss_builds.yml"),
-    "griffin": ("GriffinBot", "terran_builds.yml"),
     "archon": ("ArchonBot", "protoss_builds.yml"),
 }
 

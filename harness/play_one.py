@@ -5,7 +5,7 @@ process), but works standalone too:
 
     python harness/play_one.py --map PylonAIE --race zerg \
         --difficulty CheatVision --result-file /tmp/result.json
-    python harness/play_one.py --bot griffin --map PylonAIE \
+    python harness/play_one.py --bot archon --map PylonAIE \
         --race zerg --difficulty CheatVision --result-file /tmp/result.json
 """
 
@@ -22,8 +22,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # ares bots in this repo playable by the harness: dir name -> (class, race)
 BOT_REGISTRY = {
     "phoenix": ("PhoenixBot", "Protoss"),
-    "griffin": ("GriffinBot", "Terran"),
-    "hydra": ("HydraBot", "Zerg"),
     "archon": ("ArchonBot", "Protoss"),
 }
 

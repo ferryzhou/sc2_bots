@@ -5,7 +5,7 @@ This operationalizes the deterministic-opponent framework (OPPONENTS.md): the
 ladder field is fixed and knowable, and matchups are ~binary, so a one-game-each
 sweep tells you exactly where effort converts into wins.
 
-    python harness/field_measure.py --bot athena --timeout 600
+    python harness/field_measure.py --bot archon --timeout 600
 
 Appends per-game results to <bot>/results/history.jsonl (via versus.py) and
 prints a per-opponent W/L table grouped by race. A sweep is scoped by a start
@@ -51,7 +51,7 @@ def sweep_records(hist: Path, since: str) -> list[dict]:
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--bot", default="athena")
+    p.add_argument("--bot", default="archon")
     p.add_argument("--timeout", type=int, default=600)
     p.add_argument("--maps", default=None, help="optional comma-separated map override")
     p.add_argument("--since", default=None,

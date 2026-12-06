@@ -8,7 +8,7 @@ exercises our real ladder entrypoint.
 
 Usage:
     python harness/versus.py --opponent MicroMachine --games 2
-    python harness/versus.py --bot griffin --opponent MicroMachine
+    python harness/versus.py --bot archon --opponent MicroMachine
     python harness/versus.py --list            # show downloaded opponents
 """
 
@@ -32,9 +32,8 @@ MAP_POOL_FILE = REPO_ROOT / "harness" / "map_pool.txt"
 PY312 = environ.get("LADDER_PYTHON", sys.executable)
 
 # repo bots with a ladder-capable run.py: dir name -> ladder id
-BOT_REGISTRY = {"phoenix": "PhoenixBot", "griffin": "GriffinBot",
-                "athena": "AthenaBot", "hydra": "HydraBot",
-                "archon": "ArchonBot", "sparring": "SparringBot"}
+BOT_REGISTRY = {"phoenix": "PhoenixBot", "archon": "ArchonBot",
+                "sparring": "SparringBot"}
 # overridden from --bot in main()
 BOT_KEY = "phoenix"
 BOT_DIR = REPO_ROOT / BOT_KEY

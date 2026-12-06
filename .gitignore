@@ -31,21 +31,15 @@ replays/
 
 # ares-sc2 runtime data (build winrate history, logs)
 phoenix/data/
-griffin/data/
 archon/data/
 
 # AI Arena ladder zips (build artifacts)
 PhoenixBot.zip
-GriffinBot.zip
 ArchonBot.zip
 results/versus_logs/
 
 # Ladder replay binaries (regenerable via harness/ladder_replays.py; keep manifest)
 results/ladder_replays/*.SC2Replay
-
-# Local per-session bot match history (transient test runs)
-athena/results/history.jsonl
-hydra/results/history.jsonl
 
 # Local build-reproduction test replays
 results/build_replays/

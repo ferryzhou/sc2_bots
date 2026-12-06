@@ -7,11 +7,11 @@ Usage:
     AIARENA_API_TOKEN=... python scripts/upload_to_aiarena.py \
         --bot-id 772 --competition-id 38 --enroll-only
     AIARENA_API_TOKEN=... python scripts/upload_to_aiarena.py \
-        --bot griffin --bot-id 5678
+        --bot archon --bot-id 1529
 
 The bot must already exist on aiarena.net (create it once via the website:
 Profile -> Bots -> Create Bot, type "python"; race Protoss/plays P for
-phoenix, race Terran/plays T for griffin).
+phoenix and archon).
 Get the API token from https://aiarena.net/profile/token/.
 """
 
@@ -28,8 +28,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # dir name -> (ladder bot name, wiki blurb)
 BOT_REGISTRY = {
     "phoenix": ("PhoenixBot", "# PhoenixBot\n\nProtoss bot made with "
-                "[ares-sc2](https://github.com/AresSC2/ares-sc2)."),
-    "griffin": ("GriffinBot", "# GriffinBot\n\nTerran bot made with "
                 "[ares-sc2](https://github.com/AresSC2/ares-sc2)."),
     "archon": ("ArchonBot", "# ArchonBot\n\nModular Protoss bot with isolated "
                "per-unit micro skills on [ares-sc2](https://github.com/AresSC2/ares-sc2)."),
