@@ -120,12 +120,12 @@ def evaluate_replay(path: str, my_pid: int = 1) -> dict:
             army_snapshots.append((s, Counter(live_army[my_pid]), Counter(live_army[3 - my_pid])))
             last_snap_s = s
 
-    # Segment real battles: bursts of combat deaths separated by <= 15s with >= 750 total value lost
+    # Segment real battles: bursts of combat deaths separated by <= 15s (max 45s per battle) with >= 750 total value lost
     battles: list[dict] = []
     if death_events:
         burst = [death_events[0]]
         for ev in death_events[1:]:
-            if ev[0] - burst[-1][0] <= 15:
+            if ev[0] - burst[-1][0] <= 15 and ev[0] - burst[0][0] <= 45:
                 burst.append(ev)
             else:
                 battles.append(_score_battle(burst, army_snapshots, my_pid))
@@ -164,7 +164,8 @@ def _score_battle(burst: list[tuple[int, int, str, float]], snapshots, my_pid: i
             break
     if pre_snap is None:
         return None
-    est = estimate_battle(pre_snap[0], pre_snap[1])
+    has_siege = any(k.lower() in {"siegetanksieged", "siegetank", "liberatorag"} and v > 0 for k, v in pre_snap[1].items())
+    est = estimate_battle(pre_snap[0], pre_snap[1], in_siege_zone=has_siege)
     actual_win = 1.0 if opp_lost >= us_lost else 0.0
     pred_win = 1.0 if est.win_prob >= 0.5 else 0.0
     return {
@@ -381,6 +382,12 @@ def evaluate_pair(replay_path: str, telemetry_path: str, my_pid: int = 1) -> dic
     }
 
 
+def _grade(val: float, good: float, ok: float, *, higher_is_better: bool = False) -> str:
+    if higher_is_better:
+        return "GOOD" if val >= good else ("OK" if val >= ok else "BAD")
+    return "GOOD" if val <= good else ("OK" if val <= ok else "BAD")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Offline 5-Pillar Replay & Telemetry Evaluator")
     ap.add_argument("--replays", nargs="*", help="Explicit replay paths")
@@ -391,12 +398,32 @@ def main() -> None:
 
     if args.pair:
         m = evaluate_pair(args.pair[0], args.pair[1])
+        tb_n = len(m["p3_tech_branches"])
         print("=== 5-Pillar Joint Ground-Truth Scorecard ===")
-        print(f"  Pillar 1 (Intel)      : base_count_mae={m['p1_base_count_mae']:.2f}  army_vis_ratio={m['p1_army_vis_ratio']:.2f}")
-        print(f"  Pillar 2 (Assessment) : est_bases_mae={m['p2_est_bases_mae']:.2f}  est_workers_mae={m['p2_est_workers_mae']:.1f}  est_army_mae={m['p2_est_army_mae']:.0f}")
-        print(f"  Pillar 3 (Planner)    : plan_switches={m['p3_plan_switches']} ({m['p3_switches_per_5m']}/5m)  tech_branches={m['p3_tech_branches']}")
-        print(f"  Pillar 4 (Execution)  : SQ={m['p4_sq']:.1f}  AvgM={m['p4_avg_unspent_m']:.0f}  AvgG={m['p4_avg_unspent_g']:.0f}  comp_l1_err={m['p4_comp_l1_error']:.2f}")
-        print(f"  Pillar 5 (BattleEval) : battles={m['p5_battles']}  win_acc={m['p5_win_acc']:.1f}%  brier={m['p5_brier']:.3f}  bad_engage_rate={m['p5_bad_engage_rate']:.2f}")
+        print(
+            f"  P1 Intel      : base_count_mae={m['p1_base_count_mae']:.2f} [{_grade(m['p1_base_count_mae'], 0.5, 1.0)} <=0.5]  "
+            f"army_vis={m['p1_army_vis_ratio']:.2f} [{_grade(m['p1_army_vis_ratio'], 0.70, 0.50, higher_is_better=True)} >=0.70]"
+        )
+        print(
+            f"  P2 Assessment : est_bases_mae={m['p2_est_bases_mae']:.2f} [{_grade(m['p2_est_bases_mae'], 0.5, 1.0)}]  "
+            f"est_workers_mae={m['p2_est_workers_mae']:.1f} [{_grade(m['p2_est_workers_mae'], 6.0, 12.0)}]  "
+            f"est_army_mae={m['p2_est_army_mae']:.0f} [{_grade(m['p2_est_army_mae'], 600.0, 1200.0)}]"
+        )
+        print(
+            f"  P3 Planner    : switches={m['p3_plan_switches']} ({m['p3_switches_per_5m']}/5m [{_grade(m['p3_switches_per_5m'], 1.0, 2.0)} <=1.0])  "
+            f"tech_branches={tb_n} {m['p3_tech_branches']} [{_grade(float(tb_n), 2.0, 2.0)} <=2]"
+        )
+        print(
+            f"  P4 Execution  : SQ={m['p4_sq']:.1f} [{_grade(m['p4_sq'], 130.0, 100.0, higher_is_better=True)} >=130]  "
+            f"AvgM={m['p4_avg_unspent_m']:.0f}  AvgG={m['p4_avg_unspent_g']:.0f}  "
+            f"comp_l1={m['p4_comp_l1_error']:.2f} [{_grade(m['p4_comp_l1_error'], 0.45, 0.75)} <=0.45]"
+        )
+        print(
+            f"  P5 BattleEval : battles={m['p5_battles']}  "
+            f"win_acc={m['p5_win_acc']:.1f}% [{_grade(m['p5_win_acc'], 75.0, 60.0, higher_is_better=True)} >=75%]  "
+            f"brier={m['p5_brier']:.3f} [{_grade(m['p5_brier'], 0.16, 0.22)} <=0.16]  "
+            f"bad_engage={m['p5_bad_engage_rate']:.2f} [{_grade(m['p5_bad_engage_rate'], 0.20, 0.35)} <=0.20]"
+        )
         return
 
     if args.telemetry:

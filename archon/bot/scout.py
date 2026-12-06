@@ -23,12 +23,16 @@ def should_dispatch_observer_scout(
     seen_cloak_or_burrow: bool,
     game_time: float,
 ) -> bool:
-    """Pure budget decision: only dispatch a spare Observer when detection is covered and intel is stale."""
+    """Pure budget decision: dispatch Observer to sweep enemy expansions when intel is stale."""
     if game_time < 180.0:
         return False
     # Never strip our army's sole detector when cloak/burrow is active
-    min_obs_required = 2 if seen_cloak_or_burrow else 2
-    if observer_count < min_obs_required:
+    if seen_cloak_or_burrow:
+        if observer_count < 2:
+            return False
+    elif observer_count < 1:
+        return False
+    elif observer_count == 1 and (game_time < 210.0 or confidence >= 0.65):
         return False
     return confidence < 0.72 or time_since_last_scout >= 45.0
 
@@ -68,7 +72,7 @@ class ScoutController:
         if not waypoints:
             return
         target = waypoints[self._waypoint_idx % len(waypoints)]
-        if scout_obs.distance_to(target) <= 6.0:
+        if scout_obs.distance_to(target) <= 8.0:
             self._waypoint_idx = (self._waypoint_idx + 1) % len(waypoints)
             self._last_scout_t = bot.time
             self.scout_visits += 1
@@ -85,8 +89,8 @@ class ScoutController:
         expansions = list(getattr(bot, "expansion_locations_list", []))
         if not expansions:
             return [main]
-        # Visit enemy natural, 3rd, and 4th expansions + main edge
+        # Visit enemy natural, 3rd, 4th, and 5th expansions + main edge
         ordered = sorted(expansions, key=lambda p: p.distance_to(main))
-        pts = ordered[1:4]
+        pts = ordered[1:5]
         pts.append(main.towards(bot.game_info.map_center, 7.0))
         return pts
