@@ -73,10 +73,23 @@ class PhoenixSkill(UnitSkill):
                     ),
                 )
 
+        enemy_by_tag = {e.tag: e for e in ctx.enemies}
+        channeling_tags: set[int] = set()
+        for u in units:
+            if u.orders and u.orders[0].ability.id == AbilityId.GRAVITONBEAM_GRAVITONBEAM:
+                tgt = enemy_by_tag.get(u.orders[0].target)
+                if tgt is not None and (tgt.is_flying or u.distance_to(tgt) <= 5.2):
+                    channeling_tags.add(u.tag)
+
         lifted_tags: set[int] = set()
+        max_lifters = max(1, len(units) // 2)
         healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.20 or u.health_percentage >= 0.70)
 
         for u in units:
+            # 0. Never interrupt a Phoenix actively channeling Graviton Beam on a lifted target
+            if u.tag in channeling_tags:
+                continue
+
             # 1. Pull wounded Phoenix out of enemy AA fire if other Phoenixes can keep fighting
             aa_threats = [
                 e
@@ -115,24 +128,39 @@ class PhoenixSkill(UnitSkill):
                     continue
 
             # 3. No nearby air: if we have >= 2 Phoenixes and energy >= 50, lift a high-value ground unit
-            if len(units) >= 2 and u.energy >= 50 and now >= self._lift_cd.get(u.tag, 0.0):
+            #    (or finish off <=3 remaining ground enemies when no friendly ground attackers remain).
+            if (
+                len(units) >= 2
+                and len(channeling_tags) < max_lifters
+                and u.shield_percentage >= 0.35
+                and u.energy >= 50
+                and now >= self._lift_cd.get(u.tag, 0.0)
+            ):
+                has_ground_allies = any(not a.is_flying and a.can_attack_ground for a in ctx.allies)
                 lift_candidates = [
                     e
                     for e in ctx.enemies
                     if (not e.is_flying)
                     and (not e.is_structure)
                     and (not getattr(e, "is_massive", False))
-                    and e.type_id in GRAVITON_TARGETS
                     and e.tag not in lifted_tags
-                    and u.distance_to(e) <= 8.5
+                    and u.distance_to(e) <= 10.5
                 ]
-                if lift_candidates:
+                priority_lifts = [e for e in lift_candidates if e.type_id in GRAVITON_TARGETS]
+                cleanup_lifts = (
+                    [e for e in lift_candidates if e.can_attack]
+                    if (not has_ground_allies and len(ctx.enemies) <= 3)
+                    else []
+                )
+                pool = priority_lifts or cleanup_lifts
+                if pool:
                     best_lift = max(
-                        lift_candidates,
-                        key=lambda e: GRAVITON_TARGETS[e.type_id] - 2.0 * u.distance_to(e),
+                        pool,
+                        key=lambda e: GRAVITON_TARGETS.get(e.type_id, 14.0) - 2.0 * u.distance_to(e),
                     )
                     u(AbilityId.GRAVITONBEAM_GRAVITONBEAM, best_lift)
                     lifted_tags.add(best_lift.tag)
+                    channeling_tags.add(u.tag)
                     self._lift_cd[u.tag] = now + 7.5
                     continue
 
