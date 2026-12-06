@@ -1347,6 +1347,59 @@ def test_immortal_first_vs_armored_rush_and_robotics_bay_vs_bio_bc():
     )
 
 
+# ---------------------------------------------------------------------------
+# 19. No Attack Oscillation at Max/Valve & No VoidRays vs Terran Bio (Iter 52)
+# ---------------------------------------------------------------------------
+def test_no_pressure_valve_attack_oscillation_and_no_voidray_vs_terran_bio():
+    from ares.consts import EngagementResult
+    from bot.consts import CHARGELOT_CAPITAL_AIR_COMP
+
+    th = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    stalkers = [make_unit(UnitID.STALKER, (30.0, 20.0)) for _ in range(40)]
+    enemies = [make_unit(UnitID.MARINE, (80.0, 80.0)) for _ in range(15)]
+    bot = make_bot(
+        time=720.0,
+        supply_used=185,
+        supply_cap=200,
+        townhalls=[th, th, th],
+        structures=[th, th, th],
+        units=stalkers,
+        enemy_units=enemies,
+    )
+    bot._attack_at_supply = 26.0
+    bot._regroup_below_supply = 12.0
+    bot._pressure_valve_supply = 72.0
+    bot.mediator.get_all_enemy = FakeUnits(enemies)
+    bot.mediator.can_win_fight = lambda **kw: EngagementResult.LOSS_CLOSE
+    bot._commenced_attack = False
+
+    # Step 1: starts attack at 80 army supply / 185 total supply
+    bot._update_attack_decision(bot.units, 80.0, bot.enemy_units, Point2((80.0, 80.0)))
+    assert bot._commenced_attack is True
+    # Step 2: MUST stay True on next frame (no 1-frame oscillation deadlock!)
+    bot._update_attack_decision(bot.units, 80.0, bot.enemy_units, Point2((80.0, 80.0)))
+    assert bot._commenced_attack is True
+
+    # 2. Against Terran Marines while FleetBeacon is still building, do NOT train VoidRays!
+    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    fb_pending = make_unit(UnitID.FLEETBEACON, is_ready=False)
+    bot2 = make_bot(
+        time=680.0,
+        enemy_race=Race.Terran,
+        minerals=400,
+        vespene=300,
+        supply_cap=160,
+        supply_used=120,
+        townhalls=[th, th, th],
+        structures=[th, sg, fb_pending],
+        units=stalkers[:10],
+    )
+    bot2._seen_capital_air = True
+    bot2._enemy_armored_light_supply = lambda: (12.0, 14.0)
+    assert bot2._train_stargate_units(CHARGELOT_CAPITAL_AIR_COMP) == (0, 0)
+    assert not sg.train.called
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

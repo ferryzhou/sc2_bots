@@ -722,7 +722,6 @@ class MacroMixin:
         enemy_archons = len(self.mediator.get_enemy_army_dict[UnitID.ARCHON])
         enemy_mutas = len(self.mediator.get_enemy_army_dict[UnitID.MUTALISK])
         urgent_archon = enemy_archons >= 2 or enemy_mutas >= 5
-        charge_underway = not self._upgrade_needed(UpgradeId.CHARGE)
         if (
             (not need_expand or enemy_mutas >= 5)
             and UnitID.VOIDRAY not in comp
@@ -730,7 +729,6 @@ class MacroMixin:
             and len(self.townhalls.ready) >= (2 if enemy_mutas >= 5 else 3)
             and army_supply >= (18.0 if enemy_mutas >= 5 else 26.0)
             and (robos_now + pend_robos >= 2 or urgent_archon)
-            and (charge_underway or urgent_archon)
             and bool(self.structures(UnitID.TWILIGHTCOUNCIL).ready)
             and self._can_queue_unique(UnitID.TEMPLARARCHIVE)
             and (not self._serious_home_threat() or enemy_mutas >= 5)

@@ -356,6 +356,17 @@ class ProductionMixin:
         want_tempest = self._seen_capital_air and bool(
             self.structures(UnitID.FLEETBEACON).ready
         )
+        if (
+            self._seen_capital_air
+            and not want_tempest
+            and self.enemy_race == Race.Terran
+            and (
+                self._enemy_armored_light_supply()[1] >= 6.0
+                or len(self.mediator.get_enemy_army_dict[UnitID.VIKINGFIGHTER]) >= 2
+            )
+        ):
+            self._stargate_save_since = 0.0
+            return (0, 0)
         sg_unit = UnitID.TEMPEST if want_tempest else UnitID.VOIDRAY
         supply_need = 5 if want_tempest else 4
         if self.can_afford(sg_unit) and self.supply_left >= supply_need:

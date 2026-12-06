@@ -23,14 +23,14 @@ MIXED_ROBO_COMP = _comp(
 )
 
 CHARGELOT_IMMORTAL_COMP = _comp(
-    (UnitID.STALKER, 0.45), (UnitID.ZEALOT, 0.25), (UnitID.IMMORTAL, 0.30)
+    (UnitID.ZEALOT, 0.36), (UnitID.STALKER, 0.34), (UnitID.IMMORTAL, 0.30)
 )
 CHARGELOT_COLOSSUS_COMP = _comp(
-    (UnitID.STALKER, 0.50), (UnitID.ZEALOT, 0.25), (UnitID.COLOSSUS, 0.25)
+    (UnitID.ZEALOT, 0.38), (UnitID.STALKER, 0.37), (UnitID.COLOSSUS, 0.25)
 )
 CHARGELOT_MIXED_COMP = _comp(
-    (UnitID.STALKER, 0.35),
-    (UnitID.ZEALOT, 0.25),
+    (UnitID.ZEALOT, 0.36),
+    (UnitID.STALKER, 0.24),
     (UnitID.IMMORTAL, 0.20),
     (UnitID.COLOSSUS, 0.20),
 )
