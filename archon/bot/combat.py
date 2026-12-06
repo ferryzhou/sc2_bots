@@ -280,6 +280,28 @@ def is_straggling_reinforcement(
     return unit_pos.distance_to(objective) > main_centroid.distance_to(objective) + 2.0
 
 
+def should_regroup_home_defense(
+    *,
+    posture: Posture,
+    combat_supply: float,
+    home_threat_value: float,
+    has_home_siege: bool,
+    enemies_inside_main: bool,
+    near_shield_batteries: int,
+) -> bool:
+    """L038 (MicroMachine): Prevent 1-by-1 trickle into an entrenched siege/ranged contain at our natural.
+
+    While defending with a thin force (<12 supply vs active Siege Zone, or <=4 supply vs heavy >=450
+    non-siege pressure without Batteries) and enemies have not breached our main base, group on the
+    high-ground ramp choke until we have enough units to break the contain together.
+    """
+    if posture != Posture.DEFEND or enemies_inside_main:
+        return False
+    if has_home_siege:
+        return combat_supply < 12.0
+    return home_threat_value >= 450.0 and combat_supply <= 4.0 and near_shield_batteries == 0
+
+
 class CombatCoordinator:
     """Routes each unit type cleanly to its isolated UnitSkill."""
 
@@ -360,6 +382,25 @@ class CombatCoordinator:
                     self._attack_committed = False
                     battle_retreat = True
 
+        # L038 (MicroMachine): Defensive anti-trickle against entrenched Siege Tank / Cyclone contains.
+        # Hold high-ground ramp until we have enough supply to break the contain together instead of
+        # feeding newly spawned Stalkers 1-by-1 into siege fire.
+        home_siege = any(
+            bot.townhalls and bot.townhalls.closest_distance_to(z.position) <= 28.0 for z in siege_zones
+        )
+        enemies_inside_main = any(
+            e.position.distance_to(bot.start_location) <= 14.0 for e in bot.enemy_units
+        )
+        ready_batteries = bot.structures(UnitID.SHIELDBATTERY).ready.amount if hasattr(bot, "structures") else 0
+        defensive_regroup = should_regroup_home_defense(
+            posture=plan.posture,
+            combat_supply=combat_supply,
+            home_threat_value=intel.home_threat_value,
+            has_home_siege=home_siege,
+            enemies_inside_main=enemies_inside_main,
+            near_shield_batteries=ready_batteries,
+        )
+
         if self._staging_for_siege:
             pathable_fn = getattr(bot, "in_pathing_grid", None)
             target = find_siege_staging_point(
@@ -368,6 +409,9 @@ class CombatCoordinator:
                 retreat_point,
                 pathable_fn=pathable_fn,
             )
+            dispatch_posture = Posture.HOLD
+        elif defensive_regroup:
+            target = bot.main_base_ramp.top_center.towards(bot.start_location, 3.0)
             dispatch_posture = Posture.HOLD
         elif battle_retreat:
             target = retreat_point
@@ -440,6 +484,11 @@ class CombatCoordinator:
                         for e in enemies
                         if not any(e.position.distance_to(z.position) <= z.radius + 0.5 for z in blocking_zones)
                         and any(e.position.distance_to(u.position) <= 12.0 for u in sub_group)
+                    ]
+                elif defensive_regroup and unit_type not in NON_COMBAT_ARMY:
+                    # Only fight enemies that walk up to our high-ground ramp (<=9 range) while regrouping
+                    sub_enemies = [
+                        e for e in enemies if any(e.position.distance_to(u.position) <= 9.0 for u in sub_group)
                     ]
                 elif is_reinf:
                     # Reinforcements rally to main_centroid unless locally ambushed en route.
