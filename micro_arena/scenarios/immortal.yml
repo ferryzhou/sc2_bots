@@ -30,3 +30,14 @@ scenarios:
     upgrades: false
     tier: hard
     enemy_ai: smart
+
+  - name: immortals_vs_siege_marauder_elite
+    # Elite armored-siege test: 3 Sieged Tanks + 8 Stim Marauders + Medivac
+    our_units: { IMMORTAL: 4, ZEALOT: 4 }
+    enemy_units: { SIEGETANK: 3, MARAUDER: 8, MEDIVAC: 1 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: elite
+    enemy_ai: smart

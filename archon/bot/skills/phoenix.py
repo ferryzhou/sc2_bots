@@ -85,6 +85,9 @@ class PhoenixSkill(UnitSkill):
         max_lifters = max(1, len(units) // 2)
         healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.20 or u.health_percentage >= 0.70)
 
+        game_step = float(getattr(getattr(ctx.bot, "client", None), "game_step", 4))
+        ready_cd = game_step + 1.5
+
         for u in units:
             # 0. Never interrupt a Phoenix actively channeling Graviton Beam on a lifted target
             if u.tag in channeling_tags:
@@ -94,15 +97,15 @@ class PhoenixSkill(UnitSkill):
             aa_threats = [
                 e
                 for e in ctx.enemies
-                if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 1.5
+                if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 1.8
             ]
             if (
                 healthy_allies >= 1
-                and u.shield_percentage < 0.15
-                and u.health_percentage < 0.65
+                and u.shield_percentage < 0.22
+                and u.health_percentage < 0.75
                 and aa_threats
             ):
-                u.move(step_away_point(u, aa_threats, distance=6.0, fallback=ctx.retreat_point))
+                u.move(step_away_point(u, aa_threats, distance=6.5, fallback=ctx.retreat_point))
                 continue
 
             # 2. Engage air threats (including enemy units currently lifted by Graviton Beam)
@@ -119,10 +122,22 @@ class PhoenixSkill(UnitSkill):
                         max_extra_range=6.0,
                     )
                 if target is not None:
-                    # Keep safe distance from ground AA while shooting air targets
-                    ground_aa = [e for e in aa_threats if not e.is_flying]
-                    if ground_aa and u.distance_to(target) <= effective_range(u, target) - 0.3:
-                        u.move(step_away_point(u, ground_aa, distance=3.5, fallback=ctx.retreat_point))
+                    t_dist = u.distance_to(target)
+                    t_rng = effective_range(u, target)
+                    # Pro Phoenix move-shoot kiting: lock focus_air when weapon is ready, then kite
+                    # back at 5.95 speed on cooldown away from shorter-range/slower air (Mutalisks, Corruptors)
+                    # and ground AA so enemies cannot return fire or bounce glaives.
+                    kite_threats = [
+                        e
+                        for e in aa_threats
+                        if (not e.is_flying)
+                        or (
+                            e.type_id != UnitID.PHOENIX
+                            and u.distance_to(e) <= max(effective_range(e, u) + 1.2, t_rng - 0.3)
+                        )
+                    ]
+                    if kite_threats and u.weapon_cooldown > ready_cd and t_dist <= t_rng + 0.3:
+                        u.move(step_away_point(u, kite_threats, distance=4.0, fallback=ctx.retreat_point))
                     else:
                         u.attack(target)
                     continue

@@ -32,3 +32,14 @@ scenarios:
     upgrades: true
     tier: hard
     enemy_ai: smart
+
+  - name: phoenix_vs_muta_corruptor_elite
+    # Elite air superiority: 8 Mutalisks + 3 Corruptors vs Anion Pulse-Crystal Phoenixes (7 range vs 6 range)
+    our_units: { PHOENIX: 6 }
+    enemy_units: { MUTALISK: 8, CORRUPTOR: 3 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: elite
+    enemy_ai: smart

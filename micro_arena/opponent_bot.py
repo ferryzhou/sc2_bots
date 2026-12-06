@@ -342,6 +342,14 @@ class MicroOpponentBot(BotAI):
                 self._ability_cd[(u.tag, "bile")] = now + 7.2
                 return True
 
+        # Lurker Burrow when ground enemies are within spine range (9)
+        elif ut == UnitID.LURKERMP:
+            ground_near = [e for e in enemies if not e.is_flying and u.distance_to(e) <= 9.2]
+            if ground_near and now >= self._ability_cd.get((u.tag, "burrow"), 0.0):
+                u(AbilityId.BURROWDOWN_LURKER)
+                self._ability_cd[(u.tag, "burrow")] = now + 4.0
+                return True
+
         return False
 
     @staticmethod
