@@ -522,11 +522,17 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         state, plan, total_army, budget
     )
 
-    # Tier 1: High-tech facility direct training + decoupled reservation (L031 gas-float unlock)
-    allow_tech_reserve = (
-        (not plan.freeze_gas_and_tech)
-        and state.workers >= 24
-        and (total_army >= 5 or (total_army >= 3 and state.vespene >= 300))
+    # Tier 1: High-tech facility direct training + decoupled reservation (L031/L076 gas-float unlock)
+    # L076: Keep tech reservation alive down to 14 workers when >=100g is banked and Stargate/Robo is idle
+    # so Banshee/VoidRay worker harass cannot starve Phoenix/Immortal training for minutes.
+    allow_tech_reserve = (not plan.freeze_gas_and_tech) and (
+        (state.workers >= 24 and (total_army >= 5 or (total_army >= 3 and state.vespene >= 300)))
+        or (
+            state.workers >= 14
+            and state.vespene >= 100
+            and total_army >= 4
+            and (state.idle_stargates > 0 or state.idle_robos > 0)
+        )
     )
     train_robo: list[UnitID] = []
     train_stargate: list[UnitID] = []
@@ -538,7 +544,7 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         )
 
     # L025/L049: Critical army survival — allocate idle Gateways BEFORE extra infra/batteries/probes,
-    # unless we urgently need Stargate #1 (0 Stargates, >=150g banked, >=4 standing units) to answer air.
+    # unless we urgently need Stargate #1 (0 Stargates, >=100g banked, >=4 standing units) to answer air.
     urgent_first_sg = (
         (not natural_reserved)
         and plan.target_stargates >= 1
@@ -572,8 +578,8 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         allow_expand=allow_expand,
     )
 
-    # Unified Worker coordination
-    defend_worker_pause = plan.posture == Posture.DEFEND and total_army < 10 and state.workers >= 14 and budget.avail_m < 150
+    # Unified Worker coordination (L025/L078: only pause Probes in DEFEND when <6 units and >=14 workers)
+    defend_worker_pause = plan.posture == Posture.DEFEND and total_army < 6 and state.workers >= 14 and budget.avail_m < 150
     allow_workers = (
         state.workers < plan.target_workers
         and not defend_worker_pause

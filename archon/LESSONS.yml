@@ -850,3 +850,37 @@ lessons:
     safeguards:
       - "archon/bot/macro.py::_build_production_state (gate Observer #2 on >=6 combat units, 30s loss cooldown, and >=2 Robos or <2 ready Cannons)"
     status: codified
+
+  - id: L076
+    date: "2026-12-07"
+    source: "Sprint 9b Game 5 (who Terran 28 Banshees: Stargate built at t=295s yet sat idle for 10m with 204g banked)"
+    layer: macro
+    symptom: "Trained only 1 Phoenix in 18 minutes while floating 204g and plan_id=ANTI_AIR_PHOENIX."
+    root_cause: "allow_tech_reserve required workers>=24, so once Banshees dropped Probes to 21, 50m Probes & 125m Stalkers starved 150m Phoenix reservations."
+    safeguards:
+      - "archon/bot/allocator.py::allocate_production (keep allow_tech_reserve active down to 14 workers when >=100g banked and Stargate/Robo is idle)"
+      - "archon/tests/test_five_pillars.py::test_l076_l077_l078_sprint10_stargate_reserve_colossus_range_and_probe_recovery"
+    status: codified
+
+  - id: L077
+    date: "2026-12-07"
+    source: "Sprint 9b PvT Audit (VeTerran & MicroMachine expanded to 8-9 CCs + 12 Tanks + BCs; 4 Colossi died at 7 range)"
+    layer: strategy
+    symptom: "Missed 08:00 48-50 supply attack window (attack_supply=56) and Colossi fought without Extended Thermal Lance."
+    root_cause: "EXTENDEDTHERMALLANCE was queued behind CHARGE and attack_supply vs Siege Tanks stayed 56 even on 3+ bases with tech ready."
+    safeguards:
+      - "archon/bot/strategy.py (_plan_upgrades: queue EXTENDEDTHERMALLANCE ahead of CHARGE; _attack_supply_threshold: 48 on 3+ bases with RoboBay/Stargate)"
+      - "archon/tests/test_five_pillars.py::test_l076_l077_l078_sprint10_stargate_reserve_colossus_range_and_probe_recovery"
+    status: codified
+
+  - id: L078
+    date: "2026-12-07"
+    source: "Sprint 9b Game 2 (who Zerg 12-pool -> Ultralisk: Archon stuck at 16-21 workers for 5 minutes after holding)"
+    layer: macro
+    symptom: "Probe count stalled at 16-21 during prolonged DEFEND even with 6-9 standing combat units."
+    root_cause: "defend_worker_pause halted Probe production whenever total_army<10 and workers>=14."
+    safeguards:
+      - "archon/bot/allocator.py::allocate_production (only pause Probes in DEFEND when total_army<6 and workers>=18)"
+      - "archon/tests/test_five_pillars.py::test_l076_l077_l078_sprint10_stargate_reserve_colossus_range_and_probe_recovery"
+    status: codified
+
