@@ -256,12 +256,27 @@ class IntelTracker:
         }
         static_d_types = {UnitID.PHOTONCANNON, UnitID.BUNKER, UnitID.SPINECRAWLER}
 
+        visible_th_positions: list[tuple[float, float]] = []
         for s in enemy_structs:
             ut = s.type_id
             if ut in TOWN_HALLS:
                 pos = (round(s.position.x, 0), round(s.position.y, 0))
+                visible_th_positions.append(pos)
                 if all(abs(pos[0] - px) + abs(pos[1] - py) > 6 for px, py in self._seen_base_positions):
                     self._seen_base_positions.append(pos)
+        # L053: Prune remembered enemy bases that are currently visible and empty (destroyed/lifted).
+        is_visible_fn = getattr(bot, "is_visible", None)
+        if callable(is_visible_fn) and bot.time >= 120.0 and len(self._seen_base_positions) > 1:
+            from sc2.position import Point2
+            kept: list[tuple[float, float]] = []
+            for px, py in self._seen_base_positions:
+                still_here = any(abs(vx - px) + abs(vy - py) <= 6 for vx, vy in visible_th_positions)
+                if still_here or not is_visible_fn(Point2((px, py))):
+                    kept.append((px, py))
+            if kept:
+                self._seen_base_positions = kept
+        for s in enemy_structs:
+            ut = s.type_id
             if ut in CLOAK_ENABLERS:
                 self._seen_cloak_or_burrow = True
             if ut == UnitID.GREATERSPIRE:

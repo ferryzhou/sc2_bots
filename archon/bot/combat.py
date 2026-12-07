@@ -389,13 +389,17 @@ class CombatCoordinator:
             engaged_in_breach=engaged_in_breach,
         )
 
-        # Pillar 5 v2 (L035/L039): Tactical Battle Outcome Estimator — abort unwinnable away-from-home
-        # engagements (win_prob < 0.38 into siege, < 0.34 otherwise) and stage outside siege lines on STAGE.
+        # Pillar 5 v3 (L035/L039/L050): Tactical Battle Outcome Estimator — never disable just because
+        # a lone harass unit is at home; tighten commit thresholds (0.44 into siege, 0.40 open) and
+        # stage outside siege lines whenever win_prob < 0.52.
+        enemies_inside_main = any(
+            e.position.distance_to(bot.start_location) <= 14.0 for e in bot.enemy_units
+        )
         battle_retreat = False
         if (
             self._attack_committed
             and not self._staging_for_siege
-            and intel.home_threat_value <= 0
+            and not (plan.posture == Posture.DEFEND and enemies_inside_main)
             and getattr(bot, "supply_used", 0) < 190
             and bot.enemy_units
         ):
@@ -413,21 +417,18 @@ class CombatCoordinator:
                     cohesion=cohesion,
                 )
                 self.last_battle_estimate: BattleEstimate | None = est
-                retreat_cutoff = 0.38 if blocking_zones else 0.34
+                retreat_cutoff = 0.44 if blocking_zones else 0.40
                 if est.win_prob < retreat_cutoff:
                     self._attack_committed = False
                     battle_retreat = True
-                elif est.action == BattleAction.STAGE and blocking_zones:
+                elif blocking_zones and (est.action == BattleAction.STAGE or est.win_prob < 0.52):
                     self._staging_for_siege = True
 
-        # L038 (MicroMachine): Defensive anti-trickle against entrenched Siege Tank / Cyclone contains.
-        # Hold high-ground ramp until we have enough supply to break the contain together instead of
-        # feeding newly spawned Stalkers 1-by-1 into siege fire.
+        # L038/L050 (MicroMachine/VeTerran): Defensive anti-trickle against entrenched Siege Tank contains.
+        # Hold high-ground ramp until we have enough supply / BattleEval win_prob >= 0.42 to break the
+        # contain together instead of feeding units into 10+ sieged Tanks.
         home_siege = any(
             bot.townhalls and bot.townhalls.closest_distance_to(z.position) <= 28.0 for z in siege_zones
-        )
-        enemies_inside_main = any(
-            e.position.distance_to(bot.start_location) <= 14.0 for e in bot.enemy_units
         )
         ready_batteries = bot.structures(UnitID.SHIELDBATTERY).ready.amount if hasattr(bot, "structures") else 0
         defensive_regroup = should_regroup_home_defense(
@@ -438,6 +439,25 @@ class CombatCoordinator:
             enemies_inside_main=enemies_inside_main,
             near_shield_batteries=ready_batteries,
         )
+        if (
+            not defensive_regroup
+            and plan.posture == Posture.DEFEND
+            and home_siege
+            and not enemies_inside_main
+            and getattr(bot, "supply_used", 0) < 185
+            and bot.enemy_units
+        ):
+            def_ours = Counter(u.type_id.name for u in combat_units)
+            def_enemies = Counter(
+                e.type_id.name
+                for e in bot.enemy_units
+                if bot.townhalls and bot.townhalls.closest_distance_to(e.position) <= 32.0
+            )
+            if def_ours and def_enemies:
+                def_est = estimate_battle(def_ours, def_enemies, in_siege_zone=True, cohesion=cohesion)
+                self.last_battle_estimate = def_est
+                if def_est.win_prob < 0.42:
+                    defensive_regroup = True
 
         if self._staging_for_siege:
             pathable_fn = getattr(bot, "in_pathing_grid", None)

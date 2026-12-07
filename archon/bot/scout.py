@@ -133,13 +133,16 @@ class ScoutController:
         expansions = list(getattr(bot, "expansion_locations_list", []))
         if not expansions:
             return [main]
-        # L048: Visit enemy natural AND main tech perimeter FIRST, then 3rd/4th/5th expansions
-        # so Stargate/FleetBeacon/Starport/Spire are scouted by ~04:30 instead of 12:00+.
+        # L048/L053: Sweep natural -> 3rd -> 4th -> main_edge (early/mid only, <420s) -> 5th so we
+        # track all enemy expansions cleanly (low base_count_mae) without feeding Observers to main Turrets.
         ordered = sorted(expansions, key=lambda p: p.distance_to(main))
         main_edge = main.towards(bot.game_info.map_center, 7.0)
         pts: list[Point2] = []
         if len(ordered) > 1:
             pts.append(ordered[1])
-        pts.append(main_edge)
-        pts.extend(ordered[2:5])
+        pts.extend(ordered[2:4])
+        if getattr(bot, "time", 0.0) < 420.0:
+            pts.append(main_edge)
+        if len(ordered) > 4:
+            pts.append(ordered[4])
         return pts

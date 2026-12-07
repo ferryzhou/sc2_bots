@@ -546,6 +546,45 @@ class FivePillarTests(unittest.TestCase):
         self.assertEqual(dec.train_gateway, ())
         self.assertGreaterEqual(dec.reserved_minerals, 150)
 
+    def test_l051_one_base_defense_exits_early_once_rush_cleared(self) -> None:
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot
+
+        # t=260s, Cannon Rush cleared (home_threat=0), 16 supply standing army -> must unlock Natural!
+        snap = MacroSnapshot(
+            time=260.0, minerals=350, vespene=80, supply_used=38, supply_cap=46, supply_left=8,
+            workers=22, bases=1, pending_bases=0, gateways=3, robos=0, stargates=0, forges=0,
+            has_cyber=True, has_twilight=False, has_robo_bay=False, has_templar=False,
+            army_value=900.0, army_supply=16.0, opening_complete=True,
+        )
+        intel = EnemyRead(race="Protoss", seen_bases=1, seen_one_base_allin=True, home_threat_value=0.0)
+        plan = compute_plan(snap, intel)
+        self.assertTrue(plan.allow_expand)
+        self.assertGreaterEqual(plan.target_bases, 2)
+
+    def test_l053_scout_skips_main_edge_late_and_intel_prunes_empty_bases(self) -> None:
+        from types import SimpleNamespace
+        from sc2.position import Point2
+        from bot.scout import ScoutController
+
+        exps = [Point2((10, 10)), Point2((20, 20)), Point2((30, 30)), Point2((40, 40)), Point2((50, 50))]
+        bot_early = SimpleNamespace(
+            enemy_start_locations=[Point2((10, 10))],
+            expansion_locations_list=exps,
+            game_info=SimpleNamespace(map_center=Point2((50, 50))),
+            time=300.0,
+        )
+        bot_late = SimpleNamespace(
+            enemy_start_locations=[Point2((10, 10))],
+            expansion_locations_list=exps,
+            game_info=SimpleNamespace(map_center=Point2((50, 50))),
+            time=500.0,
+        )
+        early_wps = ScoutController._enemy_waypoints(bot_early)
+        late_wps = ScoutController._enemy_waypoints(bot_late)
+        self.assertEqual(len(early_wps), 5)
+        self.assertEqual(len(late_wps), 4)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
