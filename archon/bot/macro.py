@@ -149,7 +149,7 @@ class MacroExecutor:
             plan.want_mineral_line_cannons
             and bot.structures(UnitID.FORGE).ready
             and bot.already_pending(UnitID.PHOTONCANNON) == 0
-            and bot.minerals >= 150
+            and bot.minerals >= 250
         ):
             existing_cannons = bot.structures(UnitID.PHOTONCANNON)
             if existing_cannons.amount < min(3, bot.townhalls.ready.amount):

@@ -625,8 +625,8 @@ class FivePillarTests(unittest.TestCase):
         plan = compute_plan(snap, intel)
         self.assertFalse(plan.want_templar_archive)
         self.assertTrue(plan.want_fleet_beacon)
-        self.assertEqual(plan.upgrades[1], UpgradeId.CHARGE)
-        self.assertGreaterEqual(plan.composition.get(UnitID.IMMORTAL, 0.0), 0.24)
+        self.assertEqual(plan.upgrades[1], UpgradeId.BLINKTECH)
+        self.assertGreaterEqual(plan.composition.get(UnitID.STALKER, 0.0), 0.30)
 
     def test_l057_l058_l059_cloaked_banshee_cannons_two_sg_phoenix_and_gas_throttle(self) -> None:
         from sc2.ids.unit_typeid import UnitTypeId as UnitID
@@ -636,7 +636,7 @@ class FivePillarTests(unittest.TestCase):
 
         snap = MacroSnapshot(
             time=310.0, minerals=120, vespene=210, supply_used=68, supply_cap=80, supply_left=12,
-            workers=42, bases=2, pending_bases=0, gateways=5, robos=1, stargates=0, forges=0,
+            workers=42, bases=2, pending_bases=0, gateways=5, robos=1, stargates=1, forges=0,
             has_cyber=True, has_twilight=False, has_robo_bay=False, has_templar=False,
             army_value=1100.0, army_supply=22.0, opening_complete=True,
         )
@@ -652,6 +652,35 @@ class FivePillarTests(unittest.TestCase):
         self.assertGreaterEqual(plan.composition.get(UnitID.PHOENIX, 0.0), 0.25)
         self.assertEqual(compute_workers_per_gas(100, 190, False), 2)
         self.assertEqual(compute_workers_per_gas(150, 380, False), 1)
+
+    def test_l061_strategy_planner_unlocks_first_stargate_immediately(self) -> None:
+        from bot.strategy import StrategyPlanner
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        planner = StrategyPlanner(min_hold_s=90.0)
+        snap1 = MacroSnapshot(
+            time=300.0, minerals=200, vespene=180, supply_used=66, supply_cap=80, supply_left=14,
+            workers=40, bases=2, pending_bases=0, gateways=5, robos=1, stargates=0, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=1100.0, army_supply=22.0, opening_complete=True,
+        )
+        p1 = planner.step(snap1, EnemyRead(race="Terran", seen_bases=2, seen_bio=True, threat=ThreatProfile(light_ground=1.0)))
+        self.assertEqual(p1.target_stargates, 0)
+        # 10s later Banshees arrive -> must NOT be frozen for 90s!
+        snap2 = MacroSnapshot(
+            time=310.0, minerals=200, vespene=180, supply_used=68, supply_cap=80, supply_left=12,
+            workers=42, bases=2, pending_bases=0, gateways=5, robos=1, stargates=0, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=1100.0, army_supply=22.0, opening_complete=True,
+        )
+        p2 = planner.step(
+            snap2,
+            EnemyRead(
+                race="Terran", seen_bases=2, seen_bio=True, seen_cloak_or_burrow=True, seen_air_combat=True,
+                threat=ThreatProfile(light_ground=0.55, light_air=0.35, armored_ground=0.10),
+            ),
+        )
+        self.assertGreaterEqual(p2.target_stargates, 2)
 
 
 if __name__ == "__main__":

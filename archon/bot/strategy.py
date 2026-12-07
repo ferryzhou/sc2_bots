@@ -321,11 +321,8 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
     target_robos, target_stargates = _plan_production_facilities(snap, intel, sit, want_robo_bay)
 
     target_forges = 0
-    if not sit.one_base_defense and total_bases >= 2:
-        if t >= 280.0:
-            target_forges = 2 if (total_bases >= 3 or t >= 420.0) else 1
-        elif intel.seen_cloak_or_burrow:
-            target_forges = 1
+    if not sit.one_base_defense and total_bases >= 2 and t >= 280.0:
+        target_forges = 2 if (total_bases >= 3 or t >= 420.0) else 1
 
     if sit.one_base_defense:
         base_gates = (4 if (total_bases >= 2 or sit.pure_light_melee_rush) else 3) + (1 if snap.minerals >= 350 else 0)
@@ -391,7 +388,7 @@ def _plan_upgrades(
         if allow_forge:
             upgrades.extend(_GROUND_FORGE_UPGRADES)
     elif intel.race == "Terran" and intel.seen_siege_tanks:
-        upgrades.extend([UpgradeId.CHARGE, UpgradeId.BLINKTECH])
+        upgrades.extend([UpgradeId.BLINKTECH, UpgradeId.CHARGE])
         if tech.want_robo_bay or snap.has_robo_bay:
             upgrades.append(UpgradeId.EXTENDEDTHERMALLANCE)
         if allow_forge:
@@ -480,20 +477,15 @@ def _base_composition(
     has_colossus = want_robo_bay and snap.has_robo_bay
     if intel.race == "Terran":
         if intel.seen_cloak_or_burrow and intel.seen_air_combat and intel.threat.light_air >= 0.15 and snap.fleet_beacons == 0:
-            # L058 (who 17 Banshees / MicroMachine 7-8 Banshees): Pump Phoenix + Stalker to erase Banshees
+            # L058 (who 17 Banshees / MicroMachine 7-8 Banshees): Pump Phoenix + Blink Stalker to erase Banshees
             return {UnitID.STALKER: 0.45, UnitID.PHOENIX: 0.35, UnitID.IMMORTAL: 0.10, UnitID.ZEALOT: 0.10}
-        if intel.seen_siege_tanks:
-            # L056 (MicroMachine/VeTerran): Against Siege Tanks + Marauders, Immortal + Charge Zealot
-            # (+ Tempest once FleetBeacon is ready) crushes Tank lines instead of feeding 80 Stalkers.
-            if snap.fleet_beacons > 0:
-                return {UnitID.TEMPEST: 0.28, UnitID.ZEALOT: 0.28, UnitID.IMMORTAL: 0.24, UnitID.STALKER: 0.20}
-            if has_colossus:
-                return {UnitID.IMMORTAL: 0.32, UnitID.ZEALOT: 0.32, UnitID.STALKER: 0.24, UnitID.COLOSSUS: 0.12}
-            return {UnitID.IMMORTAL: 0.34, UnitID.ZEALOT: 0.34, UnitID.STALKER: 0.32}
+        if intel.seen_siege_tanks and snap.fleet_beacons > 0:
+            # L056/L062: On 3+ bases with FleetBeacon, Tempest + Blink Stalker breaks Tank lines
+            return {UnitID.TEMPEST: 0.32, UnitID.STALKER: 0.34, UnitID.ZEALOT: 0.20, UnitID.IMMORTAL: 0.14}
         return (
-            {UnitID.STALKER: 0.36, UnitID.ZEALOT: 0.28, UnitID.COLOSSUS: 0.22, UnitID.IMMORTAL: 0.14}
+            {UnitID.STALKER: 0.38, UnitID.ZEALOT: 0.24, UnitID.COLOSSUS: 0.20, UnitID.IMMORTAL: 0.18}
             if has_colossus
-            else {UnitID.STALKER: 0.52, UnitID.ZEALOT: 0.26, UnitID.IMMORTAL: 0.22}
+            else {UnitID.STALKER: 0.48, UnitID.ZEALOT: 0.24, UnitID.IMMORTAL: 0.28}
         )
     if intel.race == "Zerg":
         return (
@@ -717,7 +709,11 @@ def compute_plan(
         plan_id=plan_id,
         milestones=milestones,
         win_prob_estimate=win_prob,
-        want_mineral_line_cannons=intel.seen_cloak_or_burrow and sit.total_bases >= 2 and not sit.one_base_defense,
+        want_mineral_line_cannons=(
+            intel.seen_cloak_or_burrow
+            and (sit.total_bases >= 3 or snap.stargates >= 1)
+            and not sit.one_base_defense
+        ),
     )
 
 
@@ -750,11 +746,14 @@ class StrategyPlanner:
             self._committed_plan = candidate
             return candidate
 
-        # Always allow immediate entry into emergency/capital-air plans; require >=20s hold before
-        # exiting HOLD_* to eliminate 45-switch flicker when 1 harass unit dips into base (L060).
+        # Always allow immediate entry into emergency/capital-air plans, OR immediate first-time
+        # anti-air Stargate unlock (L061: never freeze target_stargates=0 for 90s vs Banshees/VoidRays).
         held_s = snap.time - self._committed_at
+        prev = self._committed_plan
+        first_air_unlock = candidate.target_stargates > 0 and prev.target_stargates == 0
         is_urgent = (
             candidate.plan_id in _EMERGENCY_PLANS
+            or first_air_unlock
             or (self._active_plan_id in ("HOLD_LING_FLOOD", "HOLD_ONE_BASE_ALLIN") and held_s >= 20.0)
         )
         if is_urgent or (held_s >= self._min_hold_s):
@@ -762,7 +761,6 @@ class StrategyPlanner:
             return candidate
 
         # Suppress non-emergency oscillation: keep live posture/economy/win_prob, preserve committed tech/comp
-        prev = self._committed_plan
         return Plan(
             posture=candidate.posture,
             target_workers=candidate.target_workers,
@@ -771,7 +769,7 @@ class StrategyPlanner:
             composition=prev.composition,
             target_gateways=candidate.target_gateways,
             target_robos=prev.target_robos,
-            target_stargates=prev.target_stargates,
+            target_stargates=max(prev.target_stargates, candidate.target_stargates),
             target_forges=candidate.target_forges,
             want_twilight=prev.want_twilight,
             want_robo_bay=prev.want_robo_bay,
@@ -779,7 +777,7 @@ class StrategyPlanner:
             upgrades=prev.upgrades,
             attack_supply=candidate.attack_supply,
             want_shield_battery_at_nat=candidate.want_shield_battery_at_nat,
-            want_fleet_beacon=prev.want_fleet_beacon,
+            want_fleet_beacon=prev.want_fleet_beacon or candidate.want_fleet_beacon,
             want_templar_archive=prev.want_templar_archive,
             shield_batteries_target=candidate.shield_batteries_target,
             freeze_gas_and_tech=candidate.freeze_gas_and_tech,
