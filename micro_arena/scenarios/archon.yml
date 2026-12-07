@@ -30,3 +30,14 @@ scenarios:
     upgrades: true
     tier: hard
     enemy_ai: focus_fire
+
+  - name: archons_vs_hydra_ling_bane_elite
+    # Elite splash & shield-tanking test: Hydralisks + Zerglings + Banelings with smart kiting
+    our_units: { ARCHON: 4 }
+    enemy_units: { HYDRALISK: 5, ZERGLING: 16, BANELING: 4 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: elite
+    enemy_ai: smart

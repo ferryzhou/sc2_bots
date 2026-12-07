@@ -62,3 +62,14 @@ scenarios:
     upgrades: true
     tier: hard
     enemy_ai: smart
+
+  - name: blink_stalkers_vs_roach_ravager_elite
+    # Elite Blink + Bile-dodging test: 10 Blink Stalkers vs 8 Roaches + 3 Ravagers
+    our_units: { STALKER: 10 }
+    enemy_units: { ROACH: 9, RAVAGER: 4 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: elite
+    enemy_ai: smart

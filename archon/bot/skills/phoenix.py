@@ -93,11 +93,14 @@ class PhoenixSkill(UnitSkill):
             if u.tag in channeling_tags:
                 continue
 
-            # 1. Pull wounded Phoenix out of enemy AA fire if other Phoenixes can keep fighting
+            # 1. Pull wounded Phoenix out of enemy AA fire if other Phoenixes can keep fighting.
+            #    Use a tight margin when Phoenix outranges the threat so wounded Phoenixes can keep
+            #    shooting at max range instead of disengaging completely.
             aa_threats = [
                 e
                 for e in ctx.enemies
-                if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 1.8
+                if e.can_attack_air
+                and u.distance_to(e) <= effective_range(e, u) + (0.6 if effective_range(u, e) > effective_range(e, u) + 0.4 else 1.8)
             ]
             if (
                 healthy_allies >= 1
@@ -105,7 +108,9 @@ class PhoenixSkill(UnitSkill):
                 and u.health_percentage < 0.75
                 and aa_threats
             ):
-                u.move(step_away_point(u, aa_threats, distance=6.5, fallback=ctx.retreat_point))
+                outranges_all = all(effective_range(u, e) > effective_range(e, u) + 0.4 for e in aa_threats)
+                retreat_dist = 2.6 if outranges_all else 6.0
+                u.move(step_away_point(u, aa_threats, distance=retreat_dist, fallback=ctx.retreat_point))
                 continue
 
             # 2. Engage air threats (including enemy units currently lifted by Graviton Beam)
@@ -124,20 +129,24 @@ class PhoenixSkill(UnitSkill):
                 if target is not None:
                     t_dist = u.distance_to(target)
                     t_rng = effective_range(u, target)
-                    # Pro Phoenix move-shoot kiting: lock focus_air when weapon is ready, then kite
-                    # back at 5.95 speed on cooldown away from shorter-range/slower air (Mutalisks, Corruptors)
-                    # and ground AA so enemies cannot return fire or bounce glaives.
+                    # Pro Phoenix move-shoot kiting: keep firing on cooldown while stepping just outside
+                    # shorter-range enemy AA (Mutalisks, Corruptors with Anion Pulse-Crystals, Marines)
+                    # without flying past our own weapon range and losing DPS uptime.
                     kite_threats = [
                         e
-                        for e in aa_threats
-                        if (not e.is_flying)
-                        or (
-                            e.type_id != UnitID.PHOENIX
-                            and u.distance_to(e) <= max(effective_range(e, u) + 1.2, t_rng - 0.3)
+                        for e in ctx.enemies
+                        if e.can_attack_air
+                        and (
+                            (not e.is_flying and u.distance_to(e) <= effective_range(e, u) + 1.4)
+                            or (
+                                e.is_flying
+                                and e.type_id != UnitID.PHOENIX
+                                and u.distance_to(e) <= effective_range(e, u) + 0.6
+                            )
                         )
                     ]
-                    if kite_threats and u.weapon_cooldown > ready_cd and t_dist <= t_rng + 0.3:
-                        u.move(step_away_point(u, kite_threats, distance=4.0, fallback=ctx.retreat_point))
+                    if kite_threats and u.weapon_cooldown > ready_cd and t_dist <= t_rng - 0.15:
+                        u.move(step_away_point(u, kite_threats, distance=2.2, fallback=ctx.retreat_point))
                     else:
                         u.attack(target)
                     continue

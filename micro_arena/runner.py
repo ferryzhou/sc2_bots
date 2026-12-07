@@ -282,9 +282,15 @@ def main() -> None:
                 name: {k: v for k, v in m.items() if k != "raw"}
                 for name, m in sk_data["scenarios"].items()
             }
-            existing.setdefault("skills", {})[sk] = {
-                "composite_score": sk_data["composite_score"],
-                "scenarios": clean_scenarios,
+            prev_scenarios = dict(existing.setdefault("skills", {}).get(sk, {}).get("scenarios", {}))
+            prev_scenarios.update(clean_scenarios)
+            merged_comp = round(
+                sum(float(m["score"]) for m in prev_scenarios.values()) / max(1, len(prev_scenarios)),
+                2,
+            )
+            existing["skills"][sk] = {
+                "composite_score": merged_comp,
+                "scenarios": prev_scenarios,
             }
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(existing, indent=2) + "\n")
