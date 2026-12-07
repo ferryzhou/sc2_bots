@@ -472,7 +472,7 @@ def _allocate_tier2_infra(
         required_gates = 3 if state.total_bases == 2 else (state.total_bases - 1) * 3
         if state.total_gates >= required_gates or state.minerals >= 700:
             allow_expand = True
-            if state.total_bases == 2 and total_army >= 6 and plan.posture != Posture.DEFEND:
+            if state.total_bases == 2 and (total_army >= 10 or state.minerals >= 600) and plan.posture != Posture.DEFEND:
                 budget.reserve(400, 0)
             elif (
                 tech_reserved_m == 0

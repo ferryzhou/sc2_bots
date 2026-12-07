@@ -306,17 +306,17 @@ class FivePillarTests(unittest.TestCase):
             time=270.0, minerals=260, vespene=140, supply_used=64, supply_cap=78, supply_left=14,
             workers=42, bases=2, pending_bases=0, gateways=4, robos=1, stargates=0, forges=0,
             has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
-            army_value=1000.0, army_supply=12.0, opening_complete=True,
+            army_value=1400.0, army_supply=18.0, opening_complete=True,
         )
         plan = compute_plan(snap, EnemyRead(race="Terran", seen_bases=2))
         self.assertTrue(plan.allow_expand)
         self.assertGreaterEqual(plan.target_workers, 48)
 
-        # 2. L042: Allocator reserves 400m for 3rd Nexus at 6 army units even from 90m so WarpGates cannot starve it
+        # 2. L042/L064: Allocator reserves 400m for 3rd Nexus once >=10 standing combat units exist
         state_exp = ProductionState(
             minerals=90, vespene=140, supply_left=14,
             idle_robos=0, idle_stargates=0, idle_gates=4, total_gates=4, pending_gates=0,
-            total_bases=2, workers=42, unit_counts={UnitID.STALKER: 6},
+            total_bases=2, workers=42, unit_counts={UnitID.STALKER: 10},
             ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.TWILIGHTCOUNCIL}),
             total_robos=1, total_stargates=0,
         )
@@ -681,6 +681,23 @@ class FivePillarTests(unittest.TestCase):
             ),
         )
         self.assertGreaterEqual(p2.target_stargates, 2)
+
+    def test_l064_army_first_midgame_timing_discipline(self) -> None:
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        # At 05:30 with only 14 army supply, must NOT greed Double Forge + RoboBay + 50 Probes!
+        snap = MacroSnapshot(
+            time=330.0, minerals=200, vespene=180, supply_used=58, supply_cap=70, supply_left=12,
+            workers=42, bases=2, pending_bases=0, gateways=4, robos=1, stargates=0, forges=0,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=800.0, army_supply=14.0, opening_complete=True,
+        )
+        intel = EnemyRead(race="Terran", seen_bases=2, seen_bio=True, threat=ThreatProfile(light_ground=0.7, armored_ground=0.3))
+        plan = compute_plan(snap, intel)
+        self.assertEqual(plan.target_forges, 0)
+        self.assertFalse(plan.want_robo_bay)
+        self.assertLessEqual(plan.target_workers, 44)
 
 
 if __name__ == "__main__":

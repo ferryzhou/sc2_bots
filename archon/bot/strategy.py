@@ -170,8 +170,12 @@ def _plan_economy(snap: MacroSnapshot, intel: EnemyRead, sit: _Situation, postur
     )
     allow_expand = (not major_home_threat) and (total_bases < desired_bases)
 
-    # Keep 2 Nexuses producing Probes up to 50 while saving for 3rd Nexus so we don't idle at 44w
-    expand_probe_headroom = 6 if (total_bases == 2 and desired_bases >= 3 and not sit.one_base_defense) else 0
+    # Keep 2 Nexuses producing Probes up to 50 while saving for 3rd Nexus once standing army >=16 supply (L064)
+    expand_probe_headroom = (
+        6
+        if (total_bases == 2 and desired_bases >= 3 and not sit.one_base_defense and snap.army_supply >= 16.0)
+        else 0
+    )
     target_workers = min(74, max(22, total_bases * 22 + expand_probe_headroom))
     if sit.one_base_defense:
         target_workers = min(target_workers, 32 if total_bases >= 2 else 22)
@@ -310,6 +314,7 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
         and (not sit.air_threat_high)
         and (not cloaked_air_needs_sg)
         and (snap.has_robo_bay or active_branches < 2)
+        and (snap.has_robo_bay or snap.army_supply >= 22.0 or snap.vespene >= 400 or t >= 420.0)
         and (not (sit.mass_roach and not sit.heavy_light_swarm))
         and (not intel.seen_tempest)
         and intel.threat.armored_air < 0.30
@@ -322,7 +327,10 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
 
     target_forges = 0
     if not sit.one_base_defense and total_bases >= 2 and t >= 280.0:
-        target_forges = 2 if (total_bases >= 3 or t >= 420.0) else 1
+        if snap.army_supply >= 42.0 or snap.minerals >= 800 or snap.forges >= 2:
+            target_forges = 2 if (total_bases >= 3 or t >= 420.0) else 1
+        elif snap.army_supply >= 22.0 or snap.minerals >= 600 or snap.forges >= 1:
+            target_forges = 1
 
     if sit.one_base_defense:
         base_gates = (4 if (total_bases >= 2 or sit.pure_light_melee_rush) else 3) + (1 if snap.minerals >= 350 else 0)
