@@ -131,7 +131,7 @@ class PhoenixBot(
 
     async def on_unit_created(self, unit: Unit) -> None:
         await super(PhoenixBot, self).on_unit_created(unit)
-        if unit.type_id in (UnitID.OBSERVER, UnitID.HIGHTEMPLAR):
+        if unit.type_id in (UnitID.OBSERVER, UnitID.HIGHTEMPLAR, UnitID.SENTRY):
             return
         if unit.type_id not in WORKER_TYPES:
             self.mediator.assign_role(tag=unit.tag, role=UnitRole.ATTACKING)
@@ -182,6 +182,7 @@ class PhoenixBot(
         forces_supply: float = self.get_total_supply(forces)
 
         self._micro_high_templars(all_forces)
+        self._micro_sentries(all_forces)
         if threat := self._home_threat():
             handled, forces, forces_supply = self._defend_home_threat(
                 threat, all_forces, forces, forces_supply

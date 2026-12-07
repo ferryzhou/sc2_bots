@@ -191,7 +191,12 @@ class ProductionMixin:
             + len(enemy_dict[UnitID.LOCUSTMPFLYING])
             >= 4
         )
-        return colossi < min(2, col_cap) and (light_sup >= 8.0 or has_swarmhost)
+        immortals = self._unit_total(UnitID.IMMORTAL)
+        return colossi < min(2, col_cap) and (
+            light_sup >= 8.0
+            or (light_sup >= 4.0 and immortals >= 2)
+            or has_swarmhost
+        )
 
     def _train_fallback_immortal(
         self,
