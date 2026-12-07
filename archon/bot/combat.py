@@ -304,6 +304,28 @@ def should_regroup_home_defense(
     return home_threat_value >= 450.0 and combat_supply <= 4.0 and near_shield_batteries == 0
 
 
+def select_base_defense_target(near_base: Sequence, townhall_positions: Sequence[Point2]) -> Point2:
+    """L068: Target the highest-threat enemy cluster near our bases instead of the single closest unit.
+
+    Prevents 1 flying Banshee in our main (dist=4) from pulling our entire ground army (Immortals,
+    Colossi, Zealots, Stalkers) off a 5-Tank + 20-Marine assault at our natural (dist=14).
+    """
+    best_e = near_base[0]
+    best_score = -1e9
+    for e in near_base:
+        cluster_val = 0.0
+        for other in near_base:
+            if e.position.distance_to(other.position) <= 10.0:
+                w = 1.0 if getattr(other, "is_flying", False) else 1.6
+                cluster_val += w * max(1.0, float(getattr(other, "supply_cost", 1.0) or 1.0))
+        min_th_dist = min((e.position.distance_to(th) for th in townhall_positions), default=15.0)
+        score = cluster_val - 0.12 * min_th_dist
+        if score > best_score:
+            best_score = score
+            best_e = e
+    return best_e.position
+
+
 def filter_macro_hold_enemies(
     enemies: Sequence,
     *,
@@ -483,7 +505,38 @@ class CombatCoordinator:
             and len(combat_units) >= 2
         )
 
+        # L068: Identify flying harassers near our bases so Phoenixes peel off to erase Banshees/Medivacs
+        # without pulling Immortals/Colossi/Zealots off the main ground front.
+        air_near_base = [
+            e for e in enemies
+            if e.is_flying and (not e.is_cloaked or e.is_revealed)
+            and bot.townhalls and bot.townhalls.closest_distance_to(e) < 26.0
+        ]
+
         for unit_type, group in by_type.items():
+            # L069: When BattleEval aborts an unwinnable push, actually disengage ranged/main units
+            # instead of passing all enemies to UnitSkills and fighting to the death.
+            if battle_retreat and unit_type not in NON_COMBAT_ARMY:
+                for u in group:
+                    u.move(retreat_point)
+                continue
+
+            # L068: Peel Phoenixes onto flying base harassers (e.g. Banshees) when main objective is elsewhere
+            if unit_type == UnitID.PHOENIX and air_near_base and not self._staging_for_siege:
+                far_air = [e for e in air_near_base if e.position.distance_to(target) > 12.0]
+                if far_air:
+                    air_tgt = min(far_air, key=lambda e: bot.townhalls.closest_distance_to(e)).position
+                    skill = self._by_unit.get(unit_type)
+                    if skill is not None:
+                        skill.execute(
+                            SkillContext(
+                                bot=bot, units=group, allies=all_army, enemies=air_near_base,
+                                target=air_tgt, retreat_point=retreat_point, posture=Posture.DEFEND,
+                                grid=grid, air_grid=air_grid, in_arena=False,
+                            )
+                        )
+                        continue
+
             # While staging outside a siege line, pull back any combat unit currently inside siege fire
             if self._staging_for_siege and unit_type not in NON_COMBAT_ARMY:
                 active_group = []
@@ -611,7 +664,7 @@ class CombatCoordinator:
                 if bot.townhalls.closest_distance_to(e) < defend_radius
             ]
             if near_base:
-                return min(near_base, key=lambda e: bot.townhalls.closest_distance_to(e)).position
+                return select_base_defense_target(near_base, [th.position for th in bot.townhalls])
         if bot.townhalls and bot.enemy_structures:
             near_structs = [
                 s for s in bot.enemy_structures
