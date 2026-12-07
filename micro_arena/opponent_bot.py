@@ -34,6 +34,7 @@ WORKER_TYPES = {UnitID.PROBE, UnitID.SCV, UnitID.DRONE}
 
 SUPPORT_SNIPE_BONUS: dict[UnitID, float] = {
     UnitID.OBSERVER: 120.0,
+    UnitID.HIGHTEMPLAR: 95.0,
     UnitID.COLOSSUS: 90.0,
     UnitID.WARPPRISM: 85.0,
     UnitID.MEDIVAC: 80.0,
