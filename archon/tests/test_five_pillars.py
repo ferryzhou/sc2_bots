@@ -502,6 +502,50 @@ class FivePillarTests(unittest.TestCase):
         self.assertGreaterEqual(plan.target_gateways, 4)
         self.assertGreaterEqual(plan.composition.get(UnitID.ADEPT, 0.0), 0.40)
 
+    def test_l048_observer_detector_avoidance_and_stale_dispatch(self) -> None:
+        from sc2.position import Point2
+        from bot.scout import compute_detector_avoidance_target, should_dispatch_observer_scout
+
+        # Stale intel (>=60s) dispatches Observer #1 even when confidence is 0.68
+        self.assertTrue(
+            should_dispatch_observer_scout(
+                observer_count=1, confidence=0.68, time_since_last_scout=65.0,
+                seen_cloak_or_burrow=False, game_time=300.0,
+            )
+        )
+        # Detector within 11.5 tiles steers Observer away instead of flying into Cannon/Turret
+        obs = Point2((50.0, 50.0))
+        det = Point2((56.0, 50.0))
+        wp = Point2((70.0, 50.0))
+        steered = compute_detector_avoidance_target(obs, wp, [det])
+        self.assertGreater(steered.distance_to(det), obs.distance_to(det))
+
+    def test_l049_urgent_first_stargate_reserves_in_defend_with_gas_bank(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.allocator import ProductionState, allocate_production
+        from bot.types import Plan, Posture
+
+        state = ProductionState(
+            minerals=130, vespene=280, supply_left=14,
+            idle_robos=0, idle_stargates=0, idle_gates=3,
+            total_gates=4, pending_gates=0, total_bases=3, workers=45,
+            unit_counts={UnitID.STALKER: 8, UnitID.IMMORTAL: 1},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.ROBOTICSFACILITY}),
+            total_robos=1, total_stargates=0, existing_batteries=2,
+        )
+        plan = Plan(
+            posture=Posture.DEFEND, target_workers=66, target_bases=3, allow_expand=False,
+            composition={UnitID.PHOENIX: 0.40, UnitID.STALKER: 0.60},
+            target_gateways=4, target_robos=1, target_stargates=2, target_forges=0,
+            want_twilight=False, want_robo_bay=False, want_observers=2, upgrades=(),
+            attack_supply=52, want_shield_battery_at_nat=True, shield_batteries_target=2,
+            plan_id="ANTI_AIR_PHOENIX",
+        )
+        dec = allocate_production(state, plan)
+        # Must reserve minerals for Stargate #1 instead of spending them on a 125m Stalker
+        self.assertEqual(dec.train_gateway, ())
+        self.assertGreaterEqual(dec.reserved_minerals, 150)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

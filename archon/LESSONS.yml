@@ -544,6 +544,30 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l047_one_base_marine_rush_suppresses_robo_and_targets_4_gates"
     status: codified
 
+  - id: L048
+    date: "2026-12-06"
+    source: "5-Game Cross-Matchup Audit (DannyMars #5181913, mini-puck, who)"
+    layer: intel
+    symptom: "Missed DannyMars's 03:26 Stargate & 04:36 FleetBeacon until 12:40; army_vis=0.33-0.45 [BAD] and base_mae=1.10 [BAD] across PvP/PvZ."
+    root_cause: "ScoutController visited 4 expansions before the enemy main edge, had zero enemy-detector avoidance steering, and blocked Observer #1 sweeps when confidence >= 0.65 regardless of staleness."
+    safeguards:
+      - "archon/bot/scout.py::_enemy_waypoints (check natural + main tech edge first, then 3rd/4th/5th)"
+      - "archon/bot/scout.py::compute_detector_avoidance_target (steer around enemy detectors)"
+      - "archon/bot/scout.py::should_dispatch_observer_scout (allow stale >=60s Observer #1 sweeps when no cloak/burrow)"
+      - "archon/tests/test_five_pillars.py::test_l048_observer_detector_avoidance_and_stale_dispatch"
+    status: codified
+
+  - id: L049
+    date: "2026-12-06"
+    source: "Local Verification Sweep (MicroMachine 3-Starport 8-Banshee loss)"
+    layer: macro
+    symptom: "Strategy demanded ANTI_AIR_PHOENIX (target_stargates=2) for 90+ seconds with 288-315g banked, yet 0 Stargates were built while 8 Banshees killed 47 Probes."
+    root_cause: "In Posture.DEFEND, allow_tech_reserve was False so 125m Stalker warp-ins continuously pinned minerals below 150m and starved Stargate #1."
+    safeguards:
+      - "archon/bot/allocator.py::_budget_infrastructure (reserve 150m/150g for Stargate #1 even in DEFEND when >=150g banked and >=4 combat units)"
+      - "archon/tests/test_five_pillars.py::test_l049_urgent_first_stargate_reserves_in_defend_with_gas_bank"
+    status: codified
+
 
 
 
