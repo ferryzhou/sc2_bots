@@ -52,8 +52,8 @@ class VoidRaySkill(UnitSkill):
         squad_center = Point2((cx, cy))
 
         # Pick a shared squad focus target (lowest EHP armored threat near the flock)
-        # so Void Rays delete enemies sequentially instead of splitting beam DPS.
-        squad_nearby = [e for e in enemies if e.distance_to(squad_center) <= 13.0]
+        # so Void Rays delete enemies sequentially without breaking beams to chase kiting units.
+        squad_nearby = [e for e in enemies if e.distance_to(squad_center) <= 11.0]
         focus_target = None
         if squad_nearby:
             focus_target = max(
@@ -62,11 +62,11 @@ class VoidRaySkill(UnitSkill):
                     VOIDRAY_PRIORITY.get(e.type_id, 0.0)
                     + (22.0 if e.is_armored else 0.0)
                     + 55.0 * (1.0 - (e.health + e.shield) / max(1.0, e.health_max + e.shield_max))
-                    - 3.0 * e.distance_to(squad_center)
+                    - 5.0 * e.distance_to(squad_center)
                 ),
             )
 
-        healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.25 or u.health_percentage >= 0.85)
+        healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.25)
 
         for u in units:
             nearby = [e for e in enemies if u.distance_to(e) <= 13.0]
@@ -74,19 +74,19 @@ class VoidRaySkill(UnitSkill):
                 u.attack(ctx.target)
                 continue
 
-            # Pull focused Void Ray out of AA fire BEFORE a focus volley finishes its hull
-            # (only if healthier Void Rays remain to hold aggro and maintain beam DPS).
-            aa_threats = [e for e in nearby if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 1.8]
+            # Pull focused Void Ray out of AA fire as soon as shields break (before a second
+            # Corruptor/Stalker focus volley deletes its 150 HP hull), while healthy allies tank.
+            aa_threats = [e for e in nearby if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 1.5]
             if (
                 healthy_allies >= 1
-                and u.shield_percentage < 0.15
-                and u.health_percentage < 0.85
+                and u.shield_percentage < 0.20
+                and u.health_percentage < 0.96
                 and aa_threats
             ):
-                u.move(step_away_point(u, aa_threats, distance=6.0, fallback=ctx.retreat_point))
+                u.move(step_away_point(u, aa_threats, distance=5.5, fallback=ctx.retreat_point))
                 continue
 
-            if focus_target is not None and u.distance_to(focus_target) <= effective_range(u, focus_target) + 3.5:
+            if focus_target is not None and u.distance_to(focus_target) <= effective_range(u, focus_target) + 1.2:
                 target = focus_target
             else:
                 target = pick_best_target(
@@ -94,7 +94,7 @@ class VoidRaySkill(UnitSkill):
                     nearby,
                     priority_bonus=VOIDRAY_PRIORITY,
                     prefer_armored=True,
-                    max_extra_range=5.0,
+                    max_extra_range=3.0,
                 )
             if target is None:
                 u.attack(ctx.target)
