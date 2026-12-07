@@ -555,6 +555,15 @@ class IntelMixin:
         if self._won_the_hold():
             return True
         if (
+            self.time >= 195.0
+            and len(self.townhalls) == 1
+            and not self._home_threat()
+            and army_supply >= 4.0
+            and scouted_enemy <= 4.0
+            and self.time - self._last_threat_time >= 20.0
+        ):
+            return True
+        if (
             self.time >= 300.0
             and len(self.townhalls.ready) >= 2
             and army_supply >= 16.0
@@ -592,6 +601,7 @@ class IntelMixin:
             + self._fortified_static_supply(self.start_location, 46.0)
         )
         if self._should_release_emergency(army_supply, scouted_enemy):
+            self._all_in_read = False
             if self._emergency:
                 self._emergency = False
                 logger.warning(
