@@ -84,7 +84,6 @@ Builds:
             - 22 stalker
             - 24 gateway
             - 25 gas
-            - 26 stalker
 
     GateExpand:
         ConstantWorkerProductionTill: 44

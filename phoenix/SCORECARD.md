@@ -2,7 +2,7 @@
 
 > **Standing Rules:** Benchmark locally **only against downloadable AI Arena bots** with **`2400s` timeout** (+ pure-Python invariant unit tests and occasional online match requests; no weak sparring bots). Preserve one permanent snapshot row per iteration below.
 
-## 0. Iteration Snapshots (Iter 35 → Iter 54)
+## 0. Iteration Snapshots (Iter 35 → Iter 55)
 
 | Iter | PR / Commit | Unit Tests | Live Ladder (Comp 38) | Key Downloadable / Online Benchmarks | Headline Change |
 |---|---|---|---|---|---|
@@ -25,7 +25,8 @@
 | **51** | [#182](https://github.com/ferryzhou/sc2_bots/pull/182) (`a5ef907`) | `36/36` | **Div 4**, `1677` (`221` games) | **`VeTerran-revived` `3W–2L` across 5 maps** (`Pylon` W `13:05`, `Torches` W `11:14`, `Persephone` W `11:50`) | Scope `saving_for_expand` Robo pause to `<=3rd` Nexus (`225<=m<675`), Immortal #1 before Observer #1 vs armored rushes, `RoboticsBay` vs Bio+BC |
 | **52** | [#184](https://github.com/ferryzhou/sc2_bots/pull/184) (`c02d0a7`) | `37/37` | **Div 4**, `1677` | **`VeTerran-revived` `2W–1L`** (`Torches` **W `09:36`** `1.77x`, `Persephone` **W `13:20`** `83v0` wk); **`who` `2W–1L`** (`Pylon` W `08:20`, `Persephone` W `17:53` `6.35x`) | Fixed 1-frame `_commenced_attack` oscillation deadlock, no VoidRays into Terran Bio/Vikings before `FleetBeacon`, Chargelot-first comps |
 | **53** | [#191](https://github.com/ferryzhou/sc2_bots/pull/191) (`769e26e`) | `42/42` | *(offline goal)* | **`who` Protoss 2-Gate/Probe rush `4W–0L`** (`03:53–04:30`, `4.0x–4.5x`); **`who` Terran Pure Marine W `15:54` (`3.93x`)**; **`VeTerran-revived` `Pylon` W `11:37` (`82v0` wk, `8,950v450` army, `1.53x`)** | `_tech_slot_is_prod` fallback, `50g` Colossus/Tempest/FleetBeacon anti-starvation, 2-Gate no-gas + `_defend_early_worker_rush`, `_enemy_all_in` `07:30` cap, block expand in `_emergency`/proxy, Tempest range-10 hold & Immortal/BC balance |
-| **54** | *(this PR)* | **`43/43`** | *(offline goal)* | **`VeTerran-revived` `3W–1L` streak** (`Pylon` W `15:14`, `Torches` **W `09:55` `7.36x` trade `1` Tank kill**, `Persephone` W `12:21` `82v0` wk) | Tightened Terran `OneBaseDefense` to `rax >= 3`, broke 1-base `_enemy_all_in` Catch-22 after `04:30`, kept Colossus/Immortal active vs `4–6` Banshees (`< 24` air), exempted minor air harass from `_serious_home_threat`, synced Chargelots with Robo vs Sieged Tanks (`_maneuver_zealot`), reduced Archon `own_aa` weight (`4.0→1.5`) |
+| **54** | [#199](https://github.com/ferryzhou/sc2_bots/pull/199) (`d1a69dd`) | `43/43` | *(offline goal)* | **`VeTerran-revived` `3W–1L` streak** (`Pylon` W `15:14`, `Torches` **W `09:55` `7.36x` trade `1` Tank kill**, `Persephone` W `12:21` `82v0` wk) | Tightened Terran `OneBaseDefense` to `rax >= 3`, broke 1-base `_enemy_all_in` Catch-22 after `04:30`, kept Colossus/Immortal active vs `4–6` Banshees (`< 24` air), exempted minor air harass from `_serious_home_threat`, synced Chargelots with Robo vs Sieged Tanks (`_maneuver_zealot`) |
+| **55** | *(this PR)* | **`44/44`** | *(offline goal)* | **`VeTerran-revived` `Pylon` W `14:10` (`1.26x`) & W `15:11` (`81v0` wk, `9,450v0` army), `Torches` W `14:05` (`1.72x`, `82v0` wk)** | Accelerated Robo #1 (`165s`), Gateway floor (`w>=20`), 3rd Nexus (`04:30`), and fog-of-war proactive Colossus (`05:45` T / `05:30` Z/R); balanced `CHARGELOT_AA_COMP` (`55/45`), capped PvT Colossi at `3`, removed in-base Terran `OneBaseDefense` trap, added anti-Banshee `Phoenix` squad (`1` SG on 3 bases vs `3+` Banshees) |
 
 ---
 

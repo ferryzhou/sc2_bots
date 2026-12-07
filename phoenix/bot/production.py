@@ -253,10 +253,11 @@ class ProductionMixin:
         total = max(1, stalkers + zealots + immortals + colossi)
         armored_sup, light_sup = self._enemy_armored_light_supply()
         has_bay = bool(self.structures(UnitID.ROBOTICSBAY).ready)
+        col_cap = 3 if self.enemy_race == Race.Terran else 4
         need_col = (
             want_col
             and has_bay
-            and colossi < 6
+            and colossi < col_cap
             and colossi / total < comp[UnitID.COLOSSUS]["proportion"]
         )
         imm_prop = comp.get(UnitID.IMMORTAL, {}).get("proportion", 0.25)
@@ -344,9 +345,21 @@ class ProductionMixin:
         return (300, 200) if is_col else (275, 100)
 
     def _train_stargate_units(self, comp: dict[UnitID, dict]) -> tuple[int, int]:
-        """Train Tempests or Void Rays directly from idle Stargates."""
+        """Train Tempests, Void Rays, or anti-Banshee Phoenixes from idle Stargates."""
         idle_sgs = self.structures(UnitID.STARGATE).ready.idle
-        if UnitID.VOIDRAY not in comp or not idle_sgs:
+        if not idle_sgs:
+            self._stargate_save_since = 0.0
+            return (0, 0)
+        enemy_dict = self.mediator.get_enemy_army_dict
+        if UnitID.VOIDRAY not in comp:
+            enemy_banshees = len(enemy_dict[UnitID.BANSHEE])
+            phx_now = self._unit_total(UnitID.PHOENIX)
+            if enemy_banshees >= 2 and phx_now < min(6, enemy_banshees + 1):
+                if self.can_afford(UnitID.PHOENIX) and self.supply_left >= 2:
+                    idle_sgs.first.train(UnitID.PHOENIX)
+                    return (0, 0)
+                if phx_now < 3 and self.vespene >= 50 and self.supply_left >= 2:
+                    return (150, 100)
             self._stargate_save_since = 0.0
             return (0, 0)
         if (

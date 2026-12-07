@@ -117,15 +117,15 @@ class StrategyMixin:
         """Healthy target Nexus count based on clock, workers, enemy expansion, and army."""
         target = 2 if (self.time >= 160.0 or self.supply_workers >= 18) else 1
         safe_for_third = (
-            self._enemy_has_expanded or self.time >= 390.0 or army_supply >= 36.0
+            self._enemy_has_expanded or self.time >= 330.0 or army_supply >= 28.0
         )
         w = self.supply_workers
         if (
             safe_for_third
             and self._gate_total() >= 3
             and (
-                (self.time >= 285.0 and w >= 34 and army_supply >= 14.0)
-                or (self.time >= 330.0 and w >= 38 and army_supply >= 10.0)
+                (self.time >= 270.0 and w >= 32 and army_supply >= 12.0)
+                or (self.time >= 315.0 and w >= 36 and army_supply >= 8.0)
             )
         ):
             target = 3
@@ -175,10 +175,11 @@ class StrategyMixin:
 
         own_aa = (
             2.0 * self._unit_total(UnitID.STALKER)
+            + 3.0 * self._unit_total(UnitID.PHOENIX)
             + 4.0 * self._unit_total(UnitID.VOIDRAY)
             + 5.0 * self._unit_total(UnitID.TEMPEST)
             + 6.0 * self._unit_total(UnitID.CARRIER)
-            + 1.5 * self.units(UnitID.ARCHON).amount
+            + 4.0 * self.units(UnitID.ARCHON).amount
         )
         air_raiders = (
             len(enemy_dict[UnitID.BANSHEE])
@@ -273,14 +274,19 @@ class StrategyMixin:
             and (
                 (self.time >= 270.0 and light >= 4.0)
                 or (self.time >= 330.0 and armored >= 6.0)
+                or (self.time >= 345.0 and self._enemy_air_supply() < 12.0)
             )
         ):
             return True
         return (
-            self.enemy_race == Race.Zerg
+            self.enemy_race in (Race.Zerg, Race.Random)
             and self.time >= 310.0
             and len(self.townhalls) >= 3
-            and (light >= 5.0 or armored >= 8.0)
+            and (
+                light >= 5.0
+                or armored >= 8.0
+                or (self.time >= 330.0 and self._enemy_air_supply() < 12.0)
+            )
         )
 
     def _needs_capital_air_transition(

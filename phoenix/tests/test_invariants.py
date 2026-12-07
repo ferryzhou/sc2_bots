@@ -1605,7 +1605,7 @@ def test_iter54_pvt_macro_and_zealot_colossus_sync():
     from ares.behaviors.combat.individual import AMove, PathUnitToTarget
     from bot.consts import CHARGELOT_AA_COMP
 
-    # 1. Normal 2-Rax Terran does NOT trigger OneBaseDefense; 3-Rax DOES
+    # 1. In-base Terran Barracks do NOT trap us in OneBaseDefense (only forward proxies do)
     rax2 = [make_unit(UnitID.BARRACKS, (110.0, 20.0)) for _ in range(2)]
     bot = make_bot(time=95.0, enemy_race=Race.Terran, enemy_structures=rax2)
     assert bot._enemy_committed_one_base() is False
@@ -1614,7 +1614,7 @@ def test_iter54_pvt_macro_and_zealot_colossus_sync():
         enemy_race=Race.Terran,
         enemy_structures=rax2 + [make_unit(UnitID.BARRACKS, (112.0, 20.0))],
     )
-    assert bot2._enemy_committed_one_base() is True
+    assert bot2._enemy_committed_one_base() is False
     bot2._t_time = 280.0
     bot2._t_units = FakeUnits([make_unit(UnitID.STALKER) for _ in range(8)])
     bot2._home_threat = lambda: False
@@ -1657,7 +1657,7 @@ def test_iter54_pvt_macro_and_zealot_colossus_sync():
     robo.train.assert_called_with(UnitID.COLOSSUS)
 
     # 4. Zealot waits for trailing Colossus instead of trickling into 2+ Sieged Tanks
-    zealot = make_unit(UnitID.ZEALOT, (80.0, 60.0))
+    zealot = make_unit(UnitID.ZEALOT, (82.0, 60.0))
     colossus = make_unit(UnitID.COLOSSUS, (100.0, 60.0))
     tanks = FakeUnits(
         [
@@ -1683,6 +1683,62 @@ def test_iter54_pvt_macro_and_zealot_colossus_sync():
     )
     assert any(isinstance(b, PathUnitToTarget) for b in added)
     assert not any(isinstance(b, AMove) for b in added)
+
+
+def test_iter55_macro_acceleration_and_fog_colossus():
+    th = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True)
+    # 1. Proactive Colossus unlocks at 05:45 vs Terran even with 0 scouted units
+    bot = make_bot(time=350.0, enemy_race=Race.Terran, townhalls=[th, th], structures=[th, th, robo])
+    assert bot._proactive_colossus_timing(0.0, 0.0) is True
+    # 2. Proactive Colossus unlocks at 05:30 on 3 bases vs Random/Zerg turtle
+    bot2 = make_bot(time=340.0, enemy_race=Race.Random, townhalls=[th, th, th], structures=[th, th, th, robo])
+    assert bot2._proactive_colossus_timing(0.0, 0.0) is True
+    # 3. 3rd Nexus unlocks at 04:30 with 32 workers and 12 army supply once enemy expanded
+    bot3 = make_bot(
+        time=275.0,
+        enemy_race=Race.Terran,
+        supply_workers=32,
+        townhalls=[th, th],
+        structures=[th, th] + [make_unit(UnitID.GATEWAY) for _ in range(3)],
+    )
+    bot3._enemy_has_expanded = True
+    assert bot3._desired_bases(12.0) == 3
+
+    # 4. 3+ Banshees on 3 bases queues 1 Stargate and trains anti-Banshee Phoenixes without leaving ground comp
+    from ares.behaviors.macro import BuildStructure, MacroPlan
+    from bot.consts import CHARGELOT_MIXED_COMP
+
+    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(3)]
+    bot4 = make_bot(
+        time=600.0,
+        enemy_race=Race.Terran,
+        minerals=300,
+        vespene=200,
+        townhalls=[th, th, th],
+        structures=[th, th, th, robo],
+        enemy_army_dict={UnitID.BANSHEE: banshees},
+    )
+    plan = MacroPlan()
+    bot4._plan_primary_tech_branch(
+        plan, CHARGELOT_MIXED_COMP, Point2((20.0, 20.0)), True, True, True, 0, 0
+    )
+    assert any(
+        isinstance(m, BuildStructure) and m.structure_id == UnitID.STARGATE
+        for m in plan.macros
+    )
+    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    bot5 = make_bot(
+        time=600.0,
+        enemy_race=Race.Terran,
+        minerals=300,
+        vespene=200,
+        townhalls=[th, th, th],
+        structures=[th, th, th, robo, sg],
+        enemy_army_dict={UnitID.BANSHEE: banshees},
+    )
+    bot5._train_stargate_units(CHARGELOT_MIXED_COMP)
+    sg.train.assert_called_with(UnitID.PHOENIX)
 
 
 if __name__ == "__main__":

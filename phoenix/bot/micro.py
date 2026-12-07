@@ -230,7 +230,8 @@ class MicroMixin:
             if (
                 not caps
                 and not siege
-                and uid in (UnitID.STALKER, UnitID.VOIDRAY, UnitID.TEMPEST)
+                and uid
+                in (UnitID.STALKER, UnitID.VOIDRAY, UnitID.TEMPEST, UnitID.PHOENIX)
             )
             else []
         )
@@ -677,7 +678,7 @@ class MicroMixin:
         if lurker_blind:
             maneuver.add(KeepUnitSafe(unit=unit, grid=grid))
             return
-        if unit.distance_to(enemy_target) > 6.0 and (
+        if unit.distance_to(enemy_target) > 11.0 and (
             robo_allies := forces.of_type({UnitID.COLOSSUS, UnitID.IMMORTAL})
         ):
             sieged_near = sum(
@@ -689,7 +690,7 @@ class MicroMixin:
             front_robo = cy_closest_to(enemy_target.position, robo_allies)
             if (
                 sieged_near >= 2
-                and front_robo.distance_to(enemy_target) > 13.0
+                and front_robo.distance_to(enemy_target) > 16.0
                 and unit.distance_to(front_robo) > 8.0
                 and unit.distance_to(enemy_target) + 4.0
                 < front_robo.distance_to(enemy_target)
