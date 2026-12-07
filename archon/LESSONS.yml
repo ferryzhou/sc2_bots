@@ -730,6 +730,38 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l064_army_first_midgame_timing_discipline"
     status: codified
 
+  - id: L065
+    date: "2026-12-07"
+    source: "Sprint 5 PvT Forensics (MicroMachine & VeTerran: RoboticsBay built, 0 Colossi trained, tech_branches=3)"
+    layer: strategy
+    symptom: "Paid 200m/200g for RoboticsBay yet built 0 Colossi vs 31-60 Marines, and TemplarArchive sneaked in ahead of RoboticsBay creating 3 branches."
+    root_cause: "L058 anti-Banshee comp had 0% Colossus weight even when has_robo_bay was True, and pvt_block_templar allowed TemplarArchive before RoboBay started."
+    safeguards:
+      - "archon/bot/strategy.py (unconditionally commit PvT to RoboticsBay+Stargate and keep COLOSSUS>=0.20 in anti-Banshee comp once has_robo_bay)"
+      - "archon/tests/test_five_pillars.py::test_l065_l066_l067_pvt_colossus_phoenix_two_branch_and_proxy_air_unfreeze"
+    status: codified
+
+  - id: L066
+    date: "2026-12-07"
+    source: "Sprint 5 Game 5 (who proxy 7 VoidRays + 3 Shield Batteries: 20 Stalkers killed 0 VoidRays)"
+    layer: strategy
+    symptom: "0 Stargates built during 1-base proxy VoidRay defense."
+    root_cause: "freeze_gas_and_tech=sit.one_base_defense disabled tech reservation even against 1-base proxy air."
+    safeguards:
+      - "archon/bot/strategy.py::compute_plan (set freeze_gas_and_tech=False during 1-base proxy air)"
+      - "archon/tests/test_five_pillars.py::test_l065_l066_l067_pvt_colossus_phoenix_two_branch_and_proxy_air_unfreeze"
+    status: codified
+
+  - id: L067
+    date: "2026-12-07"
+    source: "Sprint 5 Game 6 (VeTerran 24:32 macro game with 16 Siege Tanks + Bio)"
+    layer: strategy
+    symptom: "FleetBeacon/Tempest never unlocked against 16-Tank Bio+Tank because long_range_siege share sat at 0.18-0.24."
+    root_cause: "mass_siege_mech required long_range_siege >= 0.25."
+    safeguards:
+      - "archon/bot/strategy.py (lower mass_siege_mech to long_range_siege>=0.16 on 3+ bases past t>=480s)"
+    status: codified
+
 
 
 
