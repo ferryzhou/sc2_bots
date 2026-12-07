@@ -601,7 +601,16 @@ class MicroMixin:
                     )
                 )
             return
-        if unit.type_id == UnitID.TEMPEST and in_range_unit and enemy_range == 0.0:
+        if unit.type_id == UnitID.TEMPEST and in_range_unit:
+            if (
+                0.0 < enemy_range <= own_range + 0.5
+                and unit.distance_to(enemy_target) < own_range - 0.5
+            ):
+                maneuver.add(
+                    StutterUnitBack(
+                        unit=unit, target=enemy_target, grid=air_grid
+                    )
+                )
             return
         if (
             in_range_unit

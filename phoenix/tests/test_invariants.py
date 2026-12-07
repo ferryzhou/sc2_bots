@@ -1802,21 +1802,24 @@ def test_iter56_phoenix_dispatch_robo_fallback_and_third_nexus() -> None:
 
 
 def test_iter57_pvt_charge_default_phoenix_colossus_balance() -> None:
-    """Iter 57: PvT defaults to Charge first even before scouting Tanks/Bio,
+    """Iter 57/58: PvT keeps Blink first vs Banshee/Cyclone openings,
     and after 2 anti-Banshee Phoenixes, Robo (Colossus/Immortal) trains ahead of Phoenix #3+."""
     from bot.consts import CHARGELOT_MIXED_COMP
 
     th = make_unit(UnitID.NEXUS, is_ready=True)
-    # 1. PvT with 2 bases and low air defaults to Charge even with empty enemy_army_dict
+    # 1. PvT with Banshee/Cyclone opening keeps Blink first
     bot1 = make_bot(
         time=300.0,
         enemy_race=Race.Terran,
         townhalls=[th, th],
-        enemy_army_dict={},
+        enemy_army_dict={
+            UnitID.BANSHEE: [make_unit(UnitID.BANSHEE, is_flying=True)],
+            UnitID.SIEGETANKSIEGED: [make_unit(UnitID.SIEGETANKSIEGED)],
+        },
     )
-    bot1._enemy_air_supply = lambda: 6.0
-    bot1._enemy_armored_light_supply = lambda: (0.0, 0.0)
-    assert bot1._next_twilight_upgrade() == UpgradeId.CHARGE
+    bot1._enemy_air_supply = lambda: 3.0
+    bot1._enemy_armored_light_supply = lambda: (3.0, 0.0)
+    assert bot1._next_twilight_upgrade() == UpgradeId.BLINKTECH
 
     # 2. Once 2 Phoenixes exist, Robo trains Colossus ahead of Phoenix #3
     robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
@@ -1859,6 +1862,30 @@ def test_iter57_pvt_charge_default_phoenix_colossus_balance() -> None:
     # 4. 0-supply Locusts must count as 1.5 effective supply each in home defense
     locusts = [make_unit(UnitID.LOCUSTMP) for _ in range(12)]
     assert bot3._effective_threat_supply(locusts) == 18.0
+
+
+def test_iter58_heavy_armored_immortal_priority() -> None:
+    """Iter 58: Against heavy armored mech (Thor+Marauder+Tank, armored >= 1.8x light),
+    Robo prioritizes Immortals ahead of Colossus #1 and skips the Archon gas-sink."""
+    from bot.consts import CHARGELOT_MIXED_COMP
+
+    th = make_unit(UnitID.NEXUS, is_ready=True)
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
+    stalkers = [make_unit(UnitID.STALKER) for _ in range(8)]
+    bot = make_bot(
+        time=420.0,
+        enemy_race=Race.Terran,
+        minerals=350,
+        vespene=225,
+        townhalls=[th, th, th],
+        structures=[th, th, th, robo, bay],
+        units=stalkers,
+    )
+    bot._enemy_air_supply = lambda: 4.0
+    bot._enemy_armored_light_supply = lambda: (36.0, 6.0)
+    bot._train_robo_units(CHARGELOT_MIXED_COMP)
+    robo.train.assert_called_with(UnitID.IMMORTAL)
 
 
 if __name__ == "__main__":

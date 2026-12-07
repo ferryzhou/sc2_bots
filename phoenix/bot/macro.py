@@ -662,13 +662,13 @@ class MacroMixin:
         """Queue TwilightCouncil -> 2nd/3rd RoboticsFacility -> TemplarArchives."""
         if (
             not need_expand
-            and self.time >= 260.0
+            and self.time >= 205.0
             and len(self.townhalls.ready) >= 2
             and bool(self.structures(UnitID.ROBOTICSFACILITY))
             and self._can_queue_unique(UnitID.TWILIGHTCOUNCIL)
             and not self._serious_home_threat()
-            and army_supply >= 10.0
-            and self.vespene >= 100
+            and army_supply >= 6.0
+            and self.vespene >= 75
         ):
             self._queue_structure(
                 macro_plan,
@@ -972,10 +972,19 @@ class MacroMixin:
             else dict(comp)
         )
         enemy_dict = self.mediator.get_enemy_army_dict
+        arm_g, light_g = self._enemy_armored_light_supply()
+        heavy_arm_no_bio = (
+            arm_g >= 12.0
+            and light_g < 10.0
+            and arm_g >= 2.2 * max(light_g, 1.0)
+            and len(enemy_dict[UnitID.MUTALISK]) < 5
+            and len(enemy_dict[UnitID.ARCHON]) < 2
+        )
         if (
             bool(self.structures(UnitID.TEMPLARARCHIVE).ready)
             and UnitID.VOIDRAY not in comp
             and not (obs_m or robo_u_m)
+            and not heavy_arm_no_bio
             and not (
                 len(enemy_dict[UnitID.CYCLONE]) >= 4
                 and len(enemy_dict[UnitID.MARINE]) < 12
