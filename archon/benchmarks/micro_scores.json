@@ -1017,8 +1017,69 @@
           "rounds": 3
         }
       }
+    },
+    "warp_prism": {
+      "composite_score": 63.73,
+      "scenarios": {
+        "warp_prism_immortal_vs_roaches": {
+          "score": 96.93,
+          "win_pct": 100.0,
+          "survival_pct": 87.7,
+          "hp_surv_pct": 60.5,
+          "killed_pct": 100.0,
+          "trade_ratio": 12.86,
+          "dps_uptime_pct": 98.2,
+          "timeout_pct": 0.0,
+          "avg_elapsed_s": 17.9,
+          "tier": "standard",
+          "enemy_ai": "focus_fire",
+          "rounds": 3
+        },
+        "warp_prism_archon_vs_zerglings_hydras": {
+          "score": 13.87,
+          "win_pct": 0.0,
+          "survival_pct": 15.6,
+          "hp_surv_pct": 10.9,
+          "killed_pct": 39.9,
+          "trade_ratio": 0.45,
+          "dps_uptime_pct": 96.6,
+          "timeout_pct": 0.0,
+          "avg_elapsed_s": 16.2,
+          "tier": "hard",
+          "enemy_ai": "focus_fire",
+          "rounds": 3
+        },
+        "warp_prism_immortal_vs_stalkers": {
+          "score": 97.76,
+          "win_pct": 100.0,
+          "survival_pct": 91.0,
+          "hp_surv_pct": 38.3,
+          "killed_pct": 100.0,
+          "trade_ratio": 20.0,
+          "dps_uptime_pct": 96.2,
+          "timeout_pct": 0.0,
+          "avg_elapsed_s": 20.0,
+          "tier": "hard",
+          "enemy_ai": "snipe_support",
+          "rounds": 3
+        },
+        "warp_prism_immortal_vs_roach_ravager_elite": {
+          "score": 46.34,
+          "win_pct": 33.3,
+          "survival_pct": 46.1,
+          "hp_surv_pct": 17.1,
+          "killed_pct": 72.5,
+          "trade_ratio": 11.97,
+          "dps_uptime_pct": 89.5,
+          "timeout_pct": 0.0,
+          "avg_elapsed_s": 28.2,
+          "tier": "elite",
+          "enemy_ai": "smart",
+          "rounds": 3
+        }
+      }
     }
   },
-  "updated_at": "2026-12-07T05:41:00.450911+00:00",
+  "updated_at": "2026-12-07T15:45:52.798296+00:00",
   "map": "PylonAIE_v4"
 }

@@ -51,6 +51,7 @@ BACKLINE_TYPES = {
     UnitID.DISRUPTOR,
     UnitID.HIGHTEMPLAR,
     UnitID.SENTRY,
+    UnitID.WARPPRISM,
     UnitID.OBSERVER,
     UnitID.MEDIVAC,
     UnitID.RAVEN,
@@ -383,7 +384,13 @@ class MicroArenaBot(BotAI):
             all_enemies = e_units + e_structs
             elapsed = self.time - self._round_start_time
 
-            our_combat = [u for u in ours if self._is_combat_unit(u) or u.type_id == UnitID.OBSERVER]
+            our_combat = [
+                u
+                for u in ours
+                if self._is_combat_unit(u)
+                or u.type_id == UnitID.OBSERVER
+                or (u.type_id == UnitID.WARPPRISM and getattr(u, "cargo_used", 0) > 0)
+            ]
 
             done = (
                 len(our_combat) == 0
