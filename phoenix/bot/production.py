@@ -196,7 +196,9 @@ class ProductionMixin:
             max_imm = 6
         elif armored_ground >= 6.0:
             max_imm = 4
-        elif air_sup < 8.0 and not emerg_stargate:
+        elif armored_ground >= 3.0 and air_sup < 16.0 and not emerg_stargate:
+            max_imm = 3
+        elif air_sup < 16.0 and not emerg_stargate:
             max_imm = 2
         else:
             max_imm = 0
@@ -351,15 +353,19 @@ class ProductionMixin:
             self._stargate_save_since = 0.0
             return (0, 0)
         enemy_dict = self.mediator.get_enemy_army_dict
+        enemy_banshees = len(enemy_dict[UnitID.BANSHEE])
+        phx_now = self._unit_total(UnitID.PHOENIX)
+        if (
+            enemy_banshees >= 2
+            and not self._seen_capital_air
+            and phx_now < min(6, enemy_banshees + 1)
+        ):
+            if self.can_afford(UnitID.PHOENIX) and self.supply_left >= 2:
+                idle_sgs.first.train(UnitID.PHOENIX)
+                return (0, 0)
+            if phx_now < 4 and self.vespene >= 50 and self.supply_left >= 2:
+                return (150, 100)
         if UnitID.VOIDRAY not in comp:
-            enemy_banshees = len(enemy_dict[UnitID.BANSHEE])
-            phx_now = self._unit_total(UnitID.PHOENIX)
-            if enemy_banshees >= 2 and phx_now < min(6, enemy_banshees + 1):
-                if self.can_afford(UnitID.PHOENIX) and self.supply_left >= 2:
-                    idle_sgs.first.train(UnitID.PHOENIX)
-                    return (0, 0)
-                if phx_now < 3 and self.vespene >= 50 and self.supply_left >= 2:
-                    return (150, 100)
             self._stargate_save_since = 0.0
             return (0, 0)
         if (
@@ -481,10 +487,26 @@ class ProductionMixin:
                     (0, 0) if (obs_m or sg_u_m) else self._train_robo_units(comp)
                 )
         else:
-            robo_u_m, robo_u_g = (
-                (0, 0) if obs_m else self._train_robo_units(comp)
+            enemy_banshees = len(
+                self.mediator.get_enemy_army_dict[UnitID.BANSHEE]
             )
-            sg_u_m, sg_u_g = (0, 0)
+            if (
+                enemy_banshees >= 2
+                and self._unit_total(UnitID.PHOENIX)
+                < min(6, enemy_banshees + 1)
+                and bool(self.structures(UnitID.STARGATE).ready.idle)
+            ):
+                sg_u_m, sg_u_g = (
+                    (0, 0) if obs_m else self._train_stargate_units(comp)
+                )
+                robo_u_m, robo_u_g = (
+                    (0, 0) if (obs_m or sg_u_m) else self._train_robo_units(comp)
+                )
+            else:
+                robo_u_m, robo_u_g = (
+                    (0, 0) if obs_m else self._train_robo_units(comp)
+                )
+                sg_u_m, sg_u_g = (0, 0)
         if not (obs_m or robo_u_m or sg_u_m):
             self._train_observers(urgent_only=False)
         return obs_m, obs_g, robo_u_m, robo_u_g, sg_u_m, sg_u_g
@@ -640,10 +662,10 @@ class ProductionMixin:
         prefer_charge = (
             len(self.townhalls) >= 2
             and air_sup < 12.0
-            and tank_cnt == 0
             and (
-                len(enemy_army[UnitID.MARAUDER]) >= 3
-                or bio_cnt >= 12
+                tank_cnt >= 1
+                or len(enemy_army[UnitID.MARAUDER]) >= 2
+                or bio_cnt >= 10
                 or pvp_ground
             )
         )
