@@ -104,10 +104,7 @@ class IntelMixin:
             or (self.time < 210.0 and enemy_rush_workers >= 4)
         ):
             return True
-        rax = self.enemy_structures.of_type(
-            {UnitID.BARRACKS, UnitID.BARRACKSFLYING}
-        ).amount
-        return rax >= 3
+        return False
 
     def _enemy_proxy_aggression(self) -> bool:
         """Forward proxy structure tell near our start location."""

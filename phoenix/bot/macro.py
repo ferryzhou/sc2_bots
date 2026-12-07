@@ -566,7 +566,13 @@ class MacroMixin:
             )
             if can_pause and self.vespene >= 50:
                 reserve_m, reserve_g = max(reserve_m, 175), max(reserve_g, 100)
-        elif UnitID.VOIDRAY in comp and self._can_queue_unique(UnitID.STARGATE):
+        elif (
+            UnitID.VOIDRAY in comp
+            or (
+                len(self.mediator.get_enemy_army_dict[UnitID.BANSHEE]) >= 3
+                and len(self.townhalls) >= 3
+            )
+        ) and self._can_queue_unique(UnitID.STARGATE):
             self._queue_structure(
                 macro_plan,
                 prod_base,
@@ -760,15 +766,11 @@ class MacroMixin:
     ) -> tuple[int, int]:
         """Coordinate expansion reservation, tech structures, and Twilight/Forge reserves."""
         can_pause = not self._serious_home_threat() or army_supply >= 20.0
-        robo_t = (
-            190.0
-            if self.enemy_race in (Race.Terran, Race.Protoss, Race.Random)
-            else 240.0
-        )
+        robo_t = 165.0
         macro_robo_ready = (
-            len(self.townhalls.ready) >= 2
+            len(self.townhalls) >= 2
             and self.time >= robo_t
-            and self.supply_workers >= 22
+            and self.supply_workers >= 20
             and self.vespene >= 100
             and self._enemy_air_supply() < 8.0
         )
@@ -800,10 +802,10 @@ class MacroMixin:
         if need_expand and not urgent_tech:
             reserve_m = max(reserve_m, 400)
 
-        if self._unexpanded_two_base_hold and not self._need_detection:
+        if self._unexpanded_two_base_hold and not self._need_detection and has_robo:
             min_army = 12.0
         elif macro_robo_ready and not has_robo:
-            min_army = 4.0
+            min_army = 2.0
         else:
             min_army = 6.0
         if (
@@ -879,20 +881,20 @@ class MacroMixin:
         _, pend_gates, total_gates = self._gate_counts()
         min_gates = 0
         if (
-            len(self.townhalls.ready) >= 2
+            len(self.townhalls) >= 2
             and self.structures(UnitID.CYBERNETICSCORE).ready
             and not self._all_in_read
         ):
             w, r_ths = self.supply_workers, len(self.townhalls.ready)
             if w >= 66 and r_ths >= 4:
-                min_gates = 10
-            elif w >= 52 and r_ths >= 3:
-                min_gates = 8
-            elif w >= 38:
-                min_gates = 6
-            elif w >= 29:
-                min_gates = 4
-            elif w >= 24:
+                min_gates = 11
+            elif w >= 54 and r_ths >= 3:
+                min_gates = 9
+            elif w >= 40:
+                min_gates = 7
+            elif w >= 28:
+                min_gates = 5
+            elif w >= 20:
                 min_gates = 3
             if two_base_hold:
                 min_gates = max(min_gates, 6 if w >= 33 else (5 if w >= 27 else 0))
