@@ -699,6 +699,41 @@ class FivePillarTests(unittest.TestCase):
         self.assertFalse(plan.want_robo_bay)
         self.assertLessEqual(plan.target_workers, 44)
 
+    def test_l065_l066_l067_pvt_colossus_phoenix_two_branch_and_proxy_air_unfreeze(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        # 1. L065: With RoboBay already built vs Banshees+Marines, Colossus weight stays >=0.18 and TemplarArchive blocked
+        snap_pvt = MacroSnapshot(
+            time=450.0, minerals=200, vespene=450, supply_used=96, supply_cap=110, supply_left=14,
+            workers=52, bases=3, pending_bases=0, gateways=6, robos=1, stargates=1, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=False,
+            army_value=1800.0, army_supply=36.0, opening_complete=True,
+        )
+        intel_pvt = EnemyRead(
+            race="Terran", seen_bases=3, seen_bio=True, seen_cloak_or_burrow=True, seen_air_combat=True,
+            seen_siege_tanks=True,
+            threat=ThreatProfile(light_ground=0.45, light_air=0.20, long_range_siege=0.20, armored_ground=0.15),
+        )
+        p_pvt = compute_plan(snap_pvt, intel_pvt)
+        self.assertFalse(p_pvt.want_templar_archive)
+        self.assertGreaterEqual(p_pvt.composition.get(UnitID.COLOSSUS, 0.0), 0.15)
+
+        # 2. L066: 1-base proxy VoidRay+Battery unfreezes gas/tech so Stargate #1 builds immediately
+        snap_proxy = MacroSnapshot(
+            time=220.0, minerals=160, vespene=160, supply_used=34, supply_cap=42, supply_left=8,
+            workers=22, bases=1, pending_bases=0, gateways=3, robos=0, stargates=0, forges=0,
+            has_cyber=True, has_twilight=False, has_robo_bay=False, has_templar=False,
+            army_value=600.0, army_supply=10.0, opening_complete=True,
+        )
+        p_proxy = compute_plan(
+            snap_proxy,
+            EnemyRead(race="Protoss", seen_bases=1, seen_one_base_allin=True, seen_air_combat=True, home_threat_value=500.0),
+        )
+        self.assertFalse(p_proxy.freeze_gas_and_tech)
+        self.assertEqual(p_proxy.target_stargates, 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

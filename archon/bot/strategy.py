@@ -235,8 +235,9 @@ def _plan_production_facilities(
     mass_siege_mech = (
         intel.race == "Terran"
         and intel.seen_siege_tanks
-        and intel.threat.long_range_siege >= 0.25
+        and intel.threat.long_range_siege >= 0.16
         and total_bases >= 3
+        and t >= 480.0
         and not snap.has_templar
     )
     cloaked_air_threat = intel.race == "Terran" and intel.seen_cloak_or_burrow and intel.seen_air_combat
@@ -264,8 +265,9 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
     mass_siege_mech = (
         intel.race == "Terran"
         and intel.seen_siege_tanks
-        and intel.threat.long_range_siege >= 0.25
+        and intel.threat.long_range_siege >= 0.16
         and total_bases >= 3
+        and t >= 480.0
         and not snap.has_templar
     )
     want_fleet_beacon = (
@@ -277,9 +279,9 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
         and (t >= 260.0 or (total_bases >= 2 and snap.gateways >= 4))
     )
     active_branches = int(snap.has_robo_bay) + int(snap.has_templar) + int(snap.stargates >= 1)
-    # L056: In PvT, reserve branch #2 for Stargate/Tempest once RoboticsBay or Stargate is open
-    # so we never split into 3 tech branches (RoboticsBay + Stargate + TemplarArchive).
-    pvt_block_templar = intel.race == "Terran" and (snap.has_robo_bay or snap.stargates >= 1 or intel.seen_air_combat)
+    # L056/L065: In PvT, commit to RoboticsBay + Stargate (Colossus/Immortal + Phoenix/Tempest) so
+    # TemplarArchive never sneaks in ahead of RoboticsBay and triggers 3 tech branches.
+    pvt_block_templar = intel.race == "Terran"
     want_templar_archive = (
         (not sit.one_base_defense)
         and (not sit.skytoss_needed)
@@ -485,7 +487,9 @@ def _base_composition(
     has_colossus = want_robo_bay and snap.has_robo_bay
     if intel.race == "Terran":
         if intel.seen_cloak_or_burrow and intel.seen_air_combat and intel.threat.light_air >= 0.15 and snap.fleet_beacons == 0:
-            # L058 (who 17 Banshees / MicroMachine 7-8 Banshees): Pump Phoenix + Blink Stalker to erase Banshees
+            # L058/L065: Pump Phoenix + Blink Stalker (+ Colossus if RoboBay already built vs Marines!)
+            if snap.has_robo_bay:
+                return {UnitID.STALKER: 0.34, UnitID.PHOENIX: 0.26, UnitID.COLOSSUS: 0.24, UnitID.IMMORTAL: 0.08, UnitID.ZEALOT: 0.08}
             return {UnitID.STALKER: 0.45, UnitID.PHOENIX: 0.35, UnitID.IMMORTAL: 0.10, UnitID.ZEALOT: 0.10}
         if intel.seen_siege_tanks and snap.fleet_beacons > 0:
             # L056/L062: On 3+ bases with FleetBeacon, Tempest + Blink Stalker breaks Tank lines
@@ -713,7 +717,7 @@ def compute_plan(
         want_fleet_beacon=tech.want_fleet_beacon,
         want_templar_archive=tech.want_templar_archive,
         shield_batteries_target=tech.shield_batteries_target,
-        freeze_gas_and_tech=sit.one_base_defense,
+        freeze_gas_and_tech=sit.one_base_defense and not (intel.seen_air_combat or sit.mass_air or sit.air_threat_high),
         plan_id=plan_id,
         milestones=milestones,
         win_prob_estimate=win_prob,
