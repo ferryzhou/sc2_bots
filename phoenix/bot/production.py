@@ -255,7 +255,13 @@ class ProductionMixin:
         total = max(1, stalkers + zealots + immortals + colossi)
         armored_sup, light_sup = self._enemy_armored_light_supply()
         has_bay = bool(self.structures(UnitID.ROBOTICSBAY).ready)
-        col_cap = 3 if self.enemy_race == Race.Terran else 4
+        heavy_armored = (
+            armored_sup >= 2.2 * max(light_sup, 1.0) and light_sup < 10.0
+        )
+        if heavy_armored:
+            col_cap = 1
+        else:
+            col_cap = 3 if self.enemy_race == Race.Terran else 4
         need_col = (
             want_col
             and has_bay
@@ -269,13 +275,15 @@ class ProductionMixin:
                 or (want_col and not has_bay)
                 or (armored_sup >= 12.0 and self._enemy_air_supply() < 24.0)
             )
-            and immortals < (8 if want_imm else 6)
-            and (immortals < 4 or immortals / total < imm_prop)
+            and immortals < (8 if (want_imm or heavy_armored) else 6)
+            and (immortals < (6 if heavy_armored else 4) or immortals / total < imm_prop)
         )
 
         target_unit: Optional[UnitID] = None
         if need_col and need_imm:
-            if light_sup >= LIGHT_TRIGGER and colossi < 2:
+            if heavy_armored and immortals < max(4, colossi + 4):
+                target_unit = UnitID.IMMORTAL
+            elif light_sup >= LIGHT_TRIGGER and colossi < 2:
                 target_unit = UnitID.COLOSSUS
             elif (
                 armored_sup >= 1.5 * max(light_sup, 1.0)
@@ -295,14 +303,14 @@ class ProductionMixin:
                 )
         elif need_col or (
             has_bay
-            and colossi < 3
+            and colossi < col_cap
             and (immortals >= 3 or light_sup >= LIGHT_TRIGGER)
             and self._enemy_air_supply() < 24.0
         ) or (
             want_imm
             and has_bay
             and immortals >= 2
-            and colossi < 2
+            and colossi < min(2, col_cap)
             and light_sup >= LIGHT_TRIGGER
         ):
             target_unit = UnitID.COLOSSUS
@@ -664,13 +672,15 @@ class ProductionMixin:
             or len(enemy_army[UnitID.ZEALOT]) >= 4
         )
         air_sup = self._enemy_air_supply()
+        enemy_banshees = len(enemy_army[UnitID.BANSHEE])
+        enemy_cyclones = len(enemy_army[UnitID.CYCLONE])
         prefer_charge = (
             len(self.townhalls) >= 2
             and air_sup < 12.0
-            and not (len(enemy_army[UnitID.CYCLONE]) >= 3 and tank_cnt == 0)
+            and enemy_banshees == 0
+            and enemy_cyclones == 0
             and (
-                self.enemy_race == Race.Terran
-                or tank_cnt >= 1
+                tank_cnt >= 1
                 or len(enemy_army[UnitID.MARAUDER]) >= 2
                 or bio_cnt >= 10
                 or pvp_ground

@@ -156,9 +156,14 @@ class PhoenixBot(
             and not self._enemy_has_expanded
             and not (
                 self.time >= 210.0
-                and self._army_supply() >= 8.0
                 and not self._home_threat()
-                and not self._enemy_proxy_aggression()
+                and (
+                    self._army_supply() >= 14.0
+                    or (
+                        self._army_supply() >= 8.0
+                        and not self._enemy_proxy_aggression()
+                    )
+                )
             )
         )
         if self._defense_opening:
