@@ -26,8 +26,10 @@ from bot.skills.base import (
 )
 from bot.types import SkillContext
 
+import math
+
 FF_CAST_RANGE = 9.0
-FF_OVERLAP_DIST = 2.6
+FF_OVERLAP_DIST = 2.25
 GS_RADIUS = 4.5
 
 FF_TARGET_WEIGHT: dict[UnitID, float] = {
@@ -49,7 +51,7 @@ def _pick_forcefield_point(
     active_ffs: list[Point2],
     army_center: Point2,
 ) -> Point2 | None:
-    """Place a Force Field just in front of an advancing non-massive ground swarm."""
+    """Build a contiguous perpendicular Force Field wall across the approaching ground swarm."""
     # Force Fields are shattered instantly by Massive units (Ultralisk, Archon, Thor, Colossus)
     if any(not e.is_flying and getattr(e, "is_massive", False) and unit.distance_to(e) <= 10.0 for e in enemies):
         return None
@@ -61,41 +63,50 @@ def _pick_forcefield_point(
         and not e.is_structure
         and not getattr(e, "is_massive", False)
         and e.ground_range <= 4.5
-        and unit.distance_to(e) <= FF_CAST_RANGE + 1.0
-        and e.distance_to(army_center) <= 8.5
+        and unit.distance_to(e) <= FF_CAST_RANGE + 1.5
+        and e.distance_to(army_center) <= 9.5
     ]
     if len(swarm_candidates) < 2:
         return None
 
-    best_pt: Point2 | None = None
-    best_score = -1e9
-    for anchor in swarm_candidates:
-        cluster = [o for o in swarm_candidates if o.position.distance_to(anchor.position) <= 2.3]
-        w_sum = sum(FF_TARGET_WEIGHT.get(o.type_id, 1.0) for o in cluster)
-        if w_sum < 2.4:
-            continue
+    # Anchor on the closest threatening melee/short-range cluster to our army
+    swarm_candidates.sort(key=lambda e: e.distance_to(army_center))
+    front_group = swarm_candidates[: min(8, len(swarm_candidates))]
+    w_sum = sum(FF_TARGET_WEIGHT.get(o.type_id, 1.0) for o in front_group)
+    if w_sum < 2.2:
+        return None
 
-        cx = sum(o.position.x for o in cluster) / len(cluster)
-        cy = sum(o.position.y for o in cluster) / len(cluster)
-        cluster_pt = Point2((cx, cy))
-        # Place 0.9 tiles toward our army so the Force Field walls off the approaching swarm
-        ff_pt = cluster_pt.towards(army_center, 0.9)
+    sx = sum(o.position.x for o in front_group) / len(front_group)
+    sy = sum(o.position.y for o in front_group) / len(front_group)
+    swarm_center = Point2((sx, sy))
 
-        if unit.distance_to(ff_pt) > FF_CAST_RANGE + 0.5:
-            continue
-        if any(ff_pt.distance_to(f) <= FF_OVERLAP_DIST for f in active_ffs):
-            continue
-        # Avoid trapping our own melee units inside the Force Field
-        if any(not a.is_flying and a.distance_to(ff_pt) < 1.35 for a in allies):
-            continue
+    dx = swarm_center.x - army_center.x
+    dy = swarm_center.y - army_center.y
+    mag = math.hypot(dx, dy)
+    if mag < 0.5:
+        return None
+    ux, uy = dx / mag, dy / mag
+    px, py = -uy, ux
 
-        # Prefer blocking the closest threatening clump to our army
-        score = w_sum * 10.0 - 2.0 * ff_pt.distance_to(army_center)
-        if score > best_score:
-            best_score = score
-            best_pt = ff_pt
+    # Wall sits 1.2 tiles in front of the swarm center toward our army, spanning 3 perpendicular slots
+    wall_dist = max(2.2, min(mag - 1.0, mag * 0.65))
+    wall_cx = army_center.x + ux * wall_dist
+    wall_cy = army_center.y + uy * wall_dist
 
-    return best_pt
+    for lateral in (0.0, 2.65, -2.65, 5.2, -5.2):
+        cand = Point2((wall_cx + px * lateral, wall_cy + py * lateral))
+        if unit.distance_to(cand) > FF_CAST_RANGE + 0.4:
+            continue
+        if any(cand.distance_to(f) <= FF_OVERLAP_DIST for f in active_ffs):
+            continue
+        if any(not a.is_flying and a.distance_to(cand) < 1.3 for a in allies):
+            continue
+        # Only place lateral wing Force Fields if enemies are actually near that wing
+        if lateral != 0.0 and not any(e.distance_to(cand) <= 3.8 for e in swarm_candidates):
+            continue
+        return cand
+
+    return None
 
 
 class SentrySkill(UnitSkill):

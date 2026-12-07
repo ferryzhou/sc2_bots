@@ -48,6 +48,7 @@ FRONTLINE_TYPES = {
 }
 BACKLINE_TYPES = {
     UnitID.COLOSSUS,
+    UnitID.DISRUPTOR,
     UnitID.HIGHTEMPLAR,
     UnitID.SENTRY,
     UnitID.OBSERVER,
@@ -238,7 +239,7 @@ class MicroArenaBot(BotAI):
     def _round_ours(self):
         live = self._all_non_base_our_units()
         for u in live:
-            if u.type_id == UnitID.ARCHON and u.tag not in self._round_our_tags:
+            if u.type_id in (UnitID.ARCHON, UnitID.DISRUPTORPHASED) and u.tag not in self._round_our_tags:
                 self._round_our_tags.add(u.tag)
         return [u for u in live if u.tag in self._round_our_tags]
 

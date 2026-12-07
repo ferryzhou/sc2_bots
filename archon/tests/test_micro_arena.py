@@ -525,6 +525,79 @@ class MicroArenaHarnessTests(unittest.TestCase):
         self.assertEqual(casts_1[0][0], AbilityId.GUARDIANSHIELD_GUARDIANSHIELD)
         self.assertEqual(casts_2[0][0], AbilityId.FORCEFIELD_FORCEFIELD)
 
+    def test_disruptor_staggered_nova_and_friendly_fire_safe_orb_steering(self):
+        from sc2.ids.ability_id import AbilityId
+        from bot.skills.disruptor import DisruptorSkill
+        from bot.types import Posture, SkillContext
+
+        class _CallableDisruptor:
+            def __init__(self, uid, x: float, y: float, tag: int, sink: list):
+                self._u = _fake_unit(uid, x, y, hp=100.0, hp_max=100.0, shield=100.0, shield_max=100.0, ground_range=0.0)
+                self._u.tag = tag
+                self._u.is_flying = False
+                self._u.move = lambda pt: sink.append(("move", pt))
+                self._sink = sink
+
+            def __getattr__(self, name):
+                return getattr(self._u, name)
+
+            def __call__(self, ability, target=None):
+                self._sink.append((ability, target))
+
+        c1: list = []
+        c2: list = []
+        orb_moves: list = []
+        d1 = _CallableDisruptor(UnitID.DISRUPTOR, 20.0, 20.0, 1, c1)
+        d2 = _CallableDisruptor(UnitID.DISRUPTOR, 20.0, 21.5, 2, c2)
+        orb = _CallableDisruptor(UnitID.DISRUPTORPHASED, 24.0, 20.0, 3, orb_moves)
+        ally_stalker = _fake_unit(UnitID.STALKER, 25.0, 20.0, hp=80.0, hp_max=80.0, shield=80.0, shield_max=80.0)
+        ally_stalker.tag = 4
+        ally_stalker.is_flying = False
+
+        # Enemy clump 1 is hugging our Stalker (unsafe friendly fire); clump 2 at (28, 20) is safe
+        e_unsafe = _fake_unit(UnitID.MARAUDER, 25.3, 20.0, hp=125.0, hp_max=125.0, ground_range=6.0)
+        e_unsafe.tag = 10
+        e_unsafe.is_flying = False
+        e_unsafe.is_structure = False
+        e_unsafe.can_attack = True
+
+        e_safe1 = _fake_unit(UnitID.MARAUDER, 28.0, 20.0, hp=125.0, hp_max=125.0, ground_range=6.0)
+        e_safe1.tag = 11
+        e_safe1.is_flying = False
+        e_safe1.is_structure = False
+        e_safe1.can_attack = True
+
+        e_safe2 = _fake_unit(UnitID.MARAUDER, 28.3, 20.4, hp=125.0, hp_max=125.0, ground_range=6.0)
+        e_safe2.tag = 12
+        e_safe2.is_flying = False
+        e_safe2.is_structure = False
+        e_safe2.can_attack = True
+
+        fake_bot = SimpleNamespace(
+            time=10.0,
+            state=SimpleNamespace(effects=[]),
+            in_pathing_grid=lambda _pt: True,
+        )
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=[d1, d2, orb],
+            allies=[d1, d2, orb, ally_stalker],
+            enemies=[e_unsafe, e_safe1, e_safe2],
+            target=Point2((28.0, 20.0)),
+            retreat_point=Point2((12.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        DisruptorSkill().execute(ctx)
+        # Orb steers to safe clump at ~28.15 (far from ally_stalker at 25.0)
+        self.assertEqual(orb_moves[0][0], "move")
+        self.assertGreater(orb_moves[0][1].distance_to(ally_stalker.position), 1.95)
+        # Disruptor 1 fires Nova; Disruptor 2 staggers (does NOT fire simultaneously)
+        self.assertEqual(c1[0][0], AbilityId.EFFECT_PURIFICATIONNOVA)
+        self.assertFalse(any(a[0] == AbilityId.EFFECT_PURIFICATIONNOVA for a in c2))
+
 
 if __name__ == "__main__":
     unittest.main()
