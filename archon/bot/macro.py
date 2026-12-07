@@ -336,6 +336,30 @@ class MacroExecutor:
         nexuses = [n for n in bot.townhalls.ready if n.energy >= 50]
         if not nexuses:
             return
+
+        # L071: Cast Battery Overcharge on an active Shield Battery under fire (massive defensive boost
+        # vs MicroMachine/VeTerran timing pushes & who proxy VoidRay/Ling all-ins).
+        ready_batteries = list(bot.structures(UnitID.SHIELDBATTERY).ready)
+        if ready_batteries and bot.enemy_units:
+            for bat in ready_batteries:
+                if not any(e.distance_to(bat) <= 14.0 for e in bot.enemy_units):
+                    continue
+                hurt_ally = any(
+                    u.distance_to(bat) <= 8.0 and u.shield_percentage < 0.85
+                    for u in bot.units
+                )
+                if not hurt_ally:
+                    continue
+                caster = next((n for n in nexuses if n.distance_to(bat) <= 14.0), None)
+                if caster is not None:
+                    caster(AbilityId.BATTERYOVERCHARGE_BATTERYOVERCHARGE, bat)
+                    nexuses = [n for n in nexuses if n.tag != caster.tag]
+                    break
+
+        # Keep 1 Nexus at >=50 energy during active defense when we have Shield Batteries
+        if plan.posture == Posture.DEFEND and ready_batteries and len(nexuses) == 1 and nexuses[0].energy < 100:
+            return
+
         if plan.want_fleet_beacon:
             chrono_order = (
                 UnitID.CYBERNETICSCORE,

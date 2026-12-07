@@ -514,13 +514,6 @@ class CombatCoordinator:
         ]
 
         for unit_type, group in by_type.items():
-            # L069: When BattleEval aborts an unwinnable push, actually disengage ranged/main units
-            # instead of passing all enemies to UnitSkills and fighting to the death.
-            if battle_retreat and unit_type not in NON_COMBAT_ARMY:
-                for u in group:
-                    u.move(retreat_point)
-                continue
-
             # L068: Peel Phoenixes onto flying base harassers (e.g. Banshees) when main objective is elsewhere
             if unit_type == UnitID.PHOENIX and air_near_base and not self._staging_for_siege:
                 far_air = [e for e in air_near_base if e.position.distance_to(target) > 12.0]
