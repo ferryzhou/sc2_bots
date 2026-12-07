@@ -1,0 +1,45 @@
+skill: carrier
+scenarios:
+  - name: carrier_vs_hydralisks
+    # Core SkyToss Carrier strength: Interceptor leash kiting shreds ground anti-air
+    our_units: { CARRIER: 3 }
+    enemy_units: { HYDRALISK: 10 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: carrier_vs_vikings
+    # Hard air superiority: leash kite & pull wounded Carriers against 9-range Vikings
+    our_units: { CARRIER: 4 }
+    enemy_units: { VIKINGFIGHTER: 8 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: carrier_vs_stalkers
+    # Hard ground-AA kiting: keep Carriers at 10-12 leash range while Interceptors clear Blink Stalkers
+    our_units: { CARRIER: 3 }
+    enemy_units: { STALKER: 10 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: carrier_vs_corruptor_swarm_elite
+    # Elite anti-massive air test: 4 Carriers vs 9 focus-firing Corruptors
+    our_units: { CARRIER: 4 }
+    enemy_units: { CORRUPTOR: 9 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
