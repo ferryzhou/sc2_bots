@@ -1,0 +1,45 @@
+skill: disruptor
+scenarios:
+  - name: disruptor_vs_terran_bio
+    # Core Purification Nova strength: stagger Novas to delete Stim Marauder/Marine balls
+    our_units: { DISRUPTOR: 2, STALKER: 6 }
+    enemy_units: { MARINE: 14, MARAUDER: 4, MEDIVAC: 2 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: disruptor_vs_roach_ravager
+    # Hard anti-clump Nova test vs Roach + Ravager (Corrosive Bile dodging + Nova steering)
+    our_units: { DISRUPTOR: 2, STALKER: 6 }
+    enemy_units: { ROACH: 8, RAVAGER: 3 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: disruptor_vs_stalker_mirror
+    # Hard PvP Blink Stalker + Disruptor shootout (avoid friendly fire while punishing Stalker clumps)
+    our_units: { DISRUPTOR: 2, STALKER: 6 }
+    enemy_units: { STALKER: 9 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: disruptor_vs_hydra_lurker_elite
+    # Elite siege-breaking test: Purification Novas delete burrowed Lurkers & Hydralisks
+    our_units: { DISRUPTOR: 3, STALKER: 6, OBSERVER: 1 }
+    enemy_units: { LURKERMP: 3, HYDRALISK: 8 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
