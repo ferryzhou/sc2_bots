@@ -1888,6 +1888,39 @@ def test_iter58_heavy_armored_immortal_priority() -> None:
     robo.train.assert_called_with(UnitID.IMMORTAL)
 
 
+def test_iter59_fallback_colossus_and_bc_sg_trigger() -> None:
+    """Iter 59: Fallback Colossus reserves at 50g (not 120g) and 1st Battlecruiser
+    triggers capital-air transition immediately when a Stargate is already ready."""
+    from bot.consts import ARMY_COMP
+
+    th = make_unit(UnitID.NEXUS, is_ready=True)
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
+    stalkers = [make_unit(UnitID.STALKER) for _ in range(8)]
+    bot1 = make_bot(
+        time=450.0,
+        enemy_race=Race.Terran,
+        minerals=250,
+        vespene=60,
+        townhalls=[th, th, th],
+        structures=[th, th, th, robo, bay],
+        units=stalkers,
+    )
+    bot1._enemy_air_supply = lambda: 9.0
+    bot1._enemy_armored_light_supply = lambda: (6.0, 10.0)
+    res_m, res_g = bot1._train_robo_units(ARMY_COMP)
+    assert (res_m, res_g) == (300, 200)
+
+    sg = make_unit(UnitID.STARGATE, is_ready=True)
+    bot2 = make_bot(
+        time=600.0,
+        enemy_race=Race.Terran,
+        townhalls=[th, th, th],
+        structures=[th, th, th, sg],
+    )
+    assert bot2._needs_capital_air_transition(bot2.mediator.get_enemy_army_dict, 6.0, 30.0) is True
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

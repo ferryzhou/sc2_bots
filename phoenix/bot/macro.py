@@ -1468,7 +1468,11 @@ class MacroMixin:
 
         self._research_warpgate()
         self._research_thermal_lance()
-        if robo_u_g == 0 or self.vespene - robo_u_g >= 100:
+        if (
+            robo_u_g == 0
+            or self.vespene - robo_u_g >= 100
+            or bool(self.structures(UnitID.TWILIGHTCOUNCIL).ready.idle)
+        ):
             self._research_forge_and_twilight()
         self.register_behavior(macro_plan)
         self._chrono_production()

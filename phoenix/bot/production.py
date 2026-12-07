@@ -173,7 +173,7 @@ class ProductionMixin:
             )
             if (
                 colossi < 2
-                and self.vespene >= 120
+                and self.vespene >= 50
                 and col_supply_ok
                 and self.time >= self._robo_save_cooldown_until
             ):
@@ -725,10 +725,10 @@ class ProductionMixin:
         structures_dict = self.mediator.get_own_structures_dict
         priority_types: list[UnitID] = [
             UnitID.CYBERNETICSCORE,
+            UnitID.TWILIGHTCOUNCIL,
+            UnitID.ROBOTICSBAY,
             UnitID.ROBOTICSFACILITY,
             UnitID.STARGATE,
-            UnitID.ROBOTICSBAY,
-            UnitID.TWILIGHTCOUNCIL,
             UnitID.FORGE,
             UnitID.GATEWAY,
         ]

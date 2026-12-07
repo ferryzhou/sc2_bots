@@ -282,8 +282,8 @@ class StrategyMixin:
             and len(self.townhalls) >= 2
             and (
                 (self.time >= 270.0 and light >= 4.0)
-                or (self.time >= 330.0 and armored >= 6.0)
-                or (self.time >= 345.0 and self._enemy_air_supply() < 12.0)
+                or (self.time >= 300.0 and len(self.townhalls) >= 3 and air < 12.0)
+                or (self.time >= 330.0 and (armored >= 6.0 or air < 12.0))
             )
         ):
             return True
@@ -311,7 +311,8 @@ class StrategyMixin:
         locusts = len(enemy_dict[UnitID.LOCUSTMP]) + len(
             enemy_dict[UnitID.LOCUSTMPFLYING]
         )
-        cap_thresh = 12.0 if ground >= 24.0 else 6.0
+        has_ready_sg = bool(self.structures(UnitID.STARGATE).ready)
+        cap_thresh = 12.0 if (ground >= 24.0 and not has_ready_sg) else 6.0
         return (
             capital_air >= cap_thresh
             or swarmhosts >= 1
