@@ -417,16 +417,16 @@ class CombatCoordinator:
                     cohesion=cohesion,
                 )
                 self.last_battle_estimate: BattleEstimate | None = est
-                retreat_cutoff = 0.44 if blocking_zones else 0.40
+                retreat_cutoff = 0.38 if blocking_zones else 0.34
                 if est.win_prob < retreat_cutoff:
                     self._attack_committed = False
                     battle_retreat = True
-                elif blocking_zones and (est.action == BattleAction.STAGE or est.win_prob < 0.52):
+                elif est.action == BattleAction.STAGE and blocking_zones:
                     self._staging_for_siege = True
 
-        # L038/L050 (MicroMachine/VeTerran): Defensive anti-trickle against entrenched Siege Tank contains.
-        # Hold high-ground ramp until we have enough supply / BattleEval win_prob >= 0.42 to break the
-        # contain together instead of feeding units into 10+ sieged Tanks.
+        # L038 (MicroMachine): Defensive anti-trickle against entrenched Siege Tank / Cyclone contains.
+        # Hold high-ground ramp until we have enough supply to break the contain together instead of
+        # feeding newly spawned Stalkers 1-by-1 into siege fire.
         home_siege = any(
             bot.townhalls and bot.townhalls.closest_distance_to(z.position) <= 28.0 for z in siege_zones
         )
@@ -439,25 +439,6 @@ class CombatCoordinator:
             enemies_inside_main=enemies_inside_main,
             near_shield_batteries=ready_batteries,
         )
-        if (
-            not defensive_regroup
-            and plan.posture == Posture.DEFEND
-            and home_siege
-            and not enemies_inside_main
-            and getattr(bot, "supply_used", 0) < 185
-            and bot.enemy_units
-        ):
-            def_ours = Counter(u.type_id.name for u in combat_units)
-            def_enemies = Counter(
-                e.type_id.name
-                for e in bot.enemy_units
-                if bot.townhalls and bot.townhalls.closest_distance_to(e.position) <= 32.0
-            )
-            if def_ours and def_enemies:
-                def_est = estimate_battle(def_ours, def_enemies, in_siege_zone=True, cohesion=cohesion)
-                self.last_battle_estimate = def_est
-                if def_est.win_prob < 0.42:
-                    defensive_regroup = True
 
         if self._staging_for_siege:
             pathable_fn = getattr(bot, "in_pathing_grid", None)
