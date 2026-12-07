@@ -687,6 +687,37 @@ lessons:
       - "archon/bot/strategy.py::StrategyPlanner.step (require >=20s hold before exiting HOLD_*)"
     status: codified
 
+  - id: L061
+    date: "2026-12-07"
+    source: "Sprint 3 Audit (WIN v2.13 MicroMachine vs LOSS v2.16 MicroMachine & who proxy VoidRay)"
+    layer: strategy
+    symptom: "0 Stargates built for 90+ seconds after Banshees/VoidRays arrived because StrategyPlanner hysteresis froze target_stargates=0."
+    root_cause: "ANTI_AIR_* plans were not treated as urgent on first-time Stargate unlock (prev.target_stargates == 0 -> candidate.target_stargates > 0)."
+    safeguards:
+      - "archon/bot/strategy.py::StrategyPlanner.step (treat first_air_unlock as urgent and preserve max(target_stargates) / or(want_fleet_beacon))"
+      - "archon/tests/test_five_pillars.py::test_l061_strategy_planner_unlocks_first_stargate_immediately"
+    status: codified
+
+  - id: L062
+    date: "2026-12-07"
+    source: "Sprint 2/3 PvT Audit (Charge-first + mineral-heavy Immortal/Zealot regressed 3rd Nexus to 9:00 and AvgG to 295)"
+    layer: strategy
+    symptom: "Blinkless Stalkers died to Banshees/Cyclones and mineral-heavy comp starved 3rd Nexus by 2.5 minutes."
+    root_cause: "Swapping Blink-first to Charge-first and shifting PvT base comp to 68% Immortal+Zealot broke gas balance and removed Blink."
+    safeguards:
+      - "archon/bot/strategy.py::_plan_upgrades + _base_composition (restore Blink-first and gas-balanced Stalker/Immortal/Zealot core, transitioning to Tempest+Stalker on FleetBeacon)"
+    status: codified
+
+  - id: L063
+    date: "2026-12-07"
+    source: "Sprint 3 Audit (MicroMachine v2.16 spent 600m on 2 Forges + 2 Cannons on 2 bases before Stargate #1)"
+    layer: macro
+    symptom: "Early 2-base Forge + Photon Cannons starved Stargate #1 and 3rd Nexus."
+    root_cause: "want_mineral_line_cannons fired on 2 bases at 150m with an early Forge."
+    safeguards:
+      - "archon/bot/strategy.py + macro.py (gate mineral-line cannons on total_bases>=3 or stargates>=1, Forge at t>=280s, and minerals>=250)"
+    status: codified
+
 
 
 
