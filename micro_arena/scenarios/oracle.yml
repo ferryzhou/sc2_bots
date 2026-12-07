@@ -1,0 +1,45 @@
+skill: oracle
+scenarios:
+  - name: oracle_vs_zerglings_banes
+    # Core Pulsar Beam strength: 36 DPS vs Light ground melts Zergling/Baneling swarms
+    our_units: { ORACLE: 3 }
+    enemy_units: { ZERGLING: 24, BANELING: 4 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 35
+    upgrades: false
+    tier: standard
+    enemy_ai: a_move
+
+  - name: oracle_vs_marines_pullback
+    # Hard AA survival test: activate Pulsar Beam, focus-fire Marines, pull wounded Oracles back
+    our_units: { ORACLE: 4 }
+    enemy_units: { MARINE: 12 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 35
+    upgrades: false
+    tier: hard
+    enemy_ai: focus_fire
+
+  - name: oracle_revelation_vs_dark_templar
+    # Hard detection + combat test: Oracle casts Revelation on cloaked DTs while Stalkers/Oracles clear
+    our_units: { ORACLE: 2, STALKER: 4 }
+    enemy_units: { DARKTEMPLAR: 4 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 35
+    upgrades: false
+    tier: hard
+    enemy_ai: focus_fire
+
+  - name: oracle_vs_hydra_ling_elite
+    # Elite AA + Light-ground test: 4 Oracles + 4 Adepts vs 6 Hydralisks + 16 Zerglings
+    our_units: { ORACLE: 4, ADEPT: 4 }
+    enemy_units: { HYDRALISK: 6, ZERGLING: 16 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: elite
+    enemy_ai: smart

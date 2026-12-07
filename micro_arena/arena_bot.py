@@ -364,7 +364,7 @@ class MicroArenaBot(BotAI):
             self._dps_total_ticks = 0
             self._round_start_time = self.time
             caster_tags = [
-                u.tag for u in ours if u.type_id in (UnitID.HIGHTEMPLAR, UnitID.SENTRY)
+                u.tag for u in ours if u.type_id in (UnitID.HIGHTEMPLAR, UnitID.SENTRY, UnitID.ORACLE)
             ]
             if caster_tags:
                 await self.client.debug_set_unit_value(caster_tags, 1, 125.0)

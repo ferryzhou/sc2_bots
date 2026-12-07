@@ -598,6 +598,70 @@ class MicroArenaHarnessTests(unittest.TestCase):
         self.assertEqual(c1[0][0], AbilityId.EFFECT_PURIFICATIONNOVA)
         self.assertFalse(any(a[0] == AbilityId.EFFECT_PURIFICATIONNOVA for a in c2))
 
+    def test_oracle_casts_revelation_and_activates_pulsar_beam(self):
+        from sc2.ids.ability_id import AbilityId
+        from bot.skills.oracle import OracleSkill
+        from bot.types import Posture, SkillContext
+
+        class _CallableOracle:
+            def __init__(self, x: float, y: float, tag: int, energy: float, sink: list):
+                self._u = _fake_unit(UnitID.ORACLE, x, y, hp=100.0, hp_max=100.0, shield=60.0, shield_max=60.0, ground_range=4.0)
+                self._u.tag = tag
+                self._u.is_flying = True
+                self._u.energy = energy
+                self._u.shield_percentage = 1.0
+                self._u.health_percentage = 1.0
+                self._u.has_buff = lambda _b: False
+                self._u.move = lambda pt: sink.append(("move", pt))
+                self._u.attack = lambda t: sink.append(("attack", t))
+                self._sink = sink
+
+            def __getattr__(self, name):
+                return getattr(self._u, name)
+
+            def __call__(self, ability, target=None):
+                self._sink.append((ability, target))
+
+        c1: list = []
+        c2: list = []
+        o1 = _CallableOracle(20.0, 20.0, 1, 100.0, c1)
+        o2 = _CallableOracle(20.0, 21.0, 2, 100.0, c2)
+
+        dt = _fake_unit(UnitID.DARKTEMPLAR, 25.0, 20.0, hp=40.0, hp_max=40.0, shield=80.0, shield_max=80.0, ground_range=0.1)
+        dt.tag = 10
+        dt.is_cloaked = True
+        dt.is_burrowed = False
+        dt.is_revealed = False
+        dt.is_flying = False
+        dt.can_attack_air = False
+
+        ling = _fake_unit(UnitID.ZERGLING, 23.0, 21.0, hp=35.0, hp_max=35.0, ground_range=0.1)
+        ling.tag = 11
+        ling.is_cloaked = False
+        ling.is_burrowed = False
+        ling.is_revealed = True
+        ling.is_flying = False
+        ling.is_light = True
+        ling.can_attack_air = False
+
+        fake_bot = SimpleNamespace(time=10.0, state=SimpleNamespace(effects=[]))
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=[o1, o2],
+            allies=[o1, o2],
+            enemies=[dt, ling],
+            target=Point2((25.0, 20.0)),
+            retreat_point=Point2((12.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        OracleSkill().execute(ctx)
+        # Oracle 1 reveals cloaked DT; Oracle 2 skips duplicate Revelation and activates Pulsar Beam
+        self.assertEqual(c1[0][0], AbilityId.ORACLEREVELATION_ORACLEREVELATION)
+        self.assertEqual(c2[0][0], AbilityId.BEHAVIOR_PULSARBEAMON)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,21 +24,25 @@ from bot.skills.base import (
 from bot.types import SkillContext
 
 NOVA_CAST_RANGE = 9.5
+NOVA_SIEGE_CAST_RANGE = 11.5
 NOVA_COOLDOWN_S = 21.4
 NOVA_STAGGER_S = 0.7
 NOVA_FRIENDLY_SAFE_DIST = 1.95
 NOVA_SPLASH_RADIUS = 1.65
 
+IMMOBILE_SIEGE_TYPES = {UnitID.LURKERMPBURROWED, UnitID.SIEGETANKSIEGED}
+
 NOVA_TARGET_WEIGHT: dict[UnitID, float] = {
     UnitID.MARAUDER: 2.2,
     UnitID.MARINE: 1.4,
-    UnitID.SIEGETANKSIEGED: 2.8,
+    UnitID.SIEGETANKSIEGED: 3.4,
     UnitID.SIEGETANK: 2.2,
     UnitID.GHOST: 2.4,
     UnitID.ROACH: 2.0,
     UnitID.RAVAGER: 2.4,
-    UnitID.HYDRALISK: 2.1,
-    UnitID.LURKERMPBURROWED: 2.8,
+    UnitID.HYDRALISK: 2.2,
+    UnitID.LURKERMPBURROWED: 3.6,
+    UnitID.LURKERMP: 2.6,
     UnitID.BANELING: 1.6,
     UnitID.ZERGLING: 0.7,
     UnitID.STALKER: 2.0,
@@ -56,14 +60,19 @@ def _pick_nova_cluster(
     friendly_ground: list[Unit],
     max_dist: float = NOVA_CAST_RANGE,
     min_value: float = 1.8,
+    claimed_pts: list[Point2] | None = None,
 ) -> Point2 | None:
     """Find the highest-value friendly-fire-safe ground cluster for Purification Nova."""
     candidates = [
-        e for e in ground_enemies if not e.is_structure and origin.distance_to(e) <= max_dist
+        e
+        for e in ground_enemies
+        if not e.is_structure
+        and origin.distance_to(e) <= (max(max_dist, NOVA_SIEGE_CAST_RANGE) if e.type_id in IMMOBILE_SIEGE_TYPES else max_dist)
     ]
     if not candidates:
         return None
 
+    claimed = claimed_pts or []
     best_pt: Point2 | None = None
     best_score = -1e9
     for anchor in candidates:
@@ -88,7 +97,8 @@ def _pick_nova_cluster(
         # Never detonate a Purification Nova on top of our own ground units
         if any(a.distance_to(center) < NOVA_FRIENDLY_SAFE_DIST for a in friendly_ground):
             continue
-        score = w_sum * 10.0 - 0.8 * origin.distance_to(center)
+        overlap_pen = -25.0 if any(center.distance_to(c) < 2.2 for c in claimed) else 0.0
+        score = w_sum * 10.0 + overlap_pen - 0.8 * origin.distance_to(center)
         if score > best_score:
             best_score = score
             best_pt = center
@@ -126,15 +136,22 @@ class DisruptorSkill(UnitSkill):
         bot = ctx.bot
         now = float(getattr(bot, "time", 0.0))
 
-        # 1. Steer active Purification Nova orbs into the densest friendly-fire-safe ground cluster
+        # 1. Steer active Purification Nova orbs into distinct friendly-fire-safe ground clusters
+        orb_claimed: list[Point2] = []
         for orb in novas:
             if not ground_enemies:
                 continue
             target_pt = _pick_nova_cluster(
-                orb, ground_enemies, friendly_ground, max_dist=13.0, min_value=0.7
+                orb,
+                ground_enemies,
+                friendly_ground,
+                max_dist=13.5,
+                min_value=0.7,
+                claimed_pts=orb_claimed,
             )
             if target_pt is not None:
                 orb.move(target_pt)
+                orb_claimed.append(target_pt)
             else:
                 # Avoid friendly fire if enemies are hugging allies: steer to safest enemy
                 safest_e = max(
@@ -146,6 +163,7 @@ class DisruptorSkill(UnitSkill):
                 )
                 if all(a.distance_to(safest_e) >= NOVA_FRIENDLY_SAFE_DIST for a in friendly_ground):
                     orb.move(safest_e.position)
+                    orb_claimed.append(safest_e.position)
                 else:
                     orb.move(step_away_point(orb, friendly_ground, distance=3.5, fallback=ctx.target))
 
@@ -194,7 +212,7 @@ class DisruptorSkill(UnitSkill):
             nova_ready = now >= self._nova_ready_at.get(u.tag, 0.0)
             stagger_ok = (now - self._last_nova_at) >= NOVA_STAGGER_S
 
-            # 2. Fire staggered Purification Nova at best friendly-fire-safe cluster
+            # 2. Fire staggered Purification Nova from full 11.5 orb-travel range (outranges Lurkers/Bio)
             if nova_ready and stagger_ok:
                 nova_pt = _pick_nova_cluster(
                     u,
@@ -202,29 +220,33 @@ class DisruptorSkill(UnitSkill):
                     friendly_ground,
                     max_dist=NOVA_CAST_RANGE,
                     min_value=min_cluster_val,
+                    claimed_pts=orb_claimed,
                 )
                 if nova_pt is not None:
                     u(AbilityId.EFFECT_PURIFICATIONNOVA, nova_pt)
                     self._nova_ready_at[u.tag] = now + NOVA_COOLDOWN_S
                     self._casting_until[u.tag] = now + 2.2
                     self._last_nova_at = now
+                    orb_claimed.append(nova_pt)
                     continue
 
-            # 3. Retreat behind frontline whenever Nova is on cooldown or enemies threaten Disruptor
+            # 3. Retreat behind frontline on cooldown or when critically threatened; when Nova is
+            #    ready, edge into 11.0 cast range so long-range siege (Lurkers) never traps us in dance.
             threats = [
                 e
                 for e in ctx.enemies
-                if e.can_attack and u.distance_to(e) <= effective_range(e, u) + 2.5
+                if e.can_attack and u.distance_to(e) <= effective_range(e, u) + 1.8
             ]
-            if not nova_ready or threats:
+            if not nova_ready or (threats and getattr(u, "health_percentage", 1.0) < 0.65):
                 if threats:
                     u.move(step_away_point(u, threats, distance=5.5, fallback=shelter_pt))
                 elif u.distance_to(shelter_pt) > 2.5:
                     u.move(shelter_pt)
             else:
-                # Nova ready: edge into cast range (~9.5) without diving ahead of frontline
                 closest_g = min(ground_enemies, key=lambda e: u.distance_to(e))
                 if u.distance_to(closest_g) > NOVA_CAST_RANGE - 0.5:
                     u.move(closest_g.position)
+                elif threats:
+                    u.move(step_away_point(u, threats, distance=3.5, fallback=shelter_pt))
                 elif u.distance_to(shelter_pt) > 3.5:
                     u.move(shelter_pt)
