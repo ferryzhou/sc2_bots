@@ -143,6 +143,27 @@ class MacroExecutor:
                 )
             )
 
+        # 7b. Mineral-line Photon Cannons vs Cloak/Banshee/DT (L057): 1 Cannon per Nexus (up to 3)
+        # gives permanent 11-tile anti-air detection across all mineral lines at 0 gas & 0 Robo time.
+        if (
+            plan.want_mineral_line_cannons
+            and bot.structures(UnitID.FORGE).ready
+            and bot.already_pending(UnitID.PHOTONCANNON) == 0
+            and bot.minerals >= 150
+        ):
+            existing_cannons = bot.structures(UnitID.PHOTONCANNON)
+            if existing_cannons.amount < min(3, bot.townhalls.ready.amount):
+                for th in list(bot.townhalls.ready)[:3]:
+                    if not any(c.distance_to(th.position) <= 11.0 for c in existing_cannons):
+                        macro.add(
+                            BuildStructure(
+                                base_location=th.position,
+                                structure_id=UnitID.PHOTONCANNON,
+                                closest_to=th.position,
+                            )
+                        )
+                        break
+
         # 8. Upgrades (Warpgate Research immediate; others strictly when allow_secondary_tech)
         if plan.upgrades and decision.allow_secondary_tech:
             macro.add(

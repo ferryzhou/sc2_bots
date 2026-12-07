@@ -642,15 +642,15 @@ def compute_target_gas_buildings(workers: int, townhalls: int, vespene: int, fre
 
 
 def compute_workers_per_gas(minerals: int, vespene: int, freeze_gas: bool) -> int:
-    """Dynamic gas-probe rebalancing (v2.5/v2.8): pull excess gas probes onto minerals when floating gas.
+    """Dynamic gas-probe rebalancing (v2.5/v2.8/L059): pull excess gas probes onto minerals when floating gas.
 
-    Eliminates the universal 54-86m / 300-400g bank imbalance during 2-base macro and 1-base defense.
+    Eliminates the universal 54-86m / 200-285g bank imbalance during 2-base macro and 1-base defense.
     """
     if freeze_gas and vespene >= 100 and minerals < 250:
         return 0
-    if vespene >= 500 and minerals < 250:
+    if vespene >= 360 and minerals < 200:
         return 1
-    if vespene >= 280 and minerals < 180:
+    if vespene >= 180 and minerals < 150:
         return 2
     if vespene >= 800:
         return 2

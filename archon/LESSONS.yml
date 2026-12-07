@@ -644,6 +644,49 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l056_pvt_mass_siege_tank_charge_first_and_two_branch_cap"
     status: codified
 
+  - id: L057
+    date: "2026-12-07"
+    source: "Sprint 2 Batch Audit (who 14-17 Banshees, MicroMachine 7 Banshees, VeTerran 5-6 Banshees)"
+    layer: macro
+    symptom: "Killed 0/17 Banshees (who #5), 1/14 (who #2), 1/7 (MicroMachine #1); 0 Photon Cannons ever built."
+    root_cause: "ArchonBot had zero static mineral-line detection, so Cloaked Banshees slaughtered Probes whenever Observer #1 was away."
+    safeguards:
+      - "archon/bot/types.py + strategy.py + macro.py (want_mineral_line_cannons: early Forge + 1 Photon Cannon per ready Nexus up to 3 when seen_cloak_or_burrow)"
+      - "archon/tests/test_five_pillars.py::test_l057_l058_l059_cloaked_banshee_cannons_two_sg_phoenix_and_gas_throttle"
+    status: codified
+
+  - id: L058
+    date: "2026-12-07"
+    source: "Sprint 2 Batch Audit (who 17 Banshees + 27 Marines got 0 Stargates)"
+    layer: strategy
+    symptom: "Built 0 Stargates / 0 Phoenix against 17 Cloaked Banshees + 27 Marines."
+    root_cause: "terran_pure_bio_support_air suppressed Stargates when Marines outnumbered early Banshees even with seen_cloak_or_burrow True."
+    safeguards:
+      - "archon/bot/strategy.py (require not seen_cloak_or_burrow in terran_pure_bio_support_air; trigger 2 Stargates + Phoenix+Stalker on Terran cloaked air)"
+      - "archon/tests/test_five_pillars.py::test_l057_l058_l059_cloaked_banshee_cannons_two_sg_phoenix_and_gas_throttle"
+    status: codified
+
+  - id: L059
+    date: "2026-12-07"
+    source: "Sprint 2 Batch Audit (AvgG=206-285 with AvgM=54-86 across games; 3rd delayed to 8:53)"
+    layer: macro
+    symptom: "Floated 206-285 gas while starving minerals for 3rd Nexus and production."
+    root_cause: "compute_workers_per_gas waited until 280g/500g to pull excess gas probes onto minerals."
+    safeguards:
+      - "archon/bot/allocator.py::compute_workers_per_gas (step down to 2 at 180g/<150m and 1 at 360g/<200m)"
+      - "archon/tests/test_five_pillars.py::test_l057_l058_l059_cloaked_banshee_cannons_two_sg_phoenix_and_gas_throttle"
+    status: codified
+
+  - id: L060
+    date: "2026-12-07"
+    source: "Sprint 2 Batch Game 6 (VeTerran-revived: 45 plan switches / 14.13 per 5m)"
+    layer: strategy
+    symptom: "HOLD_ONE_BASE_ALLIN flickered on/off 45 times in 2 minutes."
+    root_cause: "StrategyPlanner allowed 0s-hold immediate exit from HOLD_ONE_BASE_ALLIN whenever 1 harass unit dipped in/out of home_threat."
+    safeguards:
+      - "archon/bot/strategy.py::StrategyPlanner.step (require >=20s hold before exiting HOLD_*)"
+    status: codified
+
 
 
 

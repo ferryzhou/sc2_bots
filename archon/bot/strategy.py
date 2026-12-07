@@ -94,6 +94,7 @@ def _classify_situation(snap: MacroSnapshot, intel: EnemyRead) -> _Situation:
     terran_pure_bio_support_air = (
         intel.race == "Terran"
         and intel.seen_bio
+        and not intel.seen_cloak_or_burrow
         and intel.threat.armored_air < 0.20
         and intel.threat.light_air < 0.15
     )
@@ -234,7 +235,8 @@ def _plan_production_facilities(
         and total_bases >= 3
         and not snap.has_templar
     )
-    if mass_siege_mech:
+    cloaked_air_threat = intel.race == "Terran" and intel.seen_cloak_or_burrow and intel.seen_air_combat
+    if mass_siege_mech or (cloaked_air_threat and total_bases >= 2):
         stargates = 2
     else:
         stargates = (
@@ -300,11 +302,13 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
         and not pvp_templar_committed
         and (t >= 340.0 or intel.seen_bio or intel.race == "Terran")
     )
+    cloaked_air_needs_sg = intel.race == "Terran" and intel.seen_cloak_or_burrow and intel.seen_air_combat and snap.stargates < 2
     want_robo_bay = (
         (not sit.one_base_defense)
         and (not sit.mass_air)
         and (not sit.skytoss_needed)
         and (not sit.air_threat_high)
+        and (not cloaked_air_needs_sg)
         and (snap.has_robo_bay or active_branches < 2)
         and (not (sit.mass_roach and not sit.heavy_light_swarm))
         and (not intel.seen_tempest)
@@ -317,8 +321,11 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
     target_robos, target_stargates = _plan_production_facilities(snap, intel, sit, want_robo_bay)
 
     target_forges = 0
-    if not sit.one_base_defense and total_bases >= 2 and t >= 280.0:
-        target_forges = 2 if (total_bases >= 3 or t >= 420.0) else 1
+    if not sit.one_base_defense and total_bases >= 2:
+        if t >= 280.0:
+            target_forges = 2 if (total_bases >= 3 or t >= 420.0) else 1
+        elif intel.seen_cloak_or_burrow:
+            target_forges = 1
 
     if sit.one_base_defense:
         base_gates = (4 if (total_bases >= 2 or sit.pure_light_melee_rush) else 3) + (1 if snap.minerals >= 350 else 0)
@@ -472,6 +479,9 @@ def _base_composition(
 
     has_colossus = want_robo_bay and snap.has_robo_bay
     if intel.race == "Terran":
+        if intel.seen_cloak_or_burrow and intel.seen_air_combat and intel.threat.light_air >= 0.15 and snap.fleet_beacons == 0:
+            # L058 (who 17 Banshees / MicroMachine 7-8 Banshees): Pump Phoenix + Stalker to erase Banshees
+            return {UnitID.STALKER: 0.45, UnitID.PHOENIX: 0.35, UnitID.IMMORTAL: 0.10, UnitID.ZEALOT: 0.10}
         if intel.seen_siege_tanks:
             # L056 (MicroMachine/VeTerran): Against Siege Tanks + Marauders, Immortal + Charge Zealot
             # (+ Tempest once FleetBeacon is ready) crushes Tank lines instead of feeding 80 Stalkers.
@@ -707,6 +717,7 @@ def compute_plan(
         plan_id=plan_id,
         milestones=milestones,
         win_prob_estimate=win_prob,
+        want_mineral_line_cannons=intel.seen_cloak_or_burrow and sit.total_bases >= 2 and not sit.one_base_defense,
     )
 
 
@@ -739,12 +750,14 @@ class StrategyPlanner:
             self._committed_plan = candidate
             return candidate
 
-        # Always allow immediate entry into emergency/capital-air plans, or immediate exit from HOLD_*
+        # Always allow immediate entry into emergency/capital-air plans; require >=20s hold before
+        # exiting HOLD_* to eliminate 45-switch flicker when 1 harass unit dips into base (L060).
+        held_s = snap.time - self._committed_at
         is_urgent = (
             candidate.plan_id in _EMERGENCY_PLANS
-            or self._active_plan_id in ("HOLD_LING_FLOOD", "HOLD_ONE_BASE_ALLIN")
+            or (self._active_plan_id in ("HOLD_LING_FLOOD", "HOLD_ONE_BASE_ALLIN") and held_s >= 20.0)
         )
-        if is_urgent or (snap.time - self._committed_at >= self._min_hold_s):
+        if is_urgent or (held_s >= self._min_hold_s):
             self._commit(candidate, snap.time)
             return candidate
 
@@ -773,6 +786,7 @@ class StrategyPlanner:
             plan_id=self._active_plan_id,
             milestones=prev.milestones,
             win_prob_estimate=candidate.win_prob_estimate,
+            want_mineral_line_cannons=candidate.want_mineral_line_cannons,
         )
 
     def _commit(self, plan: Plan, now: float) -> None:
