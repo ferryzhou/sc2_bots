@@ -19,6 +19,7 @@ from bot.skills.sentry import SentrySkill
 from bot.skills.stalker import StalkerSkill
 from bot.skills.tempest import TempestSkill
 from bot.skills.void_ray import VoidRaySkill
+from bot.skills.warp_prism import WarpPrismSkill
 from bot.skills.zealot import ZealotSkill
 
 ALL_SKILL_CLASSES: tuple[type[UnitSkill], ...] = (
@@ -32,6 +33,7 @@ ALL_SKILL_CLASSES: tuple[type[UnitSkill], ...] = (
     SentrySkill,
     StalkerSkill,
     TempestSkill,
+    WarpPrismSkill,
     ZealotSkill,
     ColossusSkill,
     ImmortalSkill,

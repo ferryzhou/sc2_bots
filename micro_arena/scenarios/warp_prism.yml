@@ -1,0 +1,45 @@
+skill: warp_prism
+scenarios:
+  - name: warp_prism_immortal_vs_roaches
+    # Classic Immortal-Prism juggle: 1 Warp Prism + 2 Immortals vs 9 Roaches
+    our_units: { WARPPRISM: 1, IMMORTAL: 2 }
+    enemy_units: { ROACH: 9 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 45
+    upgrades: false
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: warp_prism_archon_vs_zerglings_hydras
+    # Hard Archon-Prism juggle: rescue wounded Archons before 350 shields break
+    our_units: { WARPPRISM: 1, ARCHON: 3 }
+    enemy_units: { ZERGLING: 22, HYDRALISK: 6 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: hard
+    enemy_ai: focus_fire
+
+  - name: warp_prism_immortal_vs_stalkers
+    # Hard AA-threat juggle: juggle 2 Immortals while evading Blink Stalker AA sniping
+    our_units: { WARPPRISM: 1, IMMORTAL: 2, STALKER: 2 }
+    enemy_units: { STALKER: 8 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: snipe_support
+
+  - name: warp_prism_immortal_vs_roach_ravager_elite
+    # Elite Immortal-Prism juggle + Bile dodging: 1 Warp Prism + 3 Immortals vs 9 Roaches + 4 Ravagers
+    our_units: { WARPPRISM: 1, IMMORTAL: 3 }
+    enemy_units: { ROACH: 9, RAVAGER: 4 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: elite
+    enemy_ai: smart

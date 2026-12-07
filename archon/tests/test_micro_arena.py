@@ -821,6 +821,68 @@ class MicroArenaHarnessTests(unittest.TestCase):
         DarkTemplarSkill().execute(ctx_dt)
         self.assertEqual(dt_cmds[0][0], AbilityId.EFFECT_SHADOWSTRIDE)
 
+    def test_warp_prism_picks_up_wounded_immortal_and_unloads_after_juggle(self):
+        from sc2.ids.ability_id import AbilityId
+        from bot.skills.warp_prism import WarpPrismSkill
+        from bot.types import Posture, SkillContext
+
+        cmds: list = []
+
+        class _CallablePrism:
+            def __init__(self):
+                self._u = _fake_unit(UnitID.WARPPRISM, 18.0, 20.0, hp=80.0, hp_max=80.0, shield=100.0, shield_max=100.0, ground_range=0.0)
+                self._u.tag = 1
+                self._u.is_flying = True
+                self._u.cargo_used = 0
+                self._u.cargo_max = 8
+                self._u.shield_percentage = 1.0
+                self._u.health_percentage = 1.0
+                self._u.move = lambda pt: cmds.append(("move", pt))
+
+            def __getattr__(self, name):
+                return getattr(self._u, name)
+
+            def __call__(self, ability, target=None):
+                cmds.append((ability, target))
+
+        prism = _CallablePrism()
+        imm = _fake_unit(UnitID.IMMORTAL, 22.0, 20.0, hp=120.0, hp_max=200.0, shield=0.0, shield_max=100.0, ground_range=6.0)
+        imm.tag = 2
+        imm.is_flying = False
+        imm.shield_percentage = 0.0
+        imm.health_percentage = 0.60
+        imm.weapon_cooldown = 10.0
+
+        roach = _fake_unit(UnitID.ROACH, 25.0, 20.0, hp=145.0, hp_max=145.0, ground_range=4.0)
+        roach.tag = 10
+        roach.is_flying = False
+        roach.can_attack_ground = True
+        roach.can_attack_air = False
+
+        fake_bot = SimpleNamespace(time=10.0, in_pathing_grid=lambda _pt: True)
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=[prism],
+            allies=[prism, imm],
+            enemies=[roach],
+            target=Point2((25.0, 20.0)),
+            retreat_point=Point2((10.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        skill = WarpPrismSkill()
+        skill.execute(ctx)
+        self.assertEqual(cmds[0][0], AbilityId.LOAD_WARPPRISM)
+        self.assertEqual(cmds[0][1].tag, 2)
+
+        # After holding 0.7s with cargo_used=4, Prism unloads Immortal back onto ground
+        prism._u.cargo_used = 4
+        fake_bot.time = 10.75
+        skill.execute(ctx)
+        self.assertEqual(cmds[-1][0], AbilityId.UNLOADALLAT_WARPPRISM)
+
 
 if __name__ == "__main__":
     unittest.main()
