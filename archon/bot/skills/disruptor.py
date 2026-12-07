@@ -244,7 +244,12 @@ class DisruptorSkill(UnitSkill):
                     u.move(shelter_pt)
             else:
                 closest_g = min(ground_enemies, key=lambda e: u.distance_to(e))
-                if u.distance_to(closest_g) > NOVA_CAST_RANGE - 0.5:
+                approach_rng = (
+                    NOVA_SIEGE_CAST_RANGE - 0.5
+                    if closest_g.type_id in IMMOBILE_SIEGE_TYPES
+                    else NOVA_CAST_RANGE - 0.5
+                )
+                if u.distance_to(closest_g) > approach_rng:
                     u.move(closest_g.position)
                 elif threats:
                     u.move(step_away_point(u, threats, distance=3.5, fallback=shelter_pt))

@@ -727,6 +727,100 @@ class MicroArenaHarnessTests(unittest.TestCase):
         self.assertEqual(a1[0].tag, 10)
         self.assertEqual(a2[0].tag, 11)
 
+    def test_carrier_leash_kiting_and_dt_shadow_stride(self):
+        from sc2.ids.ability_id import AbilityId
+        from bot.skills.carrier import CarrierSkill
+        from bot.skills.dark_templar import DarkTemplarSkill
+        from bot.types import Posture, SkillContext
+
+        # 1. Carrier launches at <=8.6 then glides back on next tick away from Corruptor
+        c_moves: list = []
+        c_attacks: list = []
+        car = _fake_unit(UnitID.CARRIER, 20.0, 20.0, hp=300.0, hp_max=300.0, shield=150.0, shield_max=150.0, ground_range=8.0)
+        car.tag = 1
+        car.is_flying = True
+        car.air_range = 8.0
+        car.can_attack_air = True
+        car.shield_percentage = 1.0
+        car.health_percentage = 1.0
+        car.move = lambda pt: c_moves.append(pt)
+        car.attack = lambda t: c_attacks.append(t)
+
+        cor = _fake_unit(UnitID.CORRUPTOR, 26.5, 20.0, hp=200.0, hp_max=200.0, ground_range=0.0)
+        cor.tag = 10
+        cor.is_flying = True
+        cor.air_range = 6.0
+        cor.can_attack_air = True
+
+        fake_bot = SimpleNamespace(time=10.0, minerals=0.0)
+        ctx_c = SkillContext(
+            bot=fake_bot,
+            units=[car],
+            allies=[car],
+            enemies=[cor],
+            target=Point2((26.5, 20.0)),
+            retreat_point=Point2((10.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        c_skill = CarrierSkill()
+        c_skill.execute(ctx_c)
+        self.assertEqual(len(c_attacks), 1)
+        fake_bot.time = 10.6
+        c_skill.execute(ctx_c)
+        self.assertEqual(len(c_moves), 1)
+        self.assertLess(c_moves[0].x, car.position.x)
+
+        # 2. Dark Templar Shadow-Strides onto Missile Turret detector
+        dt_cmds: list = []
+
+        class _CallableDT:
+            def __init__(self):
+                self._u = _fake_unit(UnitID.DARKTEMPLAR, 20.0, 20.0, hp=40.0, hp_max=40.0, shield=80.0, shield_max=80.0, ground_range=0.1)
+                self._u.tag = 2
+                self._u.shield_percentage = 1.0
+                self._u.health_percentage = 1.0
+                self._u.weapon_cooldown = 0.0
+                self._u.is_revealed = True
+                self._u.move = lambda pt: dt_cmds.append(("move", pt))
+                self._u.attack = lambda t: dt_cmds.append(("attack", t))
+
+            def __getattr__(self, name):
+                return getattr(self._u, name)
+
+            def __call__(self, ability, target=None):
+                dt_cmds.append((ability, target))
+
+        dt = _CallableDT()
+        turret = _fake_unit(UnitID.MISSILETURRET, 25.0, 20.0, hp=250.0, hp_max=250.0, ground_range=0.0)
+        turret.tag = 20
+        turret.is_flying = False
+        turret.can_attack = False
+
+        fake_bot_dt = SimpleNamespace(
+            time=10.0,
+            client=SimpleNamespace(game_step=4),
+            state=SimpleNamespace(effects=[]),
+            already_pending_upgrade=lambda _u: 1.0,
+            in_pathing_grid=lambda _pt: True,
+        )
+        ctx_dt = SkillContext(
+            bot=fake_bot_dt,
+            units=[dt],
+            allies=[dt],
+            enemies=[turret],
+            target=Point2((25.0, 20.0)),
+            retreat_point=Point2((10.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        DarkTemplarSkill().execute(ctx_dt)
+        self.assertEqual(dt_cmds[0][0], AbilityId.EFFECT_SHADOWSTRIDE)
+
 
 if __name__ == "__main__":
     unittest.main()

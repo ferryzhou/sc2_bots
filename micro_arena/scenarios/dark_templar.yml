@@ -1,0 +1,45 @@
+skill: dark_templar
+scenarios:
+  - name: dt_vs_siege_tanks
+    # Core Shadow Stride assassination: Blink onto Sieged Tanks and delete them
+    our_units: { DARKTEMPLAR: 4 }
+    enemy_units: { SIEGETANK: 3, MARINE: 8 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 35
+    upgrades: true
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: dt_snipe_turret_bio
+    # Hard detector sniping: kill Missile Turret first so Marines lose detection
+    our_units: { DARKTEMPLAR: 5 }
+    enemy_units: { MISSILETURRET: 1, MARINE: 12 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: hard
+    enemy_ai: focus_fire
+
+  - name: dt_vs_ravens_bio
+    # Hard revealed-combat test: Shadow Stride onto Marines/Marauders under Raven detection
+    our_units: { DARKTEMPLAR: 6 }
+    enemy_units: { RAVEN: 1, MARINE: 12, MARAUDER: 3 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: dt_vs_overseer_hydra_roach_elite
+    # Elite revealed melee micro: 6 Shadow Stride DTs vs Overseer + 6 Hydralisks + 4 Roaches
+    our_units: { DARKTEMPLAR: 6 }
+    enemy_units: { OVERSEER: 1, HYDRALISK: 6, ROACH: 4 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: elite
+    enemy_ai: smart

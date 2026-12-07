@@ -895,8 +895,130 @@
           "rounds": 3
         }
       }
+    },
+    "carrier": {
+      "composite_score": 50.83,
+      "scenarios": {
+        "carrier_vs_hydralisks": {
+          "score": 94.45,
+          "win_pct": 100.0,
+          "survival_pct": 77.8,
+          "hp_surv_pct": 58.0,
+          "killed_pct": 100.0,
+          "trade_ratio": 11.67,
+          "dps_uptime_pct": 37.7,
+          "timeout_pct": 0.0,
+          "avg_elapsed_s": 22.4,
+          "tier": "standard",
+          "enemy_ai": "focus_fire",
+          "rounds": 3
+        },
+        "carrier_vs_vikings": {
+          "score": 45.83,
+          "win_pct": 33.3,
+          "survival_pct": 58.3,
+          "hp_surv_pct": 25.7,
+          "killed_pct": 58.3,
+          "trade_ratio": 1.5,
+          "dps_uptime_pct": 88.3,
+          "timeout_pct": 100.0,
+          "avg_elapsed_s": 45.0,
+          "tier": "hard",
+          "enemy_ai": "smart",
+          "rounds": 3
+        },
+        "carrier_vs_stalkers": {
+          "score": 15.99,
+          "win_pct": 0.0,
+          "survival_pct": 44.4,
+          "hp_surv_pct": 13.5,
+          "killed_pct": 19.5,
+          "trade_ratio": 0.5,
+          "dps_uptime_pct": 45.8,
+          "timeout_pct": 100.0,
+          "avg_elapsed_s": 45.0,
+          "tier": "hard",
+          "enemy_ai": "smart",
+          "rounds": 3
+        },
+        "carrier_vs_corruptor_swarm_elite": {
+          "score": 47.03,
+          "win_pct": 33.3,
+          "survival_pct": 75.0,
+          "hp_surv_pct": 35.3,
+          "killed_pct": 46.5,
+          "trade_ratio": 10.75,
+          "dps_uptime_pct": 45.1,
+          "timeout_pct": 100.0,
+          "avg_elapsed_s": 45.0,
+          "tier": "elite",
+          "enemy_ai": "smart",
+          "rounds": 3
+        }
+      }
+    },
+    "dark_templar": {
+      "composite_score": 41.8,
+      "scenarios": {
+        "dt_vs_siege_tanks": {
+          "score": 67.18,
+          "win_pct": 50.0,
+          "survival_pct": 100.0,
+          "hp_surv_pct": 100.0,
+          "killed_pct": 68.7,
+          "trade_ratio": 24.5,
+          "dps_uptime_pct": 58.9,
+          "timeout_pct": 100.0,
+          "avg_elapsed_s": 35.0,
+          "tier": "standard",
+          "enemy_ai": "focus_fire",
+          "rounds": 3
+        },
+        "dt_snipe_turret_bio": {
+          "score": 83.33,
+          "win_pct": 100.0,
+          "survival_pct": 33.3,
+          "hp_surv_pct": 25.2,
+          "killed_pct": 100.0,
+          "trade_ratio": 0.93,
+          "dps_uptime_pct": 96.3,
+          "timeout_pct": 0.0,
+          "avg_elapsed_s": 11.6,
+          "tier": "hard",
+          "enemy_ai": "focus_fire",
+          "rounds": 3
+        },
+        "dt_vs_ravens_bio": {
+          "score": 7.65,
+          "win_pct": 0.0,
+          "survival_pct": 0.0,
+          "hp_surv_pct": 0.0,
+          "killed_pct": 30.6,
+          "trade_ratio": 0.25,
+          "dps_uptime_pct": 94.9,
+          "timeout_pct": 0.0,
+          "avg_elapsed_s": 6.9,
+          "tier": "hard",
+          "enemy_ai": "smart",
+          "rounds": 3
+        },
+        "dt_vs_overseer_hydra_roach_elite": {
+          "score": 9.03,
+          "win_pct": 0.0,
+          "survival_pct": 0.0,
+          "hp_surv_pct": 0.0,
+          "killed_pct": 36.1,
+          "trade_ratio": 0.4,
+          "dps_uptime_pct": 95.3,
+          "timeout_pct": 0.0,
+          "avg_elapsed_s": 9.4,
+          "tier": "elite",
+          "enemy_ai": "smart",
+          "rounds": 3
+        }
+      }
     }
   },
-  "updated_at": "2026-12-07T04:35:35.901268+00:00",
+  "updated_at": "2026-12-07T05:41:00.450911+00:00",
   "map": "PylonAIE_v4"
 }
