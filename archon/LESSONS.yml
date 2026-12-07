@@ -532,6 +532,18 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l046_three_base_tempest_unlocks_fleet_beacon_and_early_gas_zeroing"
     status: codified
 
+  - id: L047
+    date: "2026-12-06"
+    source: "Div 3 Rematch Audit (#5181912 TyrT 1-base 49-Marine rush)"
+    layer: strategy
+    symptom: "Still built a RoboticsFacility (150m/100g) and only 3 Gateways / 5 combat units by 05:40 against TyrT's 0-gas 1-base pure Marine rush."
+    root_cause: "pure_light_melee_rush required home_threat_value >= 350.0, so a scouted 1-base pure Marine all-in still triggered the gas-bank defensive Robo before Marines arrived at our base, and capped 1-base Gateways at 3."
+    safeguards:
+      - "archon/bot/strategy.py::_classify_situation (trigger pure_light_melee_rush on seen_one_base_allin + >=70% light_ground even before home arrival)"
+      - "archon/bot/strategy.py::_plan_tech_and_production (target 4 Gateways during 1-base pure_light_melee_rush)"
+      - "archon/tests/test_five_pillars.py::test_l047_one_base_marine_rush_suppresses_robo_and_targets_4_gates"
+    status: codified
+
 
 
 

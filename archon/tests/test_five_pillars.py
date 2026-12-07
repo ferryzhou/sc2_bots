@@ -480,6 +480,28 @@ class FivePillarTests(unittest.TestCase):
         self.assertGreaterEqual(plan.composition.get(UnitID.TEMPEST, 0.0), 0.25)
         self.assertEqual(compute_workers_per_gas(80, 120, True), 0)
 
+    def test_l047_one_base_marine_rush_suppresses_robo_and_targets_4_gates(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        # Scouted 1-base pure Marine all-in at 03:30 BEFORE Marines reach our base (home_threat == 0)
+        snap = MacroSnapshot(
+            time=210.0, minerals=200, vespene=180, supply_used=32, supply_cap=38, supply_left=6,
+            workers=22, bases=1, pending_bases=0, gateways=2, robos=0, stargates=0, forges=0,
+            has_cyber=True, has_twilight=False, has_robo_bay=False, has_templar=False,
+            army_value=400.0, army_supply=8.0, opening_complete=True,
+        )
+        intel = EnemyRead(
+            race="Terran", seen_bases=1, seen_one_base_allin=True, seen_bio=True,
+            home_threat_value=0.0,
+            threat=ThreatProfile(light_ground=1.0),
+        )
+        plan = compute_plan(snap, intel)
+        self.assertEqual(plan.target_robos, 0)
+        self.assertGreaterEqual(plan.target_gateways, 4)
+        self.assertGreaterEqual(plan.composition.get(UnitID.ADEPT, 0.0), 0.40)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

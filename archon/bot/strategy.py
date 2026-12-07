@@ -75,7 +75,7 @@ def _classify_situation(snap: MacroSnapshot, intel: EnemyRead) -> _Situation:
     pure_light_melee_rush = ling_flood_defense or (
         intel.threat.light_ground >= 0.70
         and intel.threat.armored_ground < 0.15
-        and intel.home_threat_value >= 350.0
+        and (intel.home_threat_value >= 350.0 or intel.seen_one_base_allin)
         and t < 300.0
     )
 
@@ -288,7 +288,7 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
         target_forges = 2 if (total_bases >= 3 or t >= 420.0) else 1
 
     if sit.one_base_defense:
-        base_gates = (4 if (total_bases >= 2 or sit.ling_flood_defense) else 3) + (1 if snap.minerals >= 350 else 0)
+        base_gates = (4 if (total_bases >= 2 or sit.pure_light_melee_rush) else 3) + (1 if snap.minerals >= 350 else 0)
     else:
         base_gates = max(2, total_bases * 3) + (2 if (snap.minerals >= 600 and total_bases >= 2) else 0)
     target_gateways = min(14, base_gates)
