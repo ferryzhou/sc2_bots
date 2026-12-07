@@ -411,6 +411,25 @@ class FivePillarTests(unittest.TestCase):
         major = EnemyRead(race="Terran", seen_bases=4, home_threat_value=2500.0, lethal_home_threat=True)
         self.assertEqual(compute_plan(snap, major).posture, Posture.DEFEND)
 
+    def test_l044_terran_pure_marine_rush_uses_adepts(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        snap = MacroSnapshot(
+            time=210.0, minerals=150, vespene=100, supply_used=34, supply_cap=46, supply_left=12,
+            workers=26, bases=2, pending_bases=0, gateways=3, robos=0, stargates=0, forges=0,
+            has_cyber=True, has_twilight=False, has_robo_bay=False, has_templar=False,
+            army_value=450.0, army_supply=6.0, opening_complete=True,
+        )
+        intel = EnemyRead(
+            race="Terran", seen_bases=1, seen_one_base_allin=True, seen_bio=True,
+            home_threat_value=600.0, lethal_home_threat=True,
+            threat=ThreatProfile(light_ground=1.0),
+        )
+        plan = compute_plan(snap, intel)
+        self.assertGreaterEqual(plan.composition.get(UnitID.ADEPT, 0.0), 0.35)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
