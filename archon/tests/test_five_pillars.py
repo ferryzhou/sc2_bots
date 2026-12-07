@@ -752,6 +752,24 @@ class FivePillarTests(unittest.TestCase):
         chosen = select_base_defense_target([lone_banshee, *tanks_and_marines], [main_th, nat_th])
         self.assertLess(chosen.distance_to(Point2((49.0, 48.0))), 5.0)
 
+    def test_l070_mass_air_strips_zealot_completely(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        snap = MacroSnapshot(
+            time=400.0, minerals=700, vespene=30, supply_used=50, supply_cap=64, supply_left=14,
+            workers=22, bases=1, pending_bases=0, gateways=4, robos=0, stargates=1, forges=0,
+            has_cyber=True, has_twilight=False, has_robo_bay=False, has_templar=False,
+            army_value=1000.0, army_supply=20.0, opening_complete=True,
+        )
+        intel = EnemyRead(
+            race="Protoss", seen_bases=1, seen_mass_air=True, seen_air_combat=True,
+            threat=ThreatProfile(armored_air=0.90),
+        )
+        plan = compute_plan(snap, intel)
+        self.assertNotIn(UnitID.ZEALOT, plan.composition)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

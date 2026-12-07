@@ -599,6 +599,10 @@ def _choose_composition(
         )
 
     _apply_bank_feedback(weights, snap, intel, sit, want_robo_bay=want_robo_bay, allow_ht=allow_ht)
+    # L070 (who 10 VoidRays / 17 Banshees / 46 Tempests): Strip Zealot completely against pure/dominant
+    # air (>=55% air_share) so allocator never warps 15 zero-AA Zealots whenever gas dips <50g.
+    if intel.threat.air_share >= 0.55 and len(weights) > 1:
+        weights.pop(UnitID.ZEALOT, None)
     total = sum(weights.values()) or 1.0
     return {k: v / total for k, v in weights.items() if v > 0}
 

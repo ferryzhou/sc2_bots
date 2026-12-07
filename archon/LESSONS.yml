@@ -784,6 +784,27 @@ lessons:
       - "archon/bot/combat.py::CombatController.execute (issue direct move(retreat_point) for combat units when battle_retreat is True)"
     status: codified
 
+  - id: L070
+    date: "2026-12-07"
+    source: "Sprint 7 Game 5 (who proxy 10 VoidRays + 9 Batteries: 15 Zealots warped into flying VoidRays)"
+    layer: strategy
+    symptom: "Warped 15 Zealots (1500m) against 10 flying VoidRays whenever gas dipped <50g."
+    root_cause: "Leaving ZEALOT: 0.10 in seen_mass_air composition allowed allocator.py to warp Zealots on low gas."
+    safeguards:
+      - "archon/bot/strategy.py::_choose_composition (pop UnitID.ZEALOT completely when seen_mass_air or air_share>=0.55)"
+      - "archon/tests/test_five_pillars.py::test_l070_mass_air_strips_zealot_completely"
+    status: codified
+
+  - id: L071
+    date: "2026-12-07"
+    source: "Sprint 7 Macro Audit (ArchonBot never cast Battery Overcharge anywhere in the codebase)"
+    layer: macro
+    symptom: "Shield Batteries at natural/ramp ran dry during timing pushes while Nexuses sat on 50-100 energy."
+    root_cause: "No BATTERYOVERCHARGE_BATTERYOVERCHARGE logic existed in macro.py."
+    safeguards:
+      - "archon/bot/macro.py::MacroController._apply_chrono (cast Battery Overcharge on threatened Shield Batteries with damaged allies and reserve 50 energy in DEFEND)"
+    status: codified
+
 
 
 
