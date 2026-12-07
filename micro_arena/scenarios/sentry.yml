@@ -1,0 +1,45 @@
+skill: sentry
+scenarios:
+  - name: sentry_guardian_shield_vs_marines
+    # Core Guardian Shield value: -2 dmg/shot cuts Marine DPS by ~33% so Stalkers crush Marines
+    our_units: { SENTRY: 2, STALKER: 6 }
+    enemy_units: { MARINE: 18 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 40
+    upgrades: false
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: sentry_forcefield_vs_zealots
+    # Core Force Field value: wall off Charge Zealots so Stalkers/Sentries kite and delete them
+    our_units: { SENTRY: 3, STALKER: 6 }
+    enemy_units: { ZEALOT: 10 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: hard
+    enemy_ai: focus_fire
+
+  - name: sentry_vs_roach_ling_swarm
+    # Hard combined Guardian Shield + Force Field test against Roach + Zergling swarm
+    our_units: { SENTRY: 3, STALKER: 6, IMMORTAL: 1 }
+    enemy_units: { ROACH: 8, ZERGLING: 18 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 45
+    upgrades: false
+    tier: hard
+    enemy_ai: smart
+
+  - name: sentry_vs_hydra_ling_bane_elite
+    # Elite Guardian Shield (-2 vs Hydras) + Force Field (block Ling/Bane) test
+    our_units: { SENTRY: 3, STALKER: 8 }
+    enemy_units: { HYDRALISK: 7, ZERGLING: 16, BANELING: 4 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
