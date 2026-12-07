@@ -48,8 +48,14 @@ FRONTLINE_TYPES = {
 }
 BACKLINE_TYPES = {
     UnitID.COLOSSUS,
+    UnitID.HIGHTEMPLAR,
+    UnitID.SENTRY,
     UnitID.OBSERVER,
     UnitID.MEDIVAC,
+    UnitID.RAVEN,
+    UnitID.GHOST,
+    UnitID.INFESTOR,
+    UnitID.VIPER,
     UnitID.SIEGETANK,
     UnitID.SIEGETANKSIEGED,
     UnitID.BANSHEE,
@@ -352,6 +358,11 @@ class MicroArenaBot(BotAI):
             self._dps_active_ticks = 0
             self._dps_total_ticks = 0
             self._round_start_time = self.time
+            caster_tags = [
+                u.tag for u in ours if u.type_id in (UnitID.HIGHTEMPLAR, UnitID.SENTRY)
+            ]
+            if caster_tags:
+                await self.client.debug_set_unit_value(caster_tags, 1, 125.0)
             self._by_unit, self._by_name = build_skill_registry()
             self.shared.fight_active = True
             self._phase = "FIGHT"

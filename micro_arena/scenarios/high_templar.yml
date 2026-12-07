@@ -1,0 +1,45 @@
+skill: high_templar
+scenarios:
+  - name: ht_storm_vs_terran_bio
+    # Core Psi Storm + Feedback strength: melt Stim Marines while stripping Medivac energy
+    our_units: { HIGHTEMPLAR: 3, ZEALOT: 6 }
+    enemy_units: { MARINE: 18, MEDIVAC: 2 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: ht_storm_vs_hydra_ling_bane
+    # Hard anti-clump storming vs Zerg swarm with smart kiting
+    our_units: { HIGHTEMPLAR: 3, ZEALOT: 6 }
+    enemy_units: { HYDRALISK: 6, ZERGLING: 16, BANELING: 4 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: ht_feedback_vs_medivac_bio
+    # Hard combined-arms Feedback + Storm vs Stim Bio + 3 Medivacs
+    our_units: { HIGHTEMPLAR: 4, STALKER: 4, ZEALOT: 4 }
+    enemy_units: { MARINE: 16, MARAUDER: 4, MEDIVAC: 3 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: ht_storm_vs_muta_ling_bane_elite
+    # Elite anti-air & anti-ground Psi Storm vs 9 Mutalisks + 16 Zerglings + 4 Banelings
+    our_units: { HIGHTEMPLAR: 4, STALKER: 6 }
+    enemy_units: { MUTALISK: 9, ZERGLING: 16, BANELING: 4 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: elite
+    enemy_ai: smart

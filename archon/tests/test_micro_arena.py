@@ -361,6 +361,101 @@ class MicroArenaHarnessTests(unittest.TestCase):
         self.assertEqual(len(attacks), 1)
         self.assertEqual(attacks[0].type_id, UnitID.VIKINGFIGHTER)
 
+    def test_high_templar_non_stacking_psi_storm_and_priority_feedback(self):
+        from sc2.ids.ability_id import AbilityId
+        from bot.skills.high_templar import HighTemplarSkill
+        from bot.types import Posture, SkillContext
+
+        casts_1: list = []
+        casts_2: list = []
+
+        def _make_ht(x: float, y: float, tag: int, energy: float, sink: list):
+            ht = _fake_unit(UnitID.HIGHTEMPLAR, x, y, hp=40.0, hp_max=40.0, shield=40.0, shield_max=40.0, ground_range=6.0)
+            ht.tag = tag
+            ht.energy = energy
+            ht.health_percentage = 1.0
+            ht.move = lambda pt: sink.append(("move", pt))
+            ht.__call__ = None
+            return ht
+
+        class _CallableHT:
+            def __init__(self, x: float, y: float, tag: int, energy: float, sink: list):
+                self._u = _fake_unit(UnitID.HIGHTEMPLAR, x, y, hp=40.0, hp_max=40.0, shield=40.0, shield_max=40.0, ground_range=6.0)
+                self._u.tag = tag
+                self._u.energy = energy
+                self._u.health_percentage = 1.0
+                self._u.move = lambda pt: sink.append(("move", pt))
+                self._sink = sink
+
+            def __getattr__(self, name):
+                return getattr(self._u, name)
+
+            def __call__(self, ability, target=None):
+                self._sink.append((ability, target))
+
+        ht1 = _CallableHT(20.0, 20.0, 1, 100.0, casts_1)
+        ht2 = _CallableHT(20.0, 21.0, 2, 100.0, casts_2)
+
+        # Clump of 4 Marines at (27, 20) + high-energy Ghost at (28, 22)
+        marines = []
+        for idx, (mx, my) in enumerate(((27.0, 20.0), (27.4, 20.3), (26.8, 19.7), (27.2, 19.9)), start=10):
+            m = _fake_unit(UnitID.MARINE, mx, my, hp=45.0, hp_max=45.0, ground_range=5.0)
+            m.tag = idx
+            m.is_biological = True
+            m.is_structure = False
+            m.can_attack = True
+            m.energy = 0.0
+            marines.append(m)
+
+        ghost = _fake_unit(UnitID.GHOST, 28.0, 22.0, hp=100.0, hp_max=100.0, ground_range=6.0)
+        ghost.tag = 99
+        ghost.is_biological = True
+        ghost.is_structure = False
+        ghost.can_attack = True
+        ghost.energy = 100.0
+
+        fake_bot = SimpleNamespace(
+            time=10.0,
+            state=SimpleNamespace(effects=[]),
+            in_pathing_grid=lambda _pt: True,
+        )
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=[ht1, ht2],
+            allies=[ht1, ht2],
+            enemies=[*marines, ghost],
+            target=Point2((27.0, 20.0)),
+            retreat_point=Point2((12.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        skill = HighTemplarSkill()
+        skill.execute(ctx)
+        # HT1 Feedbacks lethal Ghost first; HT2 Storms the Marine clump (no double-Feedback, no double-Storm)
+        self.assertEqual(casts_1[0][0], AbilityId.FEEDBACK_FEEDBACK)
+        self.assertEqual(casts_1[0][1].tag, 99)
+        self.assertEqual(casts_2[0][0], AbilityId.PSISTORM_PSISTORM)
+
+        # A 3rd HT on the next tick must NOT double-storm the already-stormed Marine clump
+        casts_3: list = []
+        ht3 = _CallableHT(20.0, 19.0, 3, 100.0, casts_3)
+        ctx3 = SkillContext(
+            bot=fake_bot,
+            units=[ht3],
+            allies=[ht3],
+            enemies=marines,
+            target=Point2((27.0, 20.0)),
+            retreat_point=Point2((12.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        skill.execute(ctx3)
+        self.assertFalse(any(c[0] == AbilityId.PSISTORM_PSISTORM for c in casts_3))
+
 
 if __name__ == "__main__":
     unittest.main()
