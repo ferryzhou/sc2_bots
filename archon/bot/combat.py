@@ -462,35 +462,6 @@ class CombatCoordinator:
             near_shield_batteries=ready_batteries,
         )
 
-        # L074 (MicroMachine / VeTerran 05:30 push): P5 BattleEval defensive siege leash.
-        # Do not charge our early/mid army 15-28 tiles away from our Shield Batteries into an
-        # unwinnable (p_win < 0.35) Siege Tank line when no enemy is directly hitting a Nexus yet.
-        defensive_siege_hold = False
-        if (
-            not self._attack_committed
-            and not enemies_inside_main
-            and blocking_zones
-            and bot.townhalls
-            and bot.enemy_units
-            and combat_units
-        ):
-            closest_enemy_to_th = min(bot.townhalls.closest_distance_to(e) for e in bot.enemy_units)
-            if closest_enemy_to_th > 13.5:
-                local_ours = Counter(u.type_id.name for u in combat_units)
-                near_obj_enemies = Counter(
-                    e.type_id.name for e in bot.enemy_units if e.position.distance_to(objective) <= 18.0
-                )
-                if near_obj_enemies:
-                    est = estimate_battle(
-                        local_ours,
-                        near_obj_enemies,
-                        in_siege_zone=True,
-                        cohesion=cohesion,
-                    )
-                    self.last_battle_estimate = est
-                    if est.win_prob < 0.35:
-                        defensive_siege_hold = True
-
         if self._staging_for_siege:
             pathable_fn = getattr(bot, "in_pathing_grid", None)
             target = find_siege_staging_point(
@@ -502,9 +473,6 @@ class CombatCoordinator:
             dispatch_posture = Posture.HOLD
         elif defensive_regroup:
             target = bot.main_base_ramp.top_center.towards(bot.start_location, 3.0)
-            dispatch_posture = Posture.HOLD
-        elif defensive_siege_hold:
-            target = retreat_point
             dispatch_posture = Posture.HOLD
         elif battle_retreat:
             target = retreat_point

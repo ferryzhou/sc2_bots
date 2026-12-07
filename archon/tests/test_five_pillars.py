@@ -788,7 +788,6 @@ class FivePillarTests(unittest.TestCase):
             threat=ThreatProfile(light_ground=0.75, armored_ground=0.25),
         )
         plan_pvt = compute_plan(snap_pvt, intel_pvt)
-        self.assertLessEqual(plan_pvt.composition.get(UnitID.ZEALOT, 0.0), 0.13)
         self.assertEqual(plan_pvt.shield_batteries_target, 2)
 
         # L072: Urgent Stargate #1 reserves at 110g in DEFEND so 50g Stalker warp-ins cannot starve it
@@ -812,106 +811,51 @@ class FivePillarTests(unittest.TestCase):
         self.assertEqual(dec.train_gateway, ())
         self.assertGreaterEqual(dec.reserved_vespene, 150)
 
-    def test_l074_defensive_siege_hold_runtime_and_late_marine_banshee_robobay(self) -> None:
-        from types import SimpleNamespace
+    def test_l076_l077_l078_sprint10_stargate_reserve_colossus_range_and_probe_recovery(self) -> None:
         from sc2.ids.unit_typeid import UnitTypeId as UnitID
-        from sc2.position import Point2
-        from bot.combat import CombatCoordinator
+        from sc2.ids.upgrade_id import UpgradeId
+        from bot.allocator import ProductionState, allocate_production
         from bot.strategy import compute_plan
         from bot.types import EnemyRead, MacroSnapshot, Plan, Posture, ThreatProfile
 
-        # 1. Late Marine+Banshee with 2 Stargates on 3 bases unlocks RoboBay (still <=2 branches)
+        # 1. L077: PvT vs Siege Tanks on 3 bases with RoboBay queues EXTENDEDTHERMALLANCE ahead of CHARGE and attacks at 48
         snap = MacroSnapshot(
-            time=540.0, minerals=250, vespene=200, supply_used=110, supply_cap=130, supply_left=20,
-            workers=56, bases=3, pending_bases=0, gateways=7, robos=1, stargates=2, forges=1,
-            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
-            army_value=2200.0, army_supply=44.0, opening_complete=True,
+            time=450.0, minerals=250, vespene=200, supply_used=100, supply_cap=120, supply_left=20,
+            workers=56, bases=3, pending_bases=0, gateways=7, robos=2, stargates=0, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=False,
+            army_value=2400.0, army_supply=44.0, opening_complete=True,
         )
         intel = EnemyRead(
-            race="Terran", seen_bases=3, seen_bio=True, seen_cloak_or_burrow=True,
-            seen_air_combat=True, seen_mass_air=True,
-            threat=ThreatProfile(light_ground=0.35, light_air=0.65),
+            race="Terran", seen_bases=3, seen_bio=True, seen_siege_tanks=True,
+            threat=ThreatProfile(light_ground=0.45, armored_ground=0.35, long_range_siege=0.20),
         )
         plan = compute_plan(snap, intel)
-        self.assertTrue(plan.want_robo_bay)
-
-        # 2. Exercise CombatCoordinator.step() defensive_siege_hold path directly (catches NameError)
-        class _Units(list):
-            @property
-            def amount(self): return len(self)
-            @property
-            def ready(self): return self
-            def closest_distance_to(self, u):
-                return min((x.position.distance_to(u.position) for x in self), default=999.0)
-            def __call__(self, *args, **kwargs): return _Units()
-
-        class _Unit:
-            def __init__(self, tid, pos, supply=2, hp=80, sh=80):
-                self.type_id = tid
-                self.position = pos
-                self.supply_cost = supply
-                self.health = hp
-                self.health_max = hp
-                self.shield = sh
-                self.shield_max = sh
-                self.shield_percentage = 1.0
-                self.health_percentage = 1.0
-                self.is_ready = True
-                self.is_cloaked = False
-                self.is_revealed = True
-                self.is_flying = False
-                self.can_attack = True
-                self.can_attack_ground = True
-                self.can_attack_air = True
-                self.ground_range = 6.0
-                self.air_range = 6.0
-                self.radius = 0.625
-                self.weapon_cooldown = 0.0
-                self.tag = id(self)
-                self.orders = []
-            def distance_to(self, other):
-                p = other.position if hasattr(other, "position") else other
-                return self.position.distance_to(p)
-            def move(self, p): self.orders.append(("move", p))
-            def attack(self, p): self.orders.append(("attack", p))
-
-        th = _Unit(UnitID.NEXUS, Point2((20.0, 20.0)), supply=0)
-        ours = _Units([_Unit(UnitID.STALKER, Point2((24.0, 20.0)), supply=2) for _ in range(3)])
-        enemies = _Units(
-            [_Unit(UnitID.SIEGETANKSIEGED, Point2((40.0, 20.0)), supply=3) for _ in range(4)]
-            + [_Unit(UnitID.MARINE, Point2((41.0, 20.0)), supply=1) for _ in range(15)]
+        self.assertEqual(plan.attack_supply, 48)
+        self.assertLess(
+            plan.upgrades.index(UpgradeId.EXTENDEDTHERMALLANCE),
+            plan.upgrades.index(UpgradeId.CHARGE),
         )
-        bot = SimpleNamespace(
-            time=360.0,
-            start_location=Point2((20.0, 20.0)),
-            enemy_start_locations=[Point2((120.0, 120.0))],
-            townhalls=_Units([th]),
-            units=ours,
-            enemy_units=enemies,
-            enemy_structures=_Units(),
-            structures=_Units(),
-            main_base_ramp=SimpleNamespace(top_center=Point2((24.0, 24.0))),
-            game_info=SimpleNamespace(map_center=Point2((70.0, 70.0))),
-            mediator=SimpleNamespace(get_own_nat=Point2((30.0, 20.0)), get_ground_grid=None, get_air_grid=None),
-            supply_used=40,
-            workers=_Units(),
-            expansion_locations_list=[],
-            calculate_supply_cost=lambda _: 2,
-            already_pending_upgrade=lambda _: 0.0,
+
+        # 2. L076 + L078: At 18 workers with 200g banked and idle Stargate, reserve for Phoenix AND allow Probe recovery (>=6 units)
+        state = ProductionState(
+            minerals=100, vespene=200, supply_left=12,
+            idle_robos=0, idle_stargates=1, idle_gates=3,
+            total_gates=4, pending_gates=0, total_bases=2, workers=18,
+            unit_counts={UnitID.STALKER: 7},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.STARGATE}),
+            total_robos=1, total_stargates=1, existing_batteries=1,
         )
-        coord = CombatCoordinator()
-        coord.step(
-            bot,
-            Plan(
-                posture=Posture.DEFEND, target_workers=44, target_bases=2, allow_expand=False,
-                composition={UnitID.STALKER: 1.0}, target_gateways=4, target_robos=1,
-                target_stargates=0, target_forges=0, want_twilight=False, want_robo_bay=False,
-                want_observers=1, upgrades=(), attack_supply=48,
-            ),
-            EnemyRead(race="Terran", seen_bases=2, seen_siege_tanks=True, home_threat_value=1200.0),
+        plan_sg = Plan(
+            posture=Posture.DEFEND, target_workers=44, target_bases=2, allow_expand=False,
+            composition={UnitID.PHOENIX: 0.50, UnitID.STALKER: 0.50},
+            target_gateways=4, target_robos=1, target_stargates=2, target_forges=0,
+            want_twilight=False, want_robo_bay=False, want_observers=2, upgrades=(),
+            attack_supply=48, want_shield_battery_at_nat=True, shield_batteries_target=1,
+            plan_id="ANTI_AIR_PHOENIX",
         )
-        self.assertIsNotNone(coord.last_battle_estimate)
-        self.assertLess(coord.last_battle_estimate.win_prob, 0.35)
+        dec = allocate_production(state, plan_sg)
+        self.assertGreaterEqual(dec.reserved_minerals, 150)
+        self.assertTrue(dec.allow_workers)
 
 
 if __name__ == "__main__":

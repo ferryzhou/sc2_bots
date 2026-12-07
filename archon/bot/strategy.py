@@ -408,9 +408,10 @@ def _plan_upgrades(
         if allow_forge:
             upgrades.extend(_GROUND_FORGE_UPGRADES)
     elif intel.race == "Terran" and intel.seen_siege_tanks:
-        upgrades.extend([UpgradeId.BLINKTECH, UpgradeId.CHARGE])
+        upgrades.append(UpgradeId.BLINKTECH)
         if tech.want_robo_bay or snap.has_robo_bay:
             upgrades.append(UpgradeId.EXTENDEDTHERMALLANCE)
+        upgrades.append(UpgradeId.CHARGE)
         if allow_forge:
             upgrades.extend(_GROUND_FORGE_UPGRADES)
     else:
@@ -425,6 +426,10 @@ def _plan_upgrades(
 
 def _attack_supply_threshold(snap: MacroSnapshot, intel: EnemyRead) -> int:
     if intel.seen_siege_tanks:
+        # L077: Hit Terran at 48 supply once 3+ bases + Colossus/Stargate tech is online instead of
+        # waiting for 56 supply while Terran expands to 8-9 Command Centers + 12 Tanks + Battlecruisers.
+        if (snap.bases + snap.pending_bases) >= 3 and (snap.has_robo_bay or snap.stargates >= 1):
+            return 48
         return 56
     if intel.seen_mass_air or intel.seen_greater_spire_or_broodlord or intel.seen_tempest:
         return 46
@@ -609,20 +614,6 @@ def _choose_composition(
         )
 
     _apply_bank_feedback(weights, snap, intel, sit, want_robo_bay=want_robo_bay, allow_ht=allow_ht)
-    # L073 (MicroMachine / VeTerran 05:30 push): Un-Charged slow Zealots melt to Stim Marine/Marauder
-    # kiting & Siege Tanks for near-zero damage. Cap PvT Zealot share at <=0.12 before RoboBay
-    # (unless floating >=600m/<100g) so early warp-ins prioritize Blink Stalkers & Immortals.
-    if (
-        intel.race == "Terran"
-        and not snap.has_robo_bay
-        and not (snap.minerals >= 600 and snap.vespene < 100)
-        and UnitID.ZEALOT in weights
-        and weights[UnitID.ZEALOT] > 0.12
-    ):
-        excess = weights[UnitID.ZEALOT] - 0.12
-        weights[UnitID.ZEALOT] = 0.12
-        weights[UnitID.STALKER] = weights.get(UnitID.STALKER, 0.0) + excess * 0.65
-        weights[UnitID.IMMORTAL] = weights.get(UnitID.IMMORTAL, 0.0) + excess * 0.35
     # L070 (who 10 VoidRays / 17 Banshees / 46 Tempests): Strip Zealot completely against pure/dominant
     # air (>=55% air_share) so allocator never warps 15 zero-AA Zealots whenever gas dips <50g.
     if intel.threat.air_share >= 0.55 and len(weights) > 1:
