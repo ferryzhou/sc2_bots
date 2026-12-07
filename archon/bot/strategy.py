@@ -456,6 +456,7 @@ def _base_composition(
 def _apply_bank_feedback(
     weights: dict[UnitID, float],
     snap: MacroSnapshot,
+    intel: EnemyRead,
     sit: _Situation,
     *,
     want_robo_bay: bool,
@@ -476,7 +477,11 @@ def _apply_bank_feedback(
         elif want_robo_bay and snap.has_robo_bay:
             weights[UnitID.COLOSSUS] = weights.get(UnitID.COLOSSUS, 0.0) + 0.15
     elif snap.minerals >= 600 and snap.vespene < 100:
-        weights[UnitID.ZEALOT] = weights.get(UnitID.ZEALOT, 0.0) + 0.25
+        if sit.skytoss_needed or sit.mass_air or intel.seen_tempest:
+            # L045 (DannyMars / MicroMachine): Never dump 4000+ minerals into 0-AA Zealots vs air armies
+            weights[UnitID.STALKER] = weights.get(UnitID.STALKER, 0.0) + 0.25
+        else:
+            weights[UnitID.ZEALOT] = weights.get(UnitID.ZEALOT, 0.0) + 0.25
 
 
 def _choose_composition(
@@ -527,7 +532,7 @@ def _choose_composition(
             blend_strength=0.45,
         )
 
-    _apply_bank_feedback(weights, snap, sit, want_robo_bay=want_robo_bay, allow_ht=allow_ht)
+    _apply_bank_feedback(weights, snap, intel, sit, want_robo_bay=want_robo_bay, allow_ht=allow_ht)
     total = sum(weights.values()) or 1.0
     return {k: v / total for k, v in weights.items() if v > 0}
 

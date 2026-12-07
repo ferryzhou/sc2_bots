@@ -430,6 +430,35 @@ class FivePillarTests(unittest.TestCase):
         plan = compute_plan(snap, intel)
         self.assertGreaterEqual(plan.composition.get(UnitID.ADEPT, 0.0), 0.35)
 
+    def test_l045_no_zealot_mineral_dump_vs_air_and_heavy_rush_regroup(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.combat import should_regroup_home_defense
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, Posture, ThreatProfile
+
+        # 1. Floating 800m / 40g vs Capital Air -> must NOT dump minerals into Zealots (must favor Stalker/Tempest)
+        snap = MacroSnapshot(
+            time=660.0, minerals=800, vespene=40, supply_used=140, supply_cap=160, supply_left=20,
+            workers=66, bases=4, pending_bases=0, gateways=10, robos=1, stargates=3, forges=2,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=3200.0, army_supply=60.0, opening_complete=True, fleet_beacons=1,
+        )
+        intel = EnemyRead(
+            race="Protoss", seen_bases=4, seen_air_combat=True, seen_capital_air=True, seen_tempest=True,
+            threat=ThreatProfile(armored_air=0.70, armored_ground=0.30),
+        )
+        plan = compute_plan(snap, intel)
+        self.assertLessEqual(plan.composition.get(UnitID.ZEALOT, 0.0), 0.10)
+        self.assertGreaterEqual(plan.composition.get(UnitID.STALKER, 0.0), 0.35)
+
+        # 2. Heavy 600+ Marine rush with only 6 supply of defenders -> regroup on ramp even with Batteries
+        self.assertTrue(
+            should_regroup_home_defense(
+                posture=Posture.DEFEND, combat_supply=6.0, home_threat_value=750.0,
+                has_home_siege=False, enemies_inside_main=False, near_shield_batteries=2,
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
