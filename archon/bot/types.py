@@ -164,6 +164,7 @@ class Plan:
     plan_id: str = "standard"
     milestones: tuple[PlanMilestone, ...] = ()
     win_prob_estimate: float = 0.5
+    want_mineral_line_cannons: bool = False
 
 
 @dataclass(frozen=True)
