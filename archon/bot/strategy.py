@@ -349,6 +349,8 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
 
     if sit.one_base_defense:
         shield_batteries_target = 2 if sit.ling_flood_defense else 3
+    elif total_bases >= 3 and t >= 175.0:
+        shield_batteries_target = 2
     elif total_bases >= 2 and (intel.seen_early_aggression or intel.lethal_home_threat or t >= 175.0):
         shield_batteries_target = 1
     else:
@@ -599,6 +601,20 @@ def _choose_composition(
         )
 
     _apply_bank_feedback(weights, snap, intel, sit, want_robo_bay=want_robo_bay, allow_ht=allow_ht)
+    # L073 (MicroMachine / VeTerran 05:30 push): Un-Charged slow Zealots melt to Stim Marine/Marauder
+    # kiting & Siege Tanks for near-zero damage. Cap PvT Zealot share at <=0.12 before RoboBay
+    # (unless floating >=600m/<100g) so early warp-ins prioritize Blink Stalkers & Immortals.
+    if (
+        intel.race == "Terran"
+        and not snap.has_robo_bay
+        and not (snap.minerals >= 600 and snap.vespene < 100)
+        and UnitID.ZEALOT in weights
+        and weights[UnitID.ZEALOT] > 0.12
+    ):
+        excess = weights[UnitID.ZEALOT] - 0.12
+        weights[UnitID.ZEALOT] = 0.12
+        weights[UnitID.STALKER] = weights.get(UnitID.STALKER, 0.0) + excess * 0.65
+        weights[UnitID.IMMORTAL] = weights.get(UnitID.IMMORTAL, 0.0) + excess * 0.35
     # L070 (who 10 VoidRays / 17 Banshees / 46 Tempests): Strip Zealot completely against pure/dominant
     # air (>=55% air_share) so allocator never warps 15 zero-AA Zealots whenever gas dips <50g.
     if intel.threat.air_share >= 0.55 and len(weights) > 1:
