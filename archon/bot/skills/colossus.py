@@ -237,8 +237,10 @@ class ColossusSkill(UnitSkill):
                 # Point 4.5 units behind the friendly frontline away from enemy center
                 shelter_pt = Point2((fcx, fcy)).towards(Point2((ecx, ecy)), -4.5)
 
-            # Evade dedicated anti-air hunters when weapon on cooldown or shields worn
-            if close_hunters and (u.weapon_cooldown > ready_cd or u.shield_percentage < 0.45):
+            # Evade dedicated anti-air hunters on weapon cooldown (Colossi at 3.15 speed cannot outrun
+            # 3.85-speed Vikings, so keep firing Thermal Lance on ready_cd unless critically low).
+            critically_low = u.shield_percentage < 0.12 and u.health_percentage < 0.55 and (healthy_colossi >= 1 or len(frontline) >= 2)
+            if close_hunters and (u.weapon_cooldown > ready_cd or critically_low):
                 pt = _safe_retreat_point(
                     bot, u, close_hunters, distance=4.0, fallback=ctx.retreat_point, shelter_bias=shelter_pt
                 )

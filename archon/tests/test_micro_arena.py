@@ -293,6 +293,74 @@ class MicroArenaHarnessTests(unittest.TestCase):
         self.assertEqual(len(attacks_safe), 1)
         self.assertEqual(len(moves_safe), 0)
 
+    def test_stalker_escorting_colossus_prioritizes_viking_over_marauder(self):
+        from bot.skills.stalker import StalkerSkill
+        from bot.types import Posture, SkillContext
+
+        attacks: list = []
+        st = _fake_unit(UnitID.STALKER, 20.0, 20.0, hp=80.0, hp_max=80.0, shield=80.0, shield_max=80.0, ground_range=6.0)
+        st.tag = 1
+        st.radius = 0.625
+        st.air_range = 6.0
+        st.can_attack_air = True
+        st.weapon_cooldown = 0.0
+        st.real_speed = 4.13
+        st.attack_upgrade_level = 0
+        st.has_buff = lambda _b: False
+        st.move = lambda _pt: None
+        st.attack = lambda t: attacks.append(t)
+
+        col = _fake_unit(UnitID.COLOSSUS, 17.0, 20.0, hp=200.0, hp_max=200.0, shield=150.0, shield_max=150.0, ground_range=9.0)
+        col.tag = 2
+
+        mar = _fake_unit(UnitID.MARAUDER, 25.0, 20.0, hp=125.0, hp_max=125.0, ground_range=6.0)
+        mar.tag = 3
+        mar.radius = 0.5625
+        mar.real_speed = 3.15
+        mar.is_armored = True
+        mar.armor = 1
+        mar.armor_upgrade_level = 0
+        mar.shield_upgrade_level = 0
+        mar.can_attack = True
+        mar.has_buff = lambda _b: False
+
+        vik = _fake_unit(UnitID.VIKINGFIGHTER, 27.5, 20.0, hp=135.0, hp_max=135.0, ground_range=0.0)
+        vik.tag = 4
+        vik.is_flying = True
+        vik.radius = 0.75
+        vik.air_range = 9.0
+        vik.real_speed = 3.85
+        vik.is_armored = True
+        vik.armor = 0
+        vik.armor_upgrade_level = 0
+        vik.shield_upgrade_level = 0
+        vik.can_attack = True
+        vik.can_attack_air = True
+        vik.has_buff = lambda _b: False
+
+        fake_bot = SimpleNamespace(
+            time=10.0,
+            client=SimpleNamespace(game_step=4),
+            state=SimpleNamespace(effects=[]),
+            already_pending_upgrade=lambda _u: 0.0,
+            in_pathing_grid=lambda _pt: True,
+        )
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=[st],
+            allies=[st, col],
+            enemies=[mar, vik],
+            target=Point2((26.0, 20.0)),
+            retreat_point=Point2((10.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        StalkerSkill().execute(ctx)
+        self.assertEqual(len(attacks), 1)
+        self.assertEqual(attacks[0].type_id, UnitID.VIKINGFIGHTER)
+
 
 if __name__ == "__main__":
     unittest.main()
