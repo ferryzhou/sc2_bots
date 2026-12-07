@@ -16,7 +16,13 @@ from sc2.ids.upgrade_id import UpgradeId
 from sc2.position import Point2
 from sc2.unit import Unit
 
-from bot.skills.base import UnitSkill, can_shoot_target, effective_range
+from bot.skills.base import (
+    UnitSkill,
+    can_shoot_target,
+    collect_danger_effects,
+    dodge_effect_point,
+    effective_range,
+)
 from bot.types import SkillContext
 
 STALKER_PRIORITY: dict[UnitID, float] = {
@@ -447,6 +453,7 @@ class StalkerSkill(UnitSkill):
         dmg_cache = {e.tag: _estimate_shot_damage(units[0], e) for e in enemies}
         assigned_damage: dict[int, float] = {}
         is_lone_cleanup = len(enemies) == 1 and len(units) >= 3
+        danger_zones = collect_danger_effects(bot)
 
         for u in sorted(units, key=lambda s: (s.weapon_cooldown > melee_ready_cd, s.weapon_cooldown, s.tag)):
             nearby = [e for e in enemies if u.distance_to(e) <= 15.0]
@@ -481,6 +488,13 @@ class StalkerSkill(UnitSkill):
                 shield_frac=shield_frac, hp_frac=hp_frac, ehp_lost=ehp_lost, recently_hit=recently_hit, now=now,
             ):
                 continue
+
+            # 1b. Step out of incoming Corrosive Bile / Psi Storm / Nuke zones (saves Blink for focus-fire)
+            if danger_zones:
+                dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+                if dodge_pt is not None:
+                    u.move(dodge_pt)
+                    continue
 
             # 2. Critical survival retreat when Blink is unavailable
             base_ready_cd = ranged_ready_cd if has_ranged_threat else melee_ready_cd

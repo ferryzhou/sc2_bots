@@ -62,7 +62,7 @@
       }
     },
     "stalker": {
-      "composite_score": 67.88,
+      "composite_score": 71.56,
       "scenarios": {
         "blink_stalkers_vs_marines_medivac": {
           "score": 36.49,
@@ -149,18 +149,18 @@
           "rounds": 3
         },
         "blink_stalkers_vs_roach_ravager_elite": {
-          "score": 33.39,
-          "win_pct": 33.3,
-          "survival_pct": 6.7,
-          "hp_surv_pct": 3.2,
-          "killed_pct": 60.2,
-          "trade_ratio": 0.9,
-          "dps_uptime_pct": 94.5,
+          "score": 59.15,
+          "win_pct": 60.0,
+          "survival_pct": 26.0,
+          "hp_surv_pct": 7.1,
+          "killed_pct": 90.6,
+          "trade_ratio": 1.39,
+          "dps_uptime_pct": 89.2,
           "timeout_pct": 0.0,
-          "avg_elapsed_s": 28.6,
+          "avg_elapsed_s": 33.0,
           "tier": "elite",
           "enemy_ai": "smart",
-          "rounds": 3
+          "rounds": 5
         }
       }
     },
@@ -592,6 +592,6 @@
       }
     }
   },
-  "updated_at": "2026-12-07T00:02:02.235756+00:00",
+  "updated_at": "2026-12-07T00:31:02.886734+00:00",
   "map": "PylonAIE_v4"
 }
