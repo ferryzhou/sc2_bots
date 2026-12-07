@@ -10,6 +10,7 @@ from bot.skills.disruptor import DisruptorSkill
 from bot.skills.high_templar import HighTemplarSkill
 from bot.skills.immortal import ImmortalSkill
 from bot.skills.observer import ObserverSkill
+from bot.skills.oracle import OracleSkill
 from bot.skills.phoenix import PhoenixSkill
 from bot.skills.probe import ProbeSkill
 from bot.skills.sentry import SentrySkill
@@ -22,6 +23,7 @@ ALL_SKILL_CLASSES: tuple[type[UnitSkill], ...] = (
     ArchonSkill,
     DisruptorSkill,
     HighTemplarSkill,
+    OracleSkill,
     SentrySkill,
     StalkerSkill,
     ZealotSkill,
