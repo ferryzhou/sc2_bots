@@ -883,6 +883,76 @@ class MicroArenaHarnessTests(unittest.TestCase):
         skill.execute(ctx)
         self.assertEqual(cmds[-1][0], AbilityId.UNLOADALLAT_WARPPRISM)
 
+    def test_mothership_casts_time_warp_and_snipes_detector(self):
+        from sc2.ids.ability_id import AbilityId
+        from bot.skills.mothership import MothershipSkill
+        from bot.types import Posture, SkillContext
+
+        cmds: list = []
+
+        class _CallableMS:
+            def __init__(self, energy: float):
+                self._u = _fake_unit(UnitID.MOTHERSHIP, 20.0, 20.0, hp=350.0, hp_max=350.0, shield=350.0, shield_max=350.0, ground_range=7.0)
+                self._u.tag = 1
+                self._u.is_flying = True
+                self._u.air_range = 7.0
+                self._u.can_attack_air = True
+                self._u.energy = energy
+                self._u.shield_percentage = 1.0
+                self._u.health_percentage = 1.0
+                self._u.move = lambda pt: cmds.append(("move", pt))
+                self._u.attack = lambda t: cmds.append(("attack", t))
+
+            def __getattr__(self, name):
+                return getattr(self._u, name)
+
+            def __call__(self, ability, target=None):
+                cmds.append((ability, target))
+
+        ms = _CallableMS(125.0)
+        raven = _fake_unit(UnitID.RAVEN, 26.0, 20.0, hp=140.0, hp_max=140.0, ground_range=0.0)
+        raven.tag = 10
+        raven.is_flying = True
+        raven.can_attack = False
+        raven.can_attack_air = False
+
+        v1 = _fake_unit(UnitID.VIKINGFIGHTER, 26.5, 20.5, hp=135.0, hp_max=135.0, ground_range=0.0)
+        v1.tag = 11
+        v1.is_flying = True
+        v1.air_range = 9.0
+        v1.can_attack = True
+        v1.can_attack_air = True
+
+        v2 = _fake_unit(UnitID.VIKINGFIGHTER, 26.8, 19.8, hp=135.0, hp_max=135.0, ground_range=0.0)
+        v2.tag = 12
+        v2.is_flying = True
+        v2.air_range = 9.0
+        v2.can_attack = True
+        v2.can_attack_air = True
+
+        fake_bot = SimpleNamespace(time=10.0)
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=[ms],
+            allies=[ms],
+            enemies=[raven, v1, v2],
+            target=Point2((26.0, 20.0)),
+            retreat_point=Point2((10.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        skill = MothershipSkill()
+        skill.execute(ctx)
+        self.assertEqual(cmds[0][0], AbilityId.EFFECT_TIMEWARP)
+
+        # With <100 energy, Mothership snipes the enemy Raven detector first
+        ms._u.energy = 25.0
+        skill.execute(ctx)
+        self.assertEqual(cmds[-1][0], "attack")
+        self.assertEqual(cmds[-1][1].tag, 10)
+
 
 if __name__ == "__main__":
     unittest.main()
