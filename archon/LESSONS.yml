@@ -611,6 +611,39 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l053_scout_skips_main_edge_late_and_intel_prunes_empty_bases"
     status: codified
 
+  - id: L054
+    date: "2026-12-07"
+    source: "Sprint 1 Batch Game 5 (who proxy 11 Shield Batteries + 7 VoidRays)"
+    layer: strategy
+    symptom: "Built 13 Zealots (1300m) + 1 Robo and 0 Stargates against 7 proxy VoidRays."
+    root_cause: "one_base_defense composition ignored seen_air_combat/air_threat_high and defaulted to Stalker/Zealot + defensive Robo."
+    safeguards:
+      - "archon/bot/strategy.py::_base_composition + _plan_production_facilities (0% Zealots, Stalker+VoidRay/Phoenix, 1 Stargate, 0 Robo vs 1-base proxy air)"
+      - "archon/tests/test_five_pillars.py::test_l054_one_base_proxy_air_zero_zealots_and_stargate"
+    status: codified
+
+  - id: L055
+    date: "2026-12-07"
+    source: "Sprint 1 Batch Game 2 (who 2-base 84-Zergling Baneling flood)"
+    layer: intel
+    symptom: "Died at 08:20 to 84 Zerglings with only 4 combat units and a Robo + 206 gas float."
+    root_cause: "2-base Ling/Bane flood arrived after 03:00 with <12 simultaneous visible lings, bypassing seen_ling_flood."
+    safeguards:
+      - "archon/bot/intel.py::_update_strategic_latches (latch seen_ling_flood on home_threat>=200 & ling_now>=8 before 330s, or ling_now>=10 before 300s)"
+    status: codified
+
+  - id: L056
+    date: "2026-12-07"
+    source: "Sprint 0/1 PvT Audit (VeTerran 26 Tanks + 8 Thors; MicroMachine 9-12 Tanks)"
+    layer: strategy
+    symptom: "Built 82 Stalkers + 3 tech branches + 8-9 dead Observers vs mass Siege Tank/Marauder/Mech and researched Charge 3rd."
+    root_cause: "PvT defaulted to Stalker-heavy comp, researched Blink/Lance before Charge, allowed 3rd branch TemplarArchive alongside RoboticsBay+Stargate, and rebuilt 2 Observers constantly."
+    safeguards:
+      - "archon/bot/strategy.py::_plan_upgrades (Charge first vs Siege Tanks)"
+      - "archon/bot/strategy.py::_base_composition + _plan_tech_and_production (Immortal+Charge Zealot core, FleetBeacon+Tempest vs mass Siege Tank on 3+ bases, block PvT 3rd branch TemplarArchive, cap Observers at 1 without cloak)"
+      - "archon/tests/test_five_pillars.py::test_l056_pvt_mass_siege_tank_charge_first_and_two_branch_cap"
+    status: codified
+
 
 
 

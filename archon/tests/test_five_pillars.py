@@ -585,6 +585,49 @@ class FivePillarTests(unittest.TestCase):
         self.assertEqual(len(early_wps), 5)
         self.assertEqual(len(late_wps), 4)
 
+    def test_l054_one_base_proxy_air_zero_zealots_and_stargate(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        snap = MacroSnapshot(
+            time=230.0, minerals=200, vespene=180, supply_used=34, supply_cap=42, supply_left=8,
+            workers=22, bases=1, pending_bases=0, gateways=3, robos=0, stargates=0, forges=0,
+            has_cyber=True, has_twilight=False, has_robo_bay=False, has_templar=False,
+            army_value=600.0, army_supply=10.0, opening_complete=True,
+        )
+        intel = EnemyRead(
+            race="Protoss", seen_bases=1, seen_one_base_allin=True, seen_air_combat=True,
+            home_threat_value=600.0,
+            threat=ThreatProfile(armored_air=0.80),
+        )
+        plan = compute_plan(snap, intel)
+        self.assertEqual(plan.composition.get(UnitID.ZEALOT, 0.0), 0.0)
+        self.assertGreaterEqual(plan.target_stargates, 1)
+        self.assertEqual(plan.target_robos, 0)
+
+    def test_l056_pvt_mass_siege_tank_charge_first_and_two_branch_cap(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.ids.upgrade_id import UpgradeId
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        snap = MacroSnapshot(
+            time=480.0, minerals=300, vespene=450, supply_used=120, supply_cap=140, supply_left=20,
+            workers=58, bases=3, pending_bases=0, gateways=8, robos=2, stargates=1, forges=2,
+            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=False,
+            army_value=2600.0, army_supply=52.0, opening_complete=True,
+        )
+        intel = EnemyRead(
+            race="Terran", seen_bases=3, seen_siege_tanks=True, seen_air_combat=True,
+            threat=ThreatProfile(long_range_siege=0.35, armored_ground=0.45, light_ground=0.20),
+        )
+        plan = compute_plan(snap, intel)
+        self.assertFalse(plan.want_templar_archive)
+        self.assertTrue(plan.want_fleet_beacon)
+        self.assertEqual(plan.upgrades[1], UpgradeId.CHARGE)
+        self.assertGreaterEqual(plan.composition.get(UnitID.IMMORTAL, 0.0), 0.24)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

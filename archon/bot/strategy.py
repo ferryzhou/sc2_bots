@@ -188,19 +188,25 @@ def _plan_production_facilities(
     total_bases = sit.total_bases
 
     if sit.one_base_defense:
-        # L010 / L025 / L032: Allow 1 defensive Robo when cloak/air/non-light-melee rush is active.
+        # L010 / L025 / L032 / L054: Against 1-base proxy air (e.g. VoidRay+Battery), skip defensive Robo
+        # unless cloak/lurker is scouted, and build 1 Stargate + Stalkers instead.
+        one_base_air = intel.seen_air_combat or sit.mass_air or intel.seen_tempest or sit.air_threat_high
         want_defensive_robo = (
             intel.seen_cloak_or_burrow
             or intel.seen_lurker
-            or intel.seen_air_combat
-            or intel.seen_mass_air
             or snap.robos >= 1
-            or (snap.vespene >= 200 and snap.gateways >= 3 and not sit.pure_light_melee_rush)
-            or (t >= 200.0 and snap.vespene >= 150 and snap.gateways >= 2 and not sit.pure_light_melee_rush)
+            or (
+                not one_base_air
+                and not sit.pure_light_melee_rush
+                and (
+                    (snap.vespene >= 200 and snap.gateways >= 3)
+                    or (t >= 200.0 and snap.vespene >= 150 and snap.gateways >= 2)
+                )
+            )
         )
         return (
             1 if want_defensive_robo else 0,
-            1 if (sit.mass_air or intel.seen_tempest or sit.air_threat_high) else 0,
+            1 if one_base_air else 0,
         )
 
     if sit.skytoss_needed:
@@ -215,22 +221,32 @@ def _plan_production_facilities(
     if sit.mass_roach and not sit.heavy_light_swarm:
         return (2 if total_bases >= 2 else 1), (1 if (intel.seen_air_combat and total_bases >= 2) else 0)
 
-    # Standard macro (L011: PvP starts Robo by 02:55 for DT safety; L004/L030 Stargate rule)
+    # Standard macro (L011: PvP starts Robo by 02:55 for DT safety; L004/L030/L056 Stargate rule)
     robo_time = 175.0 if intel.race == "Protoss" else 220.0
     robos = 1 if (total_bases >= 2 or t >= robo_time or intel.seen_cloak_or_burrow) else 0
-    if total_bases >= 3 and (want_robo_bay or snap.vespene >= 400 or intel.race == "Protoss"):
+    if total_bases >= 3 and (want_robo_bay or snap.vespene >= 400 or intel.race == "Protoss" or intel.seen_siege_tanks):
         robos = 2
     pvp_already_has_tech = intel.race == "Protoss" and (snap.has_templar or snap.has_robo_bay)
-    stargates = (
-        1
-        if (
-            intel.seen_air_combat
-            and total_bases >= 2
-            and not sit.terran_pure_bio_support_air
-            and not pvp_already_has_tech
-        )
-        else 0
+    mass_siege_mech = (
+        intel.race == "Terran"
+        and intel.seen_siege_tanks
+        and intel.threat.long_range_siege >= 0.25
+        and total_bases >= 3
+        and not snap.has_templar
     )
+    if mass_siege_mech:
+        stargates = 2
+    else:
+        stargates = (
+            1
+            if (
+                intel.seen_air_combat
+                and total_bases >= 2
+                and not sit.terran_pure_bio_support_air
+                and not pvp_already_has_tech
+            )
+            else 0
+        )
     return robos, stargates
 
 
@@ -239,17 +255,30 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
     t = snap.time
     total_bases = sit.total_bases
 
-    want_fleet_beacon = (sit.skytoss_needed or (intel.seen_tempest and total_bases >= 3)) and not sit.one_base_defense
+    mass_siege_mech = (
+        intel.race == "Terran"
+        and intel.seen_siege_tanks
+        and intel.threat.long_range_siege >= 0.25
+        and total_bases >= 3
+        and not snap.has_templar
+    )
+    want_fleet_beacon = (
+        sit.skytoss_needed or (intel.seen_tempest and total_bases >= 3) or mass_siege_mech
+    ) and not sit.one_base_defense
     want_twilight = (
         (not sit.one_base_defense)
         and snap.has_cyber
         and (t >= 260.0 or (total_bases >= 2 and snap.gateways >= 4))
     )
     active_branches = int(snap.has_robo_bay) + int(snap.has_templar) + int(snap.stargates >= 1)
+    # L056: In PvT, reserve branch #2 for Stargate/Tempest once RoboticsBay or Stargate is open
+    # so we never split into 3 tech branches (RoboticsBay + Stargate + TemplarArchive).
+    pvt_block_templar = intel.race == "Terran" and (snap.has_robo_bay or snap.stargates >= 1 or intel.seen_air_combat)
     want_templar_archive = (
         (not sit.one_base_defense)
         and (not sit.skytoss_needed)
         and (not sit.air_threat_high)
+        and (not pvt_block_templar)
         and (snap.has_templar or active_branches < 2)
         and snap.has_twilight
         and total_bases >= 2
@@ -301,10 +330,8 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
         want_observers = 0
     elif intel.seen_lurker or intel.seen_cloak_or_burrow:
         want_observers = 2
-    elif sit.one_base_defense or sit.mass_roach:
-        want_observers = 1
     else:
-        want_observers = 2 if t >= 420.0 else 1
+        want_observers = 1
 
     if sit.one_base_defense:
         shield_batteries_target = 2 if sit.ling_flood_defense else 3
@@ -356,6 +383,12 @@ def _plan_upgrades(
             upgrades.append(UpgradeId.EXTENDEDTHERMALLANCE)
         if allow_forge:
             upgrades.extend(_GROUND_FORGE_UPGRADES)
+    elif intel.race == "Terran" and intel.seen_siege_tanks:
+        upgrades.extend([UpgradeId.CHARGE, UpgradeId.BLINKTECH])
+        if tech.want_robo_bay or snap.has_robo_bay:
+            upgrades.append(UpgradeId.EXTENDEDTHERMALLANCE)
+        if allow_forge:
+            upgrades.extend(_GROUND_FORGE_UPGRADES)
     else:
         upgrades.append(UpgradeId.BLINKTECH)
         if tech.want_robo_bay or snap.has_robo_bay:
@@ -385,6 +418,10 @@ def _base_composition(
 ) -> dict[UnitID, float]:
     """Select base unit weights for the active regime before ThreatProfile & bank blending."""
     if sit.one_base_defense:
+        if intel.seen_air_combat or sit.mass_air or intel.seen_tempest or sit.air_threat_high:
+            # L054 (who proxy VoidRay+Battery): 0% Zealots vs 1-base air; mass Stalker + Stargate counter
+            air_u = UnitID.PHOENIX if sit.light_air_dominant else UnitID.VOIDRAY
+            return {UnitID.STALKER: 0.72, air_u: 0.28}
         if intel.seen_ling_flood and intel.race == "Zerg":
             return (
                 {UnitID.ZEALOT: 0.50, UnitID.ADEPT: 0.40, UnitID.STALKER: 0.10}
@@ -435,6 +472,14 @@ def _base_composition(
 
     has_colossus = want_robo_bay and snap.has_robo_bay
     if intel.race == "Terran":
+        if intel.seen_siege_tanks:
+            # L056 (MicroMachine/VeTerran): Against Siege Tanks + Marauders, Immortal + Charge Zealot
+            # (+ Tempest once FleetBeacon is ready) crushes Tank lines instead of feeding 80 Stalkers.
+            if snap.fleet_beacons > 0:
+                return {UnitID.TEMPEST: 0.28, UnitID.ZEALOT: 0.28, UnitID.IMMORTAL: 0.24, UnitID.STALKER: 0.20}
+            if has_colossus:
+                return {UnitID.IMMORTAL: 0.32, UnitID.ZEALOT: 0.32, UnitID.STALKER: 0.24, UnitID.COLOSSUS: 0.12}
+            return {UnitID.IMMORTAL: 0.34, UnitID.ZEALOT: 0.34, UnitID.STALKER: 0.32}
         return (
             {UnitID.STALKER: 0.36, UnitID.ZEALOT: 0.28, UnitID.COLOSSUS: 0.22, UnitID.IMMORTAL: 0.14}
             if has_colossus

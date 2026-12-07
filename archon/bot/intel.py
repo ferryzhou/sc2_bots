@@ -450,8 +450,10 @@ class IntelTracker:
             )
             for s in enemy_structs
         )
-        early_ling_wave = bot.time < 180.0 and home_threat_val >= 150.0 and ling_now >= 4
-        if early_pool or (bot.time < 270.0 and ling_now >= 12) or early_ling_wave:
+        early_ling_wave = (bot.time < 180.0 and home_threat_val >= 150.0 and ling_now >= 4) or (
+            bot.time < 330.0 and home_threat_val >= 200.0 and ling_now >= 8
+        )
+        if early_pool or (bot.time < 300.0 and ling_now >= 10) or early_ling_wave:
             self._seen_ling_flood = True
         elif self._seen_ling_flood and bot.time >= 195.0 and self._peak_lings < 6 and home_threat_val <= 0.0:
             self._seen_ling_flood = False
