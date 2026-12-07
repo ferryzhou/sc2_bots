@@ -134,6 +134,7 @@ def _pick_feedback_target(
     *,
     lethal_only: bool = False,
     min_energy: float = 45.0,
+    max_extra: float = 2.0,
 ) -> Unit | None:
     """Select the highest-value enemy spellcaster in Feedback reach."""
     best: Unit | None = None
@@ -147,7 +148,7 @@ def _pick_feedback_target(
         if lethal_only and e.type_id not in LETHAL_FEEDBACK_TYPES:
             continue
         dist = unit.distance_to(e)
-        if dist > FEEDBACK_CAST_RANGE + 2.0:
+        if dist > FEEDBACK_CAST_RANGE + max_extra:
             continue
 
         type_bonus = LETHAL_FEEDBACK_TYPES.get(
@@ -267,7 +268,12 @@ class HighTemplarSkill(UnitSkill):
             # 4. Secondary Feedback on high-energy support casters (Medivacs, Oracles, Queens, etc.)
             if energy >= 50.0 and ready_to_cast:
                 support_fb = _pick_feedback_target(
-                    u, enemies, feedback_assigned, lethal_only=False, min_energy=45.0
+                    u,
+                    enemies,
+                    feedback_assigned,
+                    lethal_only=False,
+                    min_energy=45.0,
+                    max_extra=0.4 if threats else 2.0,
                 )
                 if support_fb is not None:
                     u(AbilityId.FEEDBACK_FEEDBACK, support_fb)
