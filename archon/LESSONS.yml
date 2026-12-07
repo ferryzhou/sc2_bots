@@ -508,6 +508,19 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l044_terran_pure_marine_rush_uses_adepts"
     status: codified
 
+  - id: L045
+    date: "2026-12-06"
+    source: "Div 3 Rematch Audit (#5181899 DannyMars + #5181898 TyrT)"
+    layer: strategy
+    symptom: "Warped 46 Zealots (4600m) into DannyMars's 27 air units (and 64 Zealots into MicroMachine's BC/Banshee/Viking army), and fed 1-by-1 defenders into TyrT's 20-Marine rush despite Shield Batteries."
+    root_cause: "_apply_bank_feedback dumped +0.25 Zealot weight at >=600m/<100g even during skytoss/mass_air/tempest regimes; should_regroup_home_defense disabled regrouping whenever near_shield_batteries > 0."
+    safeguards:
+      - "archon/bot/strategy.py::_apply_bank_feedback (dump surplus minerals into Stalker, never Zealot, during skytoss_needed/mass_air/seen_tempest)"
+      - "archon/bot/combat.py::should_regroup_home_defense (regroup <8 supply against >=600 home_threat even with Shield Batteries)"
+      - "archon/tests/test_five_pillars.py::test_l045_no_zealot_mineral_dump_vs_air_and_heavy_rush_regroup"
+    status: codified
+
+
 
 
 

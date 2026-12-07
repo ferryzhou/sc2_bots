@@ -299,6 +299,8 @@ def should_regroup_home_defense(
         return False
     if has_home_siege:
         return combat_supply < 12.0
+    if home_threat_value >= 600.0 and combat_supply < 8.0:
+        return True
     return home_threat_value >= 450.0 and combat_supply <= 4.0 and near_shield_batteries == 0
 
 
