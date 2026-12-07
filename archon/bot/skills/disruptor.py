@@ -61,6 +61,7 @@ def _pick_nova_cluster(
     max_dist: float = NOVA_CAST_RANGE,
     min_value: float = 1.8,
     claimed_pts: list[Point2] | None = None,
+    dist_weight: float = 0.8,
 ) -> Point2 | None:
     """Find the highest-value friendly-fire-safe ground cluster for Purification Nova."""
     candidates = [
@@ -98,7 +99,7 @@ def _pick_nova_cluster(
         if any(a.distance_to(center) < NOVA_FRIENDLY_SAFE_DIST for a in friendly_ground):
             continue
         overlap_pen = -25.0 if any(center.distance_to(c) < 2.2 for c in claimed) else 0.0
-        score = w_sum * 10.0 + overlap_pen - 0.8 * origin.distance_to(center)
+        score = w_sum * 10.0 + overlap_pen - dist_weight * origin.distance_to(center)
         if score > best_score:
             best_score = score
             best_pt = center
@@ -137,6 +138,7 @@ class DisruptorSkill(UnitSkill):
         now = float(getattr(bot, "time", 0.0))
 
         # 1. Steer active Purification Nova orbs into distinct friendly-fire-safe ground clusters
+        #    (high dist_weight=4.5 ensures orbs commit to close clumps instead of reversing mid-flight)
         orb_claimed: list[Point2] = []
         for orb in novas:
             if not ground_enemies:
@@ -148,6 +150,7 @@ class DisruptorSkill(UnitSkill):
                 max_dist=13.5,
                 min_value=0.7,
                 claimed_pts=orb_claimed,
+                dist_weight=4.5,
             )
             if target_pt is not None:
                 orb.move(target_pt)

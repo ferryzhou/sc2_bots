@@ -1,0 +1,45 @@
+skill: mothership
+scenarios:
+  - name: mothership_cloak_vs_terran_bio
+    # Core Cloaking Field + Time Warp: cloak Stalkers/Zealots and slow Stim Bio by 50%
+    our_units: { MOTHERSHIP: 1, STALKER: 6 }
+    enemy_units: { MARINE: 20, MARAUDER: 4, MEDIVAC: 2 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: mothership_snipe_raven_vikings
+    # Hard detector sniping: kill enemy Raven so Cloaking Field protects our air fleet
+    our_units: { MOTHERSHIP: 1, VOIDRAY: 4 }
+    enemy_units: { RAVEN: 1, VIKINGFIGHTER: 6 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: mothership_timewarp_vs_hydras
+    # Hard Time Warp + Cloaking Field test vs Overseer + Hydralisks
+    our_units: { MOTHERSHIP: 1, ARCHON: 4 }
+    enemy_units: { OVERSEER: 1, HYDRALISK: 10 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: mothership_skytoss_vs_corruptors_elite
+    # Elite SkyToss capital-ship clash: Mothership + 3 Carriers vs Overseer + 10 Corruptors
+    our_units: { MOTHERSHIP: 1, CARRIER: 3 }
+    enemy_units: { OVERSEER: 1, CORRUPTOR: 10 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
