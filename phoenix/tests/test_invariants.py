@@ -1970,6 +1970,32 @@ def test_iter61_bay_colossus_priority_for_bio_and_swarmhost():
     assert bot2._bay_wants_colossus(0.0, 0.0, 0) is True
 
 
+def test_iter62_sentry_storm_feedback_and_colossus_after_2_immortals():
+    """Iter 62: Ready RoboticsBay trains Colossus after 2 Immortals vs light>=4; Sentry injected when CyberCore ready."""
+    from bot.consts import ARMY_COMP
+
+    th = make_unit(UnitID.NEXUS, is_ready=True)
+    cyber = make_unit(UnitID.CYBERNETICSCORE, is_ready=True)
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
+    imms = [make_unit(UnitID.IMMORTAL) for _ in range(2)]
+    stalkers = [make_unit(UnitID.STALKER) for _ in range(6)]
+    bot1 = make_bot(
+        time=400.0,
+        enemy_race=Race.Terran,
+        minerals=200,
+        vespene=200,
+        townhalls=[th, th, th],
+        structures=[th, th, th, cyber, robo, bay],
+        units=stalkers + imms,
+    )
+    bot1._enemy_air_supply = lambda: 0.0
+    bot1._enemy_armored_light_supply = lambda: (12.0, 5.0)
+    assert bot1._bay_wants_colossus(12.0, 5.0, 0) is True
+    spawn_comp = bot1._build_gateway_spawn_comp(ARMY_COMP, 0, 0, 150)
+    assert UnitID.SENTRY in spawn_comp
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

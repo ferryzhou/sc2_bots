@@ -74,7 +74,7 @@ class MicroMixin:
         )
         for ht in hts:
             if has_storm and ht.energy >= 75 and enemies:
-                in_cast = enemies.closer_than(11.0, ht)
+                in_cast = enemies.closer_than(12.0, ht)
                 best_pos: Optional[Point2] = None
                 best_score = 0.0
                 for cand in in_cast:
@@ -94,9 +94,19 @@ class MicroMixin:
                     if score > best_score:
                         best_score = score
                         best_pos = cand.position
-                if best_pos is not None and best_score >= 3.0:
+                if best_pos is not None and best_score >= 2.5:
                     ht(AbilityId.PSISTORM_PSISTORM, best_pos)
                     active_storms.append(best_pos)
+                    continue
+            if ht.energy >= 50 and enemies:
+                fb_targets = [
+                    e
+                    for e in enemies.closer_than(10.0, ht)
+                    if getattr(e, "energy", 0) >= 75
+                ]
+                if fb_targets:
+                    best_fb = max(fb_targets, key=lambda e: e.energy)
+                    ht(AbilityId.FEEDBACK_FEEDBACK, best_fb)
                     continue
             close_threats = [
                 e for e in enemies if e.distance_to(ht) < 6.5
@@ -106,6 +116,47 @@ class MicroMixin:
                 ht.move(ht.position.towards(nearest.position, -3.5))
             elif ht.distance_to(anchor) > 4.0:
                 ht.move(anchor)
+
+    def _micro_sentries(self, forces: Units) -> None:
+        """Cast Guardian Shield when ranged combat begins and keep Sentries safe behind army."""
+        sentries = self.units(UnitID.SENTRY).ready
+        if not sentries:
+            return
+        enemies = self.enemy_units.filter(
+            lambda u: not u.is_memory
+            and not u.is_hallucination
+            and u.type_id not in ALL_STRUCTURES
+            and u.type_id not in WORKER_TYPES
+            and u.type_id not in COMMON_UNIT_IGNORE_TYPES
+        )
+        anchor = (
+            forces.center.towards(self.start_location, 3.0)
+            if forces
+            else self.start_location
+        )
+        shield_active = any(
+            s.has_buff(BuffId.GUARDIANSHIELD) for s in sentries
+        )
+        for sentry in sentries:
+            if (
+                not shield_active
+                and sentry.energy >= 75
+                and enemies
+                and forces
+                and enemies.closest_distance_to(sentry) <= 9.5
+                and sum(1 for f in forces if f.distance_to(sentry) <= 6.0) >= 3
+            ):
+                sentry(AbilityId.GUARDIANSHIELD_GUARDIANSHIELD)
+                shield_active = True
+                continue
+            close_threats = [
+                e for e in enemies if e.distance_to(sentry) < 6.0
+            ] if enemies else []
+            if close_threats:
+                nearest = min(close_threats, key=lambda e: e.distance_to(sentry))
+                sentry.move(sentry.position.towards(nearest.position, -3.0))
+            elif sentry.distance_to(anchor) > 3.5:
+                sentry.move(anchor)
 
     def _stage_or_retreat_forces(
         self, forces: Units, enemy_army: Units

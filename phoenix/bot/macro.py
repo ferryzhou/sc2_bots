@@ -993,7 +993,7 @@ class MacroMixin:
                 UpgradeId.PSISTORMTECH in self.state.upgrades
                 or self.already_pending_upgrade(UpgradeId.PSISTORMTECH) >= 0.4
             )
-            and self.units(UnitID.HIGHTEMPLAR).amount < 3
+            and self.units(UnitID.HIGHTEMPLAR).amount < 4
             and free_g >= 150
         )
         if (
@@ -1019,7 +1019,7 @@ class MacroMixin:
                 )
             )
         ):
-            ht_share = 0.24
+            ht_share = 0.30 if want_storm_ht else 0.24
             spawn_comp = {
                 k: {
                     "proportion": v["proportion"] * (1.0 - ht_share),
@@ -1028,6 +1028,22 @@ class MacroMixin:
                 for k, v in spawn_comp.items()
             }
             spawn_comp[UnitID.HIGHTEMPLAR] = {"proportion": ht_share, "priority": 0}
+        if (
+            bool(self.structures(UnitID.CYBERNETICSCORE).ready)
+            and not (obs_m or robo_u_m)
+            and self._army_supply() >= 14.0
+            and self._unit_total(UnitID.SENTRY) < 1
+            and free_g >= 100
+        ):
+            s_share = 0.12
+            spawn_comp = {
+                k: {
+                    "proportion": v["proportion"] * (1.0 - s_share),
+                    "priority": v["priority"] + 1,
+                }
+                for k, v in spawn_comp.items()
+            }
+            spawn_comp[UnitID.SENTRY] = {"proportion": s_share, "priority": 0}
         return spawn_comp
 
     def _plan_gateway_spawns_and_scaling(
@@ -1376,8 +1392,19 @@ class MacroMixin:
             and not self.already_pending(UnitID.NEXUS)
             and 225 <= self.minerals < 675
         )
+        saving_for_fleet_beacon = (
+            self._seen_capital_air
+            and bool(self.structures(UnitID.STARGATE).ready)
+            and len(self.townhalls) >= 2
+            and not self.structure_present_or_pending(UnitID.FLEETBEACON)
+            and not self._emergency
+            and army_supply >= 16.0
+        )
         obs_m, obs_g, robo_u_m, robo_u_g, sg_u_m, sg_u_g = (
-            self._train_priority_units(comp, saving_for_expand=saving_for_expand)
+            self._train_priority_units(
+                comp,
+                saving_for_expand=saving_for_expand or saving_for_fleet_beacon,
+            )
         )
         reserve_m, reserve_g = max(obs_m, robo_u_m, sg_u_m), max(
             obs_g, robo_u_g, sg_u_g
