@@ -108,9 +108,16 @@ class MicroMixin:
                     best_fb = max(fb_targets, key=lambda e: e.energy)
                     ht(AbilityId.FEEDBACK_FEEDBACK, best_fb)
                     continue
-            close_threats = [
-                e for e in enemies if e.distance_to(ht) < 6.5
-            ] if enemies else []
+            close_threats = (
+                [
+                    e
+                    for e in enemies
+                    if e.distance_to(ht)
+                    < (13.5 if e.type_id == UnitID.SIEGETANKSIEGED else 6.5)
+                ]
+                if enemies
+                else []
+            )
             if close_threats:
                 nearest = min(close_threats, key=lambda e: e.distance_to(ht))
                 ht.move(ht.position.towards(nearest.position, -3.5))
@@ -1083,8 +1090,11 @@ class MicroMixin:
             if (outside_ready_static and unit.type_id != UnitID.TEMPEST)
             else []
         )
+        has_long_range = bool(
+            self.units.of_type({UnitID.TEMPEST, UnitID.COLOSSUS}).ready
+        )
         if (
-            not self._commenced_attack
+            (not self._commenced_attack or has_long_range)
             and not unit.is_flying
             and unit.ground_range < 8.0
         ):
