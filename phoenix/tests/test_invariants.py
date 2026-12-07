@@ -2041,6 +2041,23 @@ def test_iter63_anti_siege_tempests_and_gas_float_colossus():
     sg2.train.assert_not_called()
 
 
+def test_iter64_onebase_emergency_release_after_worker_rush_hold():
+    """Iter 64: Release 1-base emergency lockdown after holding a worker rush when home is clear."""
+    th = make_unit(UnitID.NEXUS, is_ready=True)
+    bot = make_bot(
+        time=210.0,
+        townhalls=[th],
+        structures=[th],
+        units=[make_unit(UnitID.STALKER), make_unit(UnitID.ZEALOT)],
+    )
+    bot._emergency = True
+    bot._last_threat_time = 180.0
+    bot._home_threat = lambda: None
+    assert bot._should_release_emergency(4.0, 0.0) is True
+    # Still stays locked if enemy has >4 combat supply scouted
+    assert bot._should_release_emergency(4.0, 8.0) is False
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

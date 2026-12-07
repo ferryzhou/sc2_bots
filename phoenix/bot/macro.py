@@ -1476,8 +1476,10 @@ class MacroMixin:
         return robo_u_g
 
     def _desired_workers_per_gas(self) -> int:
-        """Throttle gas workers earlier so mineral saturation isn't starved by 600+ gas banks."""
-        if self.vespene > 600:
+        """Throttle gas workers earlier so mineral saturation isn't starved by gas banks."""
+        if len(self.townhalls) <= 1 and self.vespene >= 300 and self.minerals < 200:
+            return 0
+        if self.vespene > 600 or (len(self.townhalls) <= 1 and self.vespene >= 200):
             return 1
         if self.vespene > 350:
             return 2
