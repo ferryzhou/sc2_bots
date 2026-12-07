@@ -762,6 +762,28 @@ lessons:
       - "archon/bot/strategy.py (lower mass_siege_mech to long_range_siege>=0.16 on 3+ bases past t>=480s)"
     status: codified
 
+  - id: L068
+    date: "2026-12-07"
+    source: "Sprint 6 Combat Audit (MicroMachine & VeTerran simultaneous Banshee harass + Tank push)"
+    layer: combat
+    symptom: "1 Banshee in main (dist=4) pulled the entire ground army (Immortals, Colossi, Zealots, Stalkers) off the natural front while Siege Tanks + Marines sieged up for free."
+    root_cause: "_pick_objective targeted the single enemy unit closest to any Nexus regardless of threat value or air/ground composition."
+    safeguards:
+      - "archon/bot/combat.py::select_base_defense_target (score 10-tile threat clusters with 1.6x ground weight)"
+      - "archon/bot/combat.py::CombatController.execute (peel Phoenixes onto flying base harassers while ground army holds the main front)"
+      - "archon/tests/test_five_pillars.py::test_l068_base_defense_prioritizes_main_ground_assault_over_lone_air_harass"
+    status: codified
+
+  - id: L069
+    date: "2026-12-07"
+    source: "Sprint 6 Combat Audit (battle_retreat failed to disengage units)"
+    layer: combat
+    symptom: "When BattleEval triggered battle_retreat, units kept fighting to the death instead of retreating."
+    root_cause: "CombatController still passed all enemies to UnitSkills when battle_retreat was True."
+    safeguards:
+      - "archon/bot/combat.py::CombatController.execute (issue direct move(retreat_point) for combat units when battle_retreat is True)"
+    status: codified
+
 
 
 

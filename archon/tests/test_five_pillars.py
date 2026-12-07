@@ -734,6 +734,24 @@ class FivePillarTests(unittest.TestCase):
         self.assertFalse(p_proxy.freeze_gas_and_tech)
         self.assertEqual(p_proxy.target_stargates, 1)
 
+    def test_l068_base_defense_prioritizes_main_ground_assault_over_lone_air_harass(self) -> None:
+        from types import SimpleNamespace
+        from sc2.position import Point2
+        from bot.combat import select_base_defense_target
+
+        main_th = Point2((20.0, 20.0))
+        nat_th = Point2((40.0, 40.0))
+        lone_banshee = SimpleNamespace(position=Point2((22.0, 20.0)), is_flying=True, supply_cost=3)
+        tanks_and_marines = [
+            SimpleNamespace(position=Point2((48.0, 48.0)), is_flying=False, supply_cost=3),
+            SimpleNamespace(position=Point2((49.0, 48.0)), is_flying=False, supply_cost=3),
+            SimpleNamespace(position=Point2((50.0, 47.0)), is_flying=False, supply_cost=1),
+            SimpleNamespace(position=Point2((50.0, 49.0)), is_flying=False, supply_cost=1),
+            SimpleNamespace(position=Point2((48.0, 50.0)), is_flying=False, supply_cost=1),
+        ]
+        chosen = select_base_defense_target([lone_banshee, *tanks_and_marines], [main_th, nat_th])
+        self.assertLess(chosen.distance_to(Point2((49.0, 48.0))), 5.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
