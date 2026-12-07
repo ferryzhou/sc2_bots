@@ -73,6 +73,7 @@ class PhoenixBot(
         self._robo_save_cooldown_until: float = 0.0
         self._stargate_save_since: float = 0.0
         self._stargate_save_cooldown_until: float = 0.0
+        self._proxy_seen_until: float = 0.0
 
     async def on_start(self) -> None:
         await super(PhoenixBot, self).on_start()
@@ -154,18 +155,19 @@ class PhoenixBot(
             and self.time < 450.0
             and not self._enemy_has_expanded
             and not (
-                self.time >= 270.0
-                and self._army_supply() >= 14.0
+                self.time >= 210.0
+                and self._army_supply() >= 8.0
                 and not self._home_threat()
+                and not self._enemy_proxy_aggression()
             )
         )
         if self._defense_opening:
             self._all_in_read = True
         self._update_emergency()
         self._counter_proxy_structures()
+        self._macro()
         if not self._defend_early_worker_rush():
             self._evacuate_harassed_probes()
-        self._macro()
         await self._fallback_build_robo()
 
         all_forces: Units = self.mediator.get_units_from_role(

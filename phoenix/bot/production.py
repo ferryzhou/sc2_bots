@@ -490,12 +490,13 @@ class ProductionMixin:
             enemy_banshees = len(
                 self.mediator.get_enemy_army_dict[UnitID.BANSHEE]
             )
-            if (
+            phx_now = self._unit_total(UnitID.PHOENIX)
+            want_phx = (
                 enemy_banshees >= 2
-                and self._unit_total(UnitID.PHOENIX)
-                < min(6, enemy_banshees + 1)
+                and phx_now < min(5, enemy_banshees + 1)
                 and bool(self.structures(UnitID.STARGATE).ready.idle)
-            ):
+            )
+            if want_phx and phx_now < 2:
                 sg_u_m, sg_u_g = (
                     (0, 0) if obs_m else self._train_stargate_units(comp)
                 )
@@ -506,7 +507,11 @@ class ProductionMixin:
                 robo_u_m, robo_u_g = (
                     (0, 0) if obs_m else self._train_robo_units(comp)
                 )
-                sg_u_m, sg_u_g = (0, 0)
+                sg_u_m, sg_u_g = (
+                    (0, 0)
+                    if (obs_m or robo_u_m or not want_phx)
+                    else self._train_stargate_units(comp)
+                )
         if not (obs_m or robo_u_m or sg_u_m):
             self._train_observers(urgent_only=False)
         return obs_m, obs_g, robo_u_m, robo_u_g, sg_u_m, sg_u_g
@@ -662,8 +667,10 @@ class ProductionMixin:
         prefer_charge = (
             len(self.townhalls) >= 2
             and air_sup < 12.0
+            and not (len(enemy_army[UnitID.CYCLONE]) >= 3 and tank_cnt == 0)
             and (
-                tank_cnt >= 1
+                self.enemy_race == Race.Terran
+                or tank_cnt >= 1
                 or len(enemy_army[UnitID.MARAUDER]) >= 2
                 or bio_cnt >= 10
                 or pvp_ground

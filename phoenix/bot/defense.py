@@ -150,28 +150,59 @@ class DefenseMixin:
             and u.type_id in (UnitID.ZEALOT, UnitID.ZERGLING)
             and u.distance_to(self.start_location) < 16.0
         ]
+        defenders = self.mediator.get_units_from_role(
+            role=UnitRole.CONTROL_GROUP_EIGHT, unit_type=self.worker_type
+        )
         if len(inv_workers) < 3 and not (
             len(inv_melee) >= 2
             and self._army_supply() < 6.0
             and len(self.townhalls.ready) <= 2
         ):
+            for probe in defenders:
+                self.mediator.assign_role(tag=probe.tag, role=UnitRole.GATHERING)
             return False
         targets = inv_melee + inv_workers
         anchor = targets[0].position
+        reserve_wk = 1 if len(inv_workers) >= 4 else 3
         need = min(
-            max(0, self.workers.amount - 3),
+            max(0, self.workers.amount - reserve_wk),
             len(inv_workers) + 4 * len(inv_melee) + 4,
         )
-        pulled = 0
+        far_min = (
+            max(
+                self.mineral_field.closer_than(12.0, self.start_location),
+                key=lambda m: m.distance_to(anchor),
+            )
+            if self.mineral_field.closer_than(12.0, self.start_location)
+            else None
+        )
+        pulled_tags: set[int] = set()
         for probe in sorted(self.workers, key=lambda p: p.distance_to(anchor)):
-            if pulled >= need:
+            if len(pulled_tags) >= need:
                 break
-            if probe.shield_percentage < 0.2 and probe.health_percentage < 0.45:
+            if probe.shield_percentage < 0.15 and probe.health_percentage < 0.75:
+                self.mediator.assign_role(tag=probe.tag, role=UnitRole.GATHERING)
+                if far_min is not None:
+                    probe.gather(far_min)
                 continue
-            target = min(targets, key=lambda e: e.distance_to(probe))
-            probe.attack(target.position)
-            pulled += 1
-        return pulled > 0
+            self.mediator.assign_role(
+                tag=probe.tag, role=UnitRole.CONTROL_GROUP_EIGHT
+            )
+            in_reach = [e for e in targets if e.distance_to(probe) <= 2.5]
+            pool = in_reach if in_reach else targets
+            target = min(
+                pool,
+                key=lambda e: (
+                    float(e.health_percentage) + float(e.shield_percentage),
+                    e.distance_to(probe),
+                ),
+            )
+            probe.attack(target)
+            pulled_tags.add(probe.tag)
+        for probe in defenders:
+            if probe.tag not in pulled_tags:
+                self.mediator.assign_role(tag=probe.tag, role=UnitRole.GATHERING)
+        return bool(pulled_tags)
 
     def _evacuate_harassed_probes(self) -> None:
         """Evacuate mineral-line Probes from burst raiders and restore when clear."""
@@ -652,7 +683,7 @@ class DefenseMixin:
 
         th_map = {th.tag: th for th in ready_ths}
         sup_by_th = {
-            tag: max(1.0, sum(self.calculate_supply_cost(u.type_id) for u in us))
+            tag: max(1.0, self._effective_threat_supply(us))
             for tag, us in threat_by_th.items()
         }
         total_sup = sum(sup_by_th.values())
@@ -756,7 +787,7 @@ class DefenseMixin:
             lambda u: self._is_real_enemy_combat(u)
             and any(u.distance_to(th) < 35.0 for th in self.townhalls)
         )
-        local_enemy_supply = self.get_total_supply(local_enemy)
+        local_enemy_supply = self._effective_threat_supply(local_enemy)
         shelling_nexus = any(
             any(u.distance_to(th) < 13.5 for th in self.townhalls)
             for u in local_enemy
@@ -832,7 +863,7 @@ class DefenseMixin:
         split_res = self._try_split_minor_harass(
             threat,
             local_home,
-            self.get_total_supply(local_home),
+            self._effective_threat_supply(local_home),
             forces,
             forces_supply,
         )

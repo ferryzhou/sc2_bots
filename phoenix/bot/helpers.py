@@ -103,6 +103,18 @@ class BotHelpersMixin:
             and u.type_id not in COMMON_UNIT_IGNORE_TYPES
         )
 
+    def _effective_threat_supply(self, units: Iterable[Unit]) -> float:
+        """Combat supply of enemy units, counting 0-supply Locusts and Broodlings."""
+        total = 0.0
+        for u in units:
+            if u.type_id in (UnitID.LOCUSTMP, UnitID.LOCUSTMPFLYING):
+                total += 1.5
+            elif u.type_id == UnitID.BROODLING:
+                total += 0.5
+            else:
+                total += self.calculate_supply_cost(u.type_id)
+        return total
+
     @staticmethod
     def _unrevealed_non_mine(units: Iterable[Unit]) -> list[Unit]:
         harmless = (
