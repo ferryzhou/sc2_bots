@@ -456,6 +456,75 @@ class MicroArenaHarnessTests(unittest.TestCase):
         skill.execute(ctx3)
         self.assertFalse(any(c[0] == AbilityId.PSISTORM_PSISTORM for c in casts_3))
 
+    def test_sentry_non_overlapping_guardian_shield_and_force_field(self):
+        from sc2.ids.ability_id import AbilityId
+        from bot.skills.sentry import SentrySkill
+        from bot.types import Posture, SkillContext
+
+        class _CallableSentry:
+            def __init__(self, x: float, y: float, tag: int, energy: float, sink: list):
+                self._u = _fake_unit(UnitID.SENTRY, x, y, hp=40.0, hp_max=40.0, shield=40.0, shield_max=40.0, ground_range=5.0)
+                self._u.tag = tag
+                self._u.energy = energy
+                self._u.shield_percentage = 1.0
+                self._u.weapon_cooldown = 0.0
+                self._u.has_buff = lambda _b: False
+                self._u.move = lambda pt: sink.append(("move", pt))
+                self._u.attack = lambda t: sink.append(("attack", t))
+                self._sink = sink
+
+            def __getattr__(self, name):
+                return getattr(self._u, name)
+
+            def __call__(self, ability, target=None):
+                self._sink.append((ability, target))
+
+        casts_1: list = []
+        casts_2: list = []
+        s1 = _CallableSentry(20.0, 20.0, 1, 125.0, casts_1)
+        s2 = _CallableSentry(20.5, 20.5, 2, 125.0, casts_2)
+
+        # Clump of 3 Zealots approaching + 2 Marines shooting from range
+        zealots = []
+        for idx, (zx, zy) in enumerate(((25.0, 20.0), (25.3, 20.4), (25.1, 19.6)), start=10):
+            z = _fake_unit(UnitID.ZEALOT, zx, zy, hp=100.0, hp_max=100.0, ground_range=0.1)
+            z.tag = idx
+            z.is_flying = False
+            z.is_structure = False
+            z.is_massive = False
+            z.can_attack = True
+            z.air_range = 0.0
+            zealots.append(z)
+        marine = _fake_unit(UnitID.MARINE, 27.0, 20.0, hp=45.0, hp_max=45.0, ground_range=5.0)
+        marine.tag = 50
+        marine.is_flying = False
+        marine.is_structure = False
+        marine.is_massive = False
+        marine.can_attack = True
+        marine.air_range = 5.0
+
+        fake_bot = SimpleNamespace(
+            time=10.0,
+            state=SimpleNamespace(effects=[]),
+            in_pathing_grid=lambda _pt: True,
+        )
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=[s1, s2],
+            allies=[s1, s2],
+            enemies=[*zealots, marine],
+            target=Point2((26.0, 20.0)),
+            retreat_point=Point2((12.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        SentrySkill().execute(ctx)
+        # Sentry 1 pops Guardian Shield; Sentry 2 does NOT stack Guardian Shield and casts Force Field instead
+        self.assertEqual(casts_1[0][0], AbilityId.GUARDIANSHIELD_GUARDIANSHIELD)
+        self.assertEqual(casts_2[0][0], AbilityId.FORCEFIELD_FORCEFIELD)
+
 
 if __name__ == "__main__":
     unittest.main()

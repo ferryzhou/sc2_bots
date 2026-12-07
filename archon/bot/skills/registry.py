@@ -11,6 +11,7 @@ from bot.skills.immortal import ImmortalSkill
 from bot.skills.observer import ObserverSkill
 from bot.skills.phoenix import PhoenixSkill
 from bot.skills.probe import ProbeSkill
+from bot.skills.sentry import SentrySkill
 from bot.skills.stalker import StalkerSkill
 from bot.skills.void_ray import VoidRaySkill
 from bot.skills.zealot import ZealotSkill
@@ -19,6 +20,7 @@ ALL_SKILL_CLASSES: tuple[type[UnitSkill], ...] = (
     AdeptSkill,
     ArchonSkill,
     HighTemplarSkill,
+    SentrySkill,
     StalkerSkill,
     ZealotSkill,
     ColossusSkill,

@@ -236,7 +236,11 @@ class MicroArenaBot(BotAI):
         return units, structs
 
     def _round_ours(self):
-        return [u for u in self.units if u.tag in self._round_our_tags]
+        live = self._all_non_base_our_units()
+        for u in live:
+            if u.type_id == UnitID.ARCHON and u.tag not in self._round_our_tags:
+                self._round_our_tags.add(u.tag)
+        return [u for u in live if u.tag in self._round_our_tags]
 
     def _round_enemies(self):
         units = [e for e in self.enemy_units if e.tag in self._round_enemy_tags]
