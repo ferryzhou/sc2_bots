@@ -37,7 +37,7 @@ CARRIER_PRIORITY: dict[UnitID, float] = {
 }
 
 LAUNCH_RANGE = 8.0
-LEASH_MAX_RANGE = 12.2
+LEASH_MAX_RANGE = 10.8
 
 
 class CarrierSkill(UnitSkill):
@@ -66,8 +66,9 @@ class CarrierSkill(UnitSkill):
         cy = sum(u.position.y for u in units) / len(units)
         squad_center = Point2((cx, cy))
 
-        # Shared squad focus target on highest-priority anti-air threat near the fleet
-        squad_nearby = [e for e in enemies if e.distance_to(squad_center) <= 15.0]
+        # Shared squad focus target on closest injured AA threat near the fleet so Interceptors
+        # delete enemies sequentially without wasting travel time chasing kiting backliners.
+        squad_nearby = [e for e in enemies if e.distance_to(squad_center) <= 13.0]
         focus_target = None
         if squad_nearby:
             focus_target = max(
@@ -75,8 +76,8 @@ class CarrierSkill(UnitSkill):
                 key=lambda e: (
                     CARRIER_PRIORITY.get(e.type_id, 10.0)
                     + (24.0 if e.can_attack_air else 0.0)
-                    + 50.0 * (1.0 - (e.health + e.shield) / max(1.0, e.health_max + e.shield_max))
-                    - 3.0 * e.distance_to(squad_center)
+                    + 55.0 * (1.0 - (e.health + e.shield) / max(1.0, e.health_max + e.shield_max))
+                    - 5.5 * e.distance_to(squad_center)
                 ),
             )
 
@@ -100,41 +101,41 @@ class CarrierSkill(UnitSkill):
             aa_threats = [
                 e
                 for e in nearby
-                if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 2.0
+                if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 1.6
             ]
 
             # 1. Pull focused Carrier out of AA fire while healthy Carriers hold
             if (
                 healthy_allies >= 1
-                and u.shield_percentage < 0.22
+                and u.shield_percentage < 0.20
                 and u.health_percentage < 0.85
                 and aa_threats
             ):
-                u.move(step_away_point(u, aa_threats, distance=6.0, fallback=ctx.retreat_point))
+                u.move(step_away_point(u, aa_threats, distance=5.5, fallback=ctx.retreat_point))
                 continue
 
-            if focus_target is not None and u.distance_to(focus_target) <= LEASH_MAX_RANGE:
+            if focus_target is not None and u.distance_to(focus_target) <= LAUNCH_RANGE + 1.8:
                 target = focus_target
             else:
                 target = pick_best_target(
                     u,
                     nearby,
                     priority_bonus=CARRIER_PRIORITY,
-                    max_extra_range=5.0,
+                    max_extra_range=4.5,
                 )
             if target is None:
                 u.attack(ctx.target)
                 continue
 
             dist = u.distance_to(target)
-            # 2. Interceptor leash kiting: attack briefly (~0.4s) at <=8.6 to launch Interceptors,
-            #    then glide back up to 11.4 leash range away from shorter-range AA.
+            # 2. Tight Interceptor leash kiting: attack at <=8.6 to launch Interceptors, then glide
+            #    back briefly (0.4..2.0s) only while inside 10.0 range so Interceptors never recall.
             since_launch = now - self._launched_at.get(u.tag, -10.0)
-            if dist <= LAUNCH_RANGE + 0.6 and since_launch > 4.0:
+            if dist <= LAUNCH_RANGE + 0.6 and since_launch > 2.6:
                 self._launched_at[u.tag] = now
                 since_launch = 0.0
 
-            if 0.4 <= since_launch <= 4.0 and aa_threats and dist < LEASH_MAX_RANGE - 0.8:
-                u.move(step_away_point(u, aa_threats, distance=3.5, fallback=ctx.retreat_point))
+            if 0.4 <= since_launch <= 2.0 and aa_threats and dist < LEASH_MAX_RANGE - 0.8:
+                u.move(step_away_point(u, aa_threats, distance=2.6, fallback=ctx.retreat_point))
             else:
                 u.attack(target)

@@ -97,7 +97,11 @@ class DarkTemplarSkill(UnitSkill):
             ]
 
             # 1. Defensive Shadow Stride or pull-back when revealed and low shields/HP
-            if revealed and threats and (u.shield_percentage < 0.25 or u.health_percentage < 0.70):
+            #    (never cancel a ready Warp Blade swing when already in melee range!)
+            in_melee_ready = u.weapon_cooldown <= ready_cd and any(
+                u.distance_to(e) <= effective_range(u, e) + 0.4 for e in nearby
+            )
+            if revealed and threats and not in_melee_ready and (u.shield_percentage < 0.25 or u.health_percentage < 0.70):
                 if stride_ready:
                     blink_pt = step_away_point(u, threats, distance=7.5, fallback=ctx.retreat_point)
                     if bot.in_pathing_grid(blink_pt):
@@ -108,27 +112,46 @@ class DarkTemplarSkill(UnitSkill):
                     u.move(step_away_point(u, threats, distance=4.5, fallback=ctx.retreat_point))
                     continue
 
-            target = pick_best_target(
-                u,
-                nearby,
-                priority_bonus=DT_PRIORITY,
-                max_extra_range=10.0,
+            # Prefer closest reachable melee target in close combat UNLESS a ground detector is alive
+            has_ground_detector = any(
+                e.type_id in (UnitID.MISSILETURRET, UnitID.SPORECRAWLER, UnitID.PHOTONCANNON)
+                for e in nearby
             )
+            melee_now = (
+                []
+                if has_ground_detector
+                else [e for e in nearby if u.distance_to(e) <= effective_range(u, e) + 1.2]
+            )
+            if melee_now:
+                target = max(
+                    melee_now,
+                    key=lambda e: DT_PRIORITY.get(e.type_id, 10.0)
+                    + 45.0 * (1.0 - (e.health + e.shield) / max(1.0, e.health_max + e.shield_max))
+                    - 6.0 * u.distance_to(e),
+                )
+            else:
+                target = pick_best_target(
+                    u,
+                    nearby,
+                    priority_bonus=DT_PRIORITY,
+                    max_extra_range=15.0,
+                )
             if target is None:
-                u.attack(ctx.target)
+                closest = min(nearby, key=lambda e: u.distance_to(e))
+                u.attack(closest)
                 continue
 
             dist = u.distance_to(target)
             rng = effective_range(u, target)
 
-            # 2. Offensive Shadow Stride onto priority ranged/siege targets to close gaps instantly
+            # 2. Offensive Shadow Stride onto priority ranged/siege/detector targets to close gaps instantly
             if (
                 stride_ready
                 and u.shield_percentage >= 0.55
                 and 3.2 <= dist <= 8.5
                 and (target.ground_range >= 4.0 or target.type_id in DT_PRIORITY)
             ):
-                blink_dest = target.position.towards(u.position, 0.8)
+                blink_dest = target.position.towards(u.position, 0.5)
                 if bot.in_pathing_grid(blink_dest):
                     u(AbilityId.EFFECT_SHADOWSTRIDE, blink_dest)
                     self._blink_ready_at[u.tag] = now + SHADOWSTRIDE_CD
