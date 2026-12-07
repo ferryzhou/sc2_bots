@@ -74,6 +74,7 @@ class PhoenixBot(
         self._stargate_save_since: float = 0.0
         self._stargate_save_cooldown_until: float = 0.0
         self._proxy_seen_until: float = 0.0
+        self._seen_mass_siege: bool = False
 
     async def on_start(self) -> None:
         await super(PhoenixBot, self).on_start()

@@ -118,7 +118,7 @@ class ProductionMixin:
         imm_now = self._unit_total(UnitID.IMMORTAL)
         armored_now = self._enemy_armored_light_supply()[0]
         if urgent_only:
-            if self._need_detection and (imm_now >= 1 or armored_now < 8.0):
+            if self._need_detection and (imm_now >= 2 or armored_now < 8.0):
                 urgent_cap = 2
             elif self._need_detection or self._non_det_observers_made == 0:
                 urgent_cap = 1
@@ -196,6 +196,21 @@ class ProductionMixin:
             light_sup >= 8.0
             or (light_sup >= 4.0 and immortals >= 2)
             or has_swarmhost
+        )
+
+    def _want_anti_siege_tempests(self) -> bool:
+        """True when mass Siege Tanks/Thors justify adding Tempests without VoidRays."""
+        enemy_dict = self.mediator.get_enemy_army_dict
+        tanks = len(enemy_dict[UnitID.SIEGETANK]) + len(
+            enemy_dict[UnitID.SIEGETANKSIEGED]
+        )
+        thors = len(enemy_dict[UnitID.THOR]) + len(enemy_dict[UnitID.THORAP])
+        if tanks >= 4 or (tanks >= 2 and thors >= 2):
+            self._seen_mass_siege = True
+        return (
+            len(self.townhalls) >= 3
+            and self.time >= 360.0
+            and getattr(self, "_seen_mass_siege", False)
         )
 
     def _train_fallback_immortal(
@@ -303,7 +318,7 @@ class ProductionMixin:
         armored_sup, light_sup = self._enemy_armored_light_supply()
         has_bay = bool(self.structures(UnitID.ROBOTICSBAY).ready)
         heavy_armored = (
-            armored_sup >= 2.2 * max(light_sup, 1.0) and light_sup < 10.0
+            armored_sup >= 2.5 * max(light_sup, 1.0) and light_sup < 6.0
         )
         if heavy_armored:
             col_cap = 1
@@ -335,23 +350,14 @@ class ProductionMixin:
                 target_unit = UnitID.IMMORTAL
             elif (light_sup >= LIGHT_TRIGGER or bay_wants_col) and colossi < 2:
                 target_unit = UnitID.COLOSSUS
-            elif (
-                armored_sup >= 1.5 * max(light_sup, 1.0)
-                and immortals < colossi + 2
-            ):
+            elif armored_sup >= 1.5 * max(light_sup, 1.0) and immortals < colossi + 2:
                 target_unit = UnitID.IMMORTAL
             else:
-                col_def = (
-                    comp.get(UnitID.COLOSSUS, {}).get("proportion", 0.16)
-                    - colossi / total
-                )
+                col_def = comp.get(UnitID.COLOSSUS, {}).get("proportion", 0.16) - colossi / total
                 imm_def = imm_prop - immortals / total
                 target_unit = (
                     UnitID.IMMORTAL
-                    if (
-                        imm_def > col_def
-                        or (imm_def == col_def and armored_sup >= light_sup)
-                    )
+                    if (imm_def > col_def or (imm_def == col_def and armored_sup >= light_sup))
                     else UnitID.COLOSSUS
                 )
         elif need_col or (
@@ -388,9 +394,17 @@ class ProductionMixin:
             and self.supply_cap < 200
             and (self.already_pending(UnitID.PYLON) > 0 or self.supply_left >= 2)
         )
+        gas_float_splash = (
+            is_col
+            and len(self.townhalls) >= 3
+            and self.vespene >= 250
+            and self._army_supply() >= 8.0
+        )
         if not (
-            self._army_supply() >= 12.0
-            and (stalkers + zealots) >= 5
+            (
+                gas_float_splash
+                or (self._army_supply() >= 12.0 and (stalkers + zealots) >= 5)
+            )
             and self.vespene >= min_gas
             and supply_ok
             and self.time >= self._robo_save_cooldown_until
@@ -426,7 +440,12 @@ class ProductionMixin:
                 return (0, 0)
             if phx_now < 4 and self.vespene >= 50 and self.supply_left >= 2:
                 return (150, 100)
-        if UnitID.VOIDRAY not in comp:
+        anti_siege_tp = (
+            self._want_anti_siege_tempests()
+            and bool(self.structures(UnitID.FLEETBEACON).ready)
+            and self._unit_total(UnitID.TEMPEST) < 5
+        )
+        if UnitID.VOIDRAY not in comp and not anti_siege_tp:
             self._stargate_save_since = 0.0
             return (0, 0)
         if (
@@ -437,8 +456,9 @@ class ProductionMixin:
         ):
             self._stargate_save_since = 0.0
             return (0, 0)
-        want_tempest = self._seen_capital_air and bool(
-            self.structures(UnitID.FLEETBEACON).ready
+        want_tempest = anti_siege_tp or (
+            self._seen_capital_air
+            and bool(self.structures(UnitID.FLEETBEACON).ready)
         )
         enemy_dict = self.mediator.get_enemy_army_dict
         skip_voidray_for_tempest = self._seen_capital_air and not want_tempest and (
@@ -571,7 +591,13 @@ class ProductionMixin:
                 and phx_now < min(4, enemy_banshees + 1)
                 and bool(self.structures(UnitID.STARGATE).ready.idle)
             )
-            if want_phx and phx_now < 2:
+            want_siege_tp = (
+                self._want_anti_siege_tempests()
+                and bool(self.structures(UnitID.FLEETBEACON).ready)
+                and bool(self.structures(UnitID.STARGATE).ready.idle)
+                and self._unit_total(UnitID.TEMPEST) < 4
+            )
+            if (want_phx and phx_now < 2) or want_siege_tp:
                 sg_u_m, sg_u_g = (
                     (0, 0) if obs_m else self._train_stargate_units(comp)
                 )

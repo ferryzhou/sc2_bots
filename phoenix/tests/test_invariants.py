@@ -1996,6 +1996,51 @@ def test_iter62_sentry_storm_feedback_and_colossus_after_2_immortals():
     assert UnitID.SENTRY in spawn_comp
 
 
+def test_iter63_anti_siege_tempests_and_gas_float_colossus():
+    """Iter 63: Mass Siege Tanks on 3 bases train Tempests (zero VoidRays) without switching comp."""
+    from bot.consts import CHARGELOT_MIXED_COMP
+
+    th = make_unit(UnitID.NEXUS, is_ready=True)
+    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    fb = make_unit(UnitID.FLEETBEACON, is_ready=True)
+    stalkers = [make_unit(UnitID.STALKER) for _ in range(6)]
+    tanks = [make_unit(UnitID.SIEGETANKSIEGED) for _ in range(4)]
+
+    # With FleetBeacon ready + 4 Siege Tanks on 3 bases @ 07:00+: trains Tempest (not VoidRay)
+    bot = make_bot(
+        time=450.0,
+        enemy_race=Race.Terran,
+        minerals=300,
+        vespene=250,
+        supply_used=90,
+        supply_cap=110,
+        townhalls=[th, th, th],
+        structures=[th, th, th, sg, fb],
+        units=stalkers,
+        enemy_army_dict={UnitID.SIEGETANKSIEGED: tanks},
+    )
+    assert bot._want_anti_siege_tempests() is True
+    assert bot._train_stargate_units(CHARGELOT_MIXED_COMP) == (0, 0)
+    sg.train.assert_called_once_with(UnitID.TEMPEST)
+
+    # Without FleetBeacon ready: does NOT train VoidRays from idle Stargate
+    sg2 = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    bot2 = make_bot(
+        time=450.0,
+        enemy_race=Race.Terran,
+        minerals=300,
+        vespene=250,
+        supply_used=90,
+        supply_cap=110,
+        townhalls=[th, th, th],
+        structures=[th, th, th, sg2],
+        units=stalkers,
+        enemy_army_dict={UnitID.SIEGETANKSIEGED: tanks},
+    )
+    assert bot2._train_stargate_units(CHARGELOT_MIXED_COMP) == (0, 0)
+    sg2.train.assert_not_called()
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

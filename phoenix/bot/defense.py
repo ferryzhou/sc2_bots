@@ -157,7 +157,19 @@ class DefenseMixin:
         defenders = self.mediator.get_units_from_role(
             role=UnitRole.CONTROL_GROUP_EIGHT, unit_type=self.worker_type
         )
-        if len(inv_workers) < 3 and not (
+        harassing_worker = len(inv_workers) >= 2 or (
+            len(inv_workers) == 1
+            and self._army_supply() < 2.0
+            and any(
+                inv_workers[0].distance_to(p) < 2.5
+                for p in self.workers
+            )
+            and any(
+                p.shield_percentage < 0.9 or p.health_percentage < 1.0
+                for p in self.workers
+            )
+        )
+        if not harassing_worker and not (
             len(inv_melee) >= 2
             and self._army_supply() < 6.0
             and len(self.townhalls.ready) <= 2
@@ -168,9 +180,14 @@ class DefenseMixin:
         targets = inv_melee + inv_workers
         anchor = targets[0].position
         reserve_wk = 1 if len(inv_workers) >= 4 else 3
+        worker_pull = (
+            len(inv_workers) + 2
+            if len(inv_workers) <= 2
+            else len(inv_workers) + 4
+        )
         need = min(
             max(0, self.workers.amount - reserve_wk),
-            len(inv_workers) + 4 * len(inv_melee) + 4,
+            worker_pull + 4 * len(inv_melee),
         )
         far_min = (
             max(
@@ -201,7 +218,13 @@ class DefenseMixin:
                     e.distance_to(probe),
                 ),
             )
-            probe.attack(target)
+            cd = getattr(probe, "weapon_cooldown", 0.0)
+            if (
+                not isinstance(cd, (int, float))
+                or cd <= 0.0
+                or probe.distance_to(target) > 1.2
+            ):
+                probe.attack(target)
             pulled_tags.add(probe.tag)
         for probe in defenders:
             if probe.tag not in pulled_tags:
