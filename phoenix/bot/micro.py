@@ -18,7 +18,9 @@ from cython_extensions import (
     cy_in_attack_range,
     cy_pick_enemy_target,
 )
+from sc2.ids.ability_id import AbilityId
 from sc2.ids.buff_id import BuffId
+from sc2.ids.effect_id import EffectId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.ids.upgrade_id import UpgradeId
 from sc2.position import Point2
@@ -39,6 +41,71 @@ from bot.consts import (
 
 class MicroMixin:
     """Staging/retreat control and decomposed per-unit combat micro."""
+
+    def _micro_high_templars(self, forces: Units) -> None:
+        """Cast Psionic Storm on dense enemy clusters and keep High Templars safe behind army."""
+        hts = [
+            u
+            for u in self.units(UnitID.HIGHTEMPLAR).ready
+            if not u.is_using_ability(
+                {AbilityId.MORPH_ARCHON, AbilityId.ARCHON_WARP_TARGET}
+            )
+        ]
+        if not hts:
+            return
+        has_storm = UpgradeId.PSISTORMTECH in self.state.upgrades
+        active_storms: list[Point2] = [
+            pos
+            for eff in self.state.effects
+            if eff.id == EffectId.PSISTORMPERSISTENT
+            for pos in eff.positions
+        ]
+        enemies = self.enemy_units.filter(
+            lambda u: not u.is_memory
+            and not u.is_hallucination
+            and u.type_id not in ALL_STRUCTURES
+            and u.type_id not in WORKER_TYPES
+            and u.type_id not in COMMON_UNIT_IGNORE_TYPES
+        )
+        anchor = (
+            forces.center.towards(self.start_location, 4.5)
+            if forces
+            else self.start_location
+        )
+        for ht in hts:
+            if has_storm and ht.energy >= 75 and enemies:
+                in_cast = enemies.closer_than(11.0, ht)
+                best_pos: Optional[Point2] = None
+                best_score = 0.0
+                for cand in in_cast:
+                    if any(cand.distance_to(sp) < 2.6 for sp in active_storms):
+                        continue
+                    score = sum(
+                        1.5
+                        if (
+                            e.is_biological
+                            or e.type_id
+                            in (UnitID.MEDIVAC, UnitID.BANSHEE, UnitID.LOCUSTMP)
+                        )
+                        else 1.0
+                        for e in in_cast
+                        if e.distance_to(cand) <= 1.8
+                    )
+                    if score > best_score:
+                        best_score = score
+                        best_pos = cand.position
+                if best_pos is not None and best_score >= 3.0:
+                    ht(AbilityId.PSISTORM_PSISTORM, best_pos)
+                    active_storms.append(best_pos)
+                    continue
+            close_threats = [
+                e for e in enemies if e.distance_to(ht) < 6.5
+            ] if enemies else []
+            if close_threats:
+                nearest = min(close_threats, key=lambda e: e.distance_to(ht))
+                ht.move(ht.position.towards(nearest.position, -3.5))
+            elif ht.distance_to(anchor) > 4.0:
+                ht.move(anchor)
 
     def _stage_or_retreat_forces(
         self, forces: Units, enemy_army: Units
@@ -257,6 +324,10 @@ class MicroMixin:
             arm := [u for u in in_range if u.is_armored]
         ):
             targets = arm
+        elif uid == UnitID.STALKER and (
+            reapers := [u for u in in_range if u.type_id == UnitID.REAPER]
+        ):
+            targets = [min(reapers, key=lambda u: u.health)]
         else:
             targets = in_range
 
@@ -572,6 +643,41 @@ class MicroMixin:
             return None
         return blink_pos
 
+    def _maneuver_tempest(
+        self,
+        unit: Unit,
+        enemy_target: Unit,
+        own_range: float,
+        in_range_unit: bool,
+        air_grid: np.ndarray,
+        maneuver: CombatManeuver,
+    ) -> bool:
+        """Keep Tempests outside AA threat range and hold range against structures."""
+        aa_threats = [
+            e
+            for e in self.enemy_units
+            if e.can_attack_air
+            and not e.is_memory
+            and e.distance_to(unit) < max(e.air_range, 7.0) + 1.8
+        ] + [
+            s
+            for s in self.enemy_structures
+            if s.can_attack_air
+            and s.build_progress >= 0.9
+            and s.distance_to(unit) < max(s.air_range, 7.0) + 1.8
+        ]
+        if aa_threats:
+            closest_aa = min(aa_threats, key=lambda e: e.distance_to(unit))
+            maneuver.add(
+                StutterUnitBack(unit=unit, target=closest_aa, grid=air_grid)
+            )
+            return True
+        return (
+            in_range_unit
+            or unit.distance_to(enemy_target)
+            <= own_range + unit.radius + enemy_target.radius
+        )
+
     def _maneuver_ranged_combat(
         self,
         unit: Unit,
@@ -601,16 +707,23 @@ class MicroMixin:
                     )
                 )
             return
-        if unit.type_id == UnitID.TEMPEST and in_range_unit:
-            if (
-                0.0 < enemy_range <= own_range + 0.5
-                and unit.distance_to(enemy_target) < own_range - 0.5
+        if unit.type_id == UnitID.TEMPEST:
+            if self._maneuver_tempest(
+                unit, enemy_target, own_range, in_range_unit, air_grid, maneuver
             ):
-                maneuver.add(
-                    StutterUnitBack(
-                        unit=unit, target=enemy_target, grid=air_grid
-                    )
-                )
+                return
+        if (
+            enemy_target.type_id
+            in (
+                UnitID.PLANETARYFORTRESS,
+                UnitID.PHOTONCANNON,
+                UnitID.BUNKER,
+                UnitID.SPINECRAWLER,
+                UnitID.SPORECRAWLER,
+            )
+            and unit.distance_to(enemy_target)
+            <= own_range + unit.radius + enemy_target.radius
+        ):
             return
         if (
             in_range_unit
@@ -902,6 +1015,47 @@ class MicroMixin:
         )
         maneuver.add(AMove(unit=unit, target=move_target))
 
+    def _threatening_static_for(
+        self, unit: Unit, outside_ready_static: list[Unit]
+    ) -> list[Unit]:
+        """Return ready enemy static defenses that `unit` should not walk into."""
+        res = (
+            [
+                rs
+                for rs in outside_ready_static
+                if (
+                    rs.type_id in (UnitID.PHOTONCANNON, UnitID.BUNKER)
+                    if unit.is_flying
+                    else True
+                )
+            ]
+            if (outside_ready_static and unit.type_id != UnitID.TEMPEST)
+            else []
+        )
+        if (
+            not self._commenced_attack
+            and not unit.is_flying
+            and unit.ground_range < 8.0
+        ):
+            spines = [
+                s
+                for s in self.enemy_structures
+                if s.build_progress >= 0.9
+                and s.type_id == UnitID.SPINECRAWLER
+                and s.distance_to(self.start_location) > 18.0
+            ]
+            extra = list(spines) if len(spines) >= 3 else []
+            extra.extend(
+                s
+                for s in self.enemy_structures
+                if s.build_progress >= 0.9
+                and s.type_id == UnitID.PLANETARYFORTRESS
+                and s.distance_to(self.start_location) > 18.0
+            )
+            if extra:
+                res = list({s.tag: s for s in (*res, *extra)}.values())
+        return res
+
     def _step_unit_micro(
         self,
         unit: Unit,
@@ -950,18 +1104,8 @@ class MicroMixin:
         in_range_unit = self._shoot_best_in_range(
             unit, attackable_units, all_close, maneuver
         )
-        threatening_static = (
-            [
-                rs
-                for rs in outside_ready_static
-                if (
-                    rs.type_id in (UnitID.PHOTONCANNON, UnitID.BUNKER)
-                    if unit.is_flying
-                    else True
-                )
-            ]
-            if (outside_ready_static and unit.type_id != UnitID.TEMPEST)
-            else []
+        threatening_static = self._threatening_static_for(
+            unit, outside_ready_static
         )
         reachable_units = self._filter_reachable_units(
             unit, attackable_units, target, defending_home, threatening_static

@@ -181,6 +181,7 @@ class PhoenixBot(
         forces: Units = all_forces
         forces_supply: float = self.get_total_supply(forces)
 
+        self._micro_high_templars(all_forces)
         if threat := self._home_threat():
             handled, forces, forces_supply = self._defend_home_threat(
                 threat, all_forces, forces, forces_supply
