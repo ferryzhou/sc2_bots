@@ -166,10 +166,13 @@ class StrategyMixin:
         ground = armored + light
         if self._needs_capital_air_transition(enemy_dict, capital_air, ground):
             self._seen_capital_air = True
+        swarmhosts = len(enemy_dict[UnitID.SWARMHOSTMP]) + len(
+            enemy_dict[UnitID.SWARMHOSTBURROWEDMP]
+        )
         if self._seen_capital_air or voidray_supply >= 12.0:
             return (
                 CHARGELOT_CAPITAL_AIR_COMP
-                if (has_charge and ground >= 8.0)
+                if (has_charge and ground >= 8.0 and swarmhosts < 2)
                 else CAPITAL_AIR_COMP
             )
 
@@ -214,6 +217,12 @@ class StrategyMixin:
             and self._unit_total(UnitID.IMMORTAL) >= 4
             and (enemy_colossi >= 1 or enemy_archons >= 2)
         )
+
+        if (
+            len(enemy_dict[UnitID.CYCLONE]) >= 4
+            and len(enemy_dict[UnitID.MARINE]) < 12
+        ):
+            return CHARGELOT_IMMORTAL_COMP if has_charge else IMMORTAL_COMP
 
         if armored >= ARMORED_TRIGGER and light >= LIGHT_TRIGGER:
             if not has_charge:
@@ -498,12 +507,13 @@ class StrategyMixin:
         swarmhost_hold = (
             swarmhosts >= 2
             and forces.of_type({UnitID.CARRIER, UnitID.TEMPEST}).amount < 2
-            and forces_supply < self._pressure_valve_supply
-            and self.supply_used < 180
+            and self.supply_used < 185
         )
-        siege_hold = (
-            (heavy_siege >= 2 and not has_breakers) or swarmhost_hold
-        ) and forces_supply < self._pressure_valve_supply
+        siege_hold = swarmhost_hold or (
+            heavy_siege >= 2
+            and not has_breakers
+            and forces_supply < self._pressure_valve_supply
+        )
         static_sup = self._fortified_static_supply(atk_pos, 18.0)
         bypass_static = (
             forces_supply >= self._pressure_valve_supply

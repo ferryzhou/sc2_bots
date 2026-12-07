@@ -976,6 +976,10 @@ class MacroMixin:
             bool(self.structures(UnitID.TEMPLARARCHIVE).ready)
             and UnitID.VOIDRAY not in comp
             and not (obs_m or robo_u_m)
+            and not (
+                len(enemy_dict[UnitID.CYCLONE]) >= 4
+                and len(enemy_dict[UnitID.MARINE]) < 12
+            )
             and free_g >= 200
             and self.units(UnitID.ARCHON).amount < 8
             and (

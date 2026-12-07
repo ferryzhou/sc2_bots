@@ -446,8 +446,14 @@ class MicroMixin:
             and u.distance_to(unit) < 8.5
             for u in only_enemy_units
         )
+        exposed_to_aa = unit.type_id == UnitID.PHOENIX and any(
+            u.can_attack_air
+            and u.distance_to(unit) < max(u.air_range, 6.0) + 3.0
+            for u in only_enemy_units
+        )
         if (
             exposed_to_air
+            or exposed_to_aa
             or (
                 unrevealed_threats
                 and unrevealed_threats.closest_distance_to(unit) < 8.0

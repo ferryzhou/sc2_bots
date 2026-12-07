@@ -1514,8 +1514,13 @@ def test_two_gate_zealot_and_worker_rush_defense():
         enemy_units=invaders,
     )
     bot2.workers = FakeUnits(probes)
+    bot2.worker_type = UnitID.PROBE
+    assigned: list = []
+    bot2.mediator.get_units_from_role = lambda **kw: FakeUnits([])
+    bot2.mediator.assign_role = lambda tag, role: assigned.append((tag, role))
     assert bot2._defend_early_worker_rush() is True
     assert sum(1 for p in probes if p.attack.called) >= 10
+    assert len(assigned) >= 10
 
     # 3. _enemy_all_in must expire by 07:30 (450s) so tech/expansions are never frozen until 11:00
     bot3 = make_bot(time=460.0, enemy_race=Race.Terran, townhalls=[th], supply_workers=22)
@@ -1794,6 +1799,66 @@ def test_iter56_phoenix_dispatch_robo_fallback_and_third_nexus() -> None:
     )
     bot3._enemy_has_expanded = False
     assert bot3._desired_bases(army_supply=14.0) == 3
+
+
+def test_iter57_pvt_charge_default_phoenix_colossus_balance() -> None:
+    """Iter 57: PvT defaults to Charge first even before scouting Tanks/Bio,
+    and after 2 anti-Banshee Phoenixes, Robo (Colossus/Immortal) trains ahead of Phoenix #3+."""
+    from bot.consts import CHARGELOT_MIXED_COMP
+
+    th = make_unit(UnitID.NEXUS, is_ready=True)
+    # 1. PvT with 2 bases and low air defaults to Charge even with empty enemy_army_dict
+    bot1 = make_bot(
+        time=300.0,
+        enemy_race=Race.Terran,
+        townhalls=[th, th],
+        enemy_army_dict={},
+    )
+    bot1._enemy_air_supply = lambda: 6.0
+    bot1._enemy_armored_light_supply = lambda: (0.0, 0.0)
+    assert bot1._next_twilight_upgrade() == UpgradeId.CHARGE
+
+    # 2. Once 2 Phoenixes exist, Robo trains Colossus ahead of Phoenix #3
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
+    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    phxs = [make_unit(UnitID.PHOENIX, is_flying=True) for _ in range(2)]
+    stalkers = [make_unit(UnitID.STALKER) for _ in range(8)]
+    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(3)]
+    bot2 = make_bot(
+        time=420.0,
+        enemy_race=Race.Terran,
+        minerals=350,
+        vespene=225,
+        townhalls=[th, th, th],
+        structures=[th, th, th, robo, bay, sg],
+        units=phxs + stalkers,
+        enemy_army_dict={UnitID.BANSHEE: banshees},
+    )
+    bot2._train_observers = lambda urgent_only=True: (0, 0)
+    bot2._enemy_air_supply = lambda: 9.0
+    bot2._enemy_armored_light_supply = lambda: (6.0, 12.0)
+    bot2._train_priority_units(CHARGELOT_MIXED_COMP)
+    robo.train.assert_called_with(UnitID.COLOSSUS)
+
+    # 3. Proxy Barracks/Bunker stays latched through fog-of-war until army >= 16
+    proxy_rax = make_unit(UnitID.BARRACKS, (30.0, 20.0))
+    bot3 = make_bot(
+        time=90.0,
+        enemy_race=Race.Terran,
+        townhalls=[th],
+        enemy_structures=[proxy_rax],
+    )
+    bot3._army_supply = lambda: 4.0
+    bot3.mediator.get_is_proxy_zealot = False
+    assert bot3._enemy_proxy_aggression() is True
+    # Scout dies / leaves vision -> enemy_structures empty, must remain latched
+    bot3.enemy_structures = FakeUnits([])
+    assert bot3._enemy_proxy_aggression() is True
+
+    # 4. 0-supply Locusts must count as 1.5 effective supply each in home defense
+    locusts = [make_unit(UnitID.LOCUSTMP) for _ in range(12)]
+    assert bot3._effective_threat_supply(locusts) == 18.0
 
 
 if __name__ == "__main__":

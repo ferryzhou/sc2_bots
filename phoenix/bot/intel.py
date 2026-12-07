@@ -107,11 +107,20 @@ class IntelMixin:
         return False
 
     def _enemy_proxy_aggression(self) -> bool:
-        """Forward proxy structure tell near our start location."""
-        return self.mediator.get_is_proxy_zealot or any(
+        """Forward proxy structure tell near our start location (latched through fog)."""
+        visible = self.mediator.get_is_proxy_zealot or any(
             s.type_id in PROXY_AGGRESSION_STRUCTURES
             and s.distance_to(self.start_location) < 65.0
             for s in self.enemy_structures
+        )
+        if visible:
+            self._proxy_seen_until = max(
+                getattr(self, "_proxy_seen_until", 0.0), self.time + 150.0
+            )
+            return True
+        return (
+            self.time < getattr(self, "_proxy_seen_until", 0.0)
+            and self._army_supply() < 16.0
         )
 
     def _maybe_switch_to_defense(self) -> None:
@@ -349,7 +358,7 @@ class IntelMixin:
         threats = self._home_threat_units(include_workers=False)
         if not threats:
             return False
-        threat_sup = sum(self.calculate_supply_cost(u.type_id) for u in threats)
+        threat_sup = self._effective_threat_supply(threats)
         army_sup = self._army_supply()
         if (
             army_sup >= 24.0
