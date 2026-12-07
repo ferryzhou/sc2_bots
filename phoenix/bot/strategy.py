@@ -129,8 +129,8 @@ class StrategyMixin:
             )
         ):
             target = 3
-        if (self.time >= 450.0 and w >= 52 and army_supply >= 22.0) or (
-            self.time >= 510.0 and w >= 58 and army_supply >= 16.0
+        if (self.time >= 450.0 and w >= 54 and army_supply >= 38.0) or (
+            self.time >= 540.0 and w >= 58 and army_supply >= 24.0
         ):
             target = 4
         if self.time >= 600.0 and w >= 66 and army_supply >= 28.0:

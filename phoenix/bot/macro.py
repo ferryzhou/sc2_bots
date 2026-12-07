@@ -738,6 +738,11 @@ class MacroMixin:
             and len(self.townhalls.ready) >= (2 if enemy_mutas >= 5 else 3)
             and army_supply >= (18.0 if enemy_mutas >= 5 else 26.0)
             and (robos_now + pend_robos >= 2 or urgent_archon)
+            and (
+                urgent_archon
+                or not self.structures(UnitID.ROBOTICSBAY)
+                or self._unit_total(UnitID.COLOSSUS) >= 2
+            )
             and bool(self.structures(UnitID.TWILIGHTCOUNCIL).ready)
             and self._can_queue_unique(UnitID.TEMPLARARCHIVE)
             and (not self._serious_home_threat() or enemy_mutas >= 5)
@@ -940,8 +945,12 @@ class MacroMixin:
             if (
                 len(self.townhalls) >= 3
                 and total_gates >= 5
-                and self.time > 360.0
-                and army_supply >= 24.0
+                and self.time > 480.0
+                and army_supply >= 32.0
+                and (
+                    not self.structures(UnitID.ROBOTICSBAY)
+                    or self._unit_total(UnitID.COLOSSUS) >= 2
+                )
                 and not self._serious_home_threat()
                 and self.structures(UnitID.FORGE).amount == 1
                 and not self.already_pending(UnitID.FORGE)
