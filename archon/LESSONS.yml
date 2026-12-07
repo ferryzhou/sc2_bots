@@ -497,6 +497,18 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l043_minor_late_game_harass_does_not_abort_large_attack"
     status: codified
 
+  - id: L044
+    date: "2026-12-06"
+    source: "Div 3 Live Loss #5181210 (TyrT 1-base 46-Marine rush)"
+    layer: strategy
+    symptom: "Died at 07:54 to 46 Marines with only 3 Stalkers + 1 Zealot and 0 Adepts."
+    root_cause: "1-base light-ground Adept defense in _base_composition was restricted to intel.race == Protoss, falling back to Stalker/Zealot against Terran pure Marine rushes."
+    safeguards:
+      - "archon/bot/strategy.py::_base_composition (use Adept+Stalker+Zealot against any non-Zerg pure light-ground 1-base rush)"
+      - "archon/tests/test_five_pillars.py::test_l044_terran_pure_marine_rush_uses_adepts"
+    status: codified
+
+
 
 
 

@@ -388,11 +388,12 @@ def _base_composition(
                 else {UnitID.ZEALOT: 1.0}
             )
         if (
-            intel.race == "Protoss"
+            intel.race != "Zerg"
             and intel.threat.light_ground >= 0.70
             and intel.threat.armored_ground < 0.15
             and snap.has_cyber
         ):
+            # L032/L044: Adepts (+12 vs Light, 2-shot Marines & Zealots) crush 1-base Marine/Zealot rushes
             return {UnitID.ADEPT: 0.45, UnitID.STALKER: 0.35, UnitID.ZEALOT: 0.20}
         if snap.robos > 0:
             return {UnitID.STALKER: 0.52, UnitID.ZEALOT: 0.28, UnitID.IMMORTAL: 0.20}
