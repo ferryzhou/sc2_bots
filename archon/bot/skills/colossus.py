@@ -14,7 +14,13 @@ from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.position import Point2
 from sc2.unit import Unit
 
-from bot.skills.base import UnitSkill, can_shoot_target, effective_range
+from bot.skills.base import (
+    UnitSkill,
+    can_shoot_target,
+    collect_danger_effects,
+    dodge_effect_point,
+    effective_range,
+)
 from bot.types import SkillContext
 
 ANTI_COLOSSUS_AIR = {UnitID.VIKINGFIGHTER, UnitID.CORRUPTOR, UnitID.VOIDRAY, UnitID.TEMPEST}
@@ -207,8 +213,15 @@ class ColossusSkill(UnitSkill):
         ]
         healthy_colossi = sum(1 for c in units if c.shield_percentage >= 0.30)
         sync_target: Unit | None = None
+        danger_zones = collect_danger_effects(bot)
 
         for u in units:
+            if danger_zones:
+                dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+                if dodge_pt is not None:
+                    u.move(dodge_pt)
+                    continue
+
             close_hunters = [
                 e for e in air_hunters if u.distance_to(e) <= effective_range(e, u) + 2.2
             ]

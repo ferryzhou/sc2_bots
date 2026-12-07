@@ -232,6 +232,67 @@ class MicroArenaHarnessTests(unittest.TestCase):
         self.assertEqual(len(attacks), 1)
         self.assertEqual(len(moves), 0)
 
+    def test_stalker_dodges_corrosive_bile_and_ignores_distant_bile(self):
+        from sc2.ids.effect_id import EffectId
+        from bot.skills.stalker import StalkerSkill
+        from bot.types import Posture, SkillContext
+
+        def _make_stalker(x: float, y: float, tag: int):
+            moves: list[Point2] = []
+            attacks: list = []
+            st = _fake_unit(UnitID.STALKER, x, y, hp=80.0, hp_max=80.0, shield=80.0, shield_max=80.0, ground_range=6.0)
+            st.tag = tag
+            st.radius = 0.625
+            st.weapon_cooldown = 0.0
+            st.real_speed = 4.13
+            st.attack_upgrade_level = 0
+            st.has_buff = lambda _b: False
+            st.move = lambda pt: moves.append(pt)
+            st.attack = lambda t: attacks.append(t)
+            return st, moves, attacks
+
+        st_in, moves_in, attacks_in = _make_stalker(20.0, 20.0, 1)
+        st_safe, moves_safe, attacks_safe = _make_stalker(20.0, 22.2, 2)
+
+        rav = _fake_unit(UnitID.RAVAGER, 25.0, 20.0, hp=120.0, hp_max=120.0, ground_range=6.0)
+        rav.tag = 3
+        rav.radius = 0.75
+        rav.real_speed = 3.85
+        rav.is_armored = False
+        rav.armor = 1
+        rav.armor_upgrade_level = 0
+        rav.shield_upgrade_level = 0
+        rav.can_attack = True
+        rav.has_buff = lambda _b: False
+
+        bile = SimpleNamespace(id=EffectId.RAVAGERCORROSIVEBILECP, positions=[Point2((20.1, 20.0))])
+        fake_bot = SimpleNamespace(
+            time=10.0,
+            client=SimpleNamespace(game_step=4),
+            state=SimpleNamespace(effects=[bile]),
+            already_pending_upgrade=lambda _u: 0.0,
+            in_pathing_grid=lambda _pt: True,
+        )
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=[st_in, st_safe],
+            allies=[st_in, st_safe],
+            enemies=[rav],
+            target=Point2((25.0, 20.0)),
+            retreat_point=Point2((10.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        StalkerSkill().execute(ctx)
+        # Stalker inside Corrosive Bile radius steps out; Stalker 2.2 tiles away keeps firing
+        self.assertEqual(len(moves_in), 1)
+        self.assertEqual(len(attacks_in), 0)
+        self.assertGreater(moves_in[0].distance_to(Point2((20.1, 20.0))), 1.55)
+        self.assertEqual(len(attacks_safe), 1)
+        self.assertEqual(len(moves_safe), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,13 @@ from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.position import Point2
 from sc2.unit import Unit
 
-from bot.skills.base import UnitSkill, can_shoot_target, effective_range
+from bot.skills.base import (
+    UnitSkill,
+    can_shoot_target,
+    collect_danger_effects,
+    dodge_effect_point,
+    effective_range,
+)
 from bot.types import SkillContext
 
 ARCHON_BONUS: dict[UnitID, float] = {
@@ -105,7 +111,14 @@ class ArchonSkill(UnitSkill):
         ready_cd = game_step + 2.0
 
         healthy_allies = sum(1 for a in ctx.allies if a.can_attack and a.shield_percentage > 0.28)
+        danger_zones = collect_danger_effects(bot)
         for u in units:
+            if danger_zones:
+                dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+                if dodge_pt is not None:
+                    u.move(dodge_pt)
+                    continue
+
             nearby = [e for e in enemies if u.distance_to(e) <= 16.0]
             if not nearby:
                 closest_any = min(enemies, key=lambda e: u.distance_to(e))
