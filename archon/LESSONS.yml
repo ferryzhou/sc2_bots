@@ -718,6 +718,18 @@ lessons:
       - "archon/bot/strategy.py + macro.py (gate mineral-line cannons on total_bases>=3 or stargates>=1, Forge at t>=280s, and minerals>=250)"
     status: codified
 
+  - id: L064
+    date: "2026-12-07"
+    source: "Sprint 4 6-Game Economy Forensics (all 5 losses died 13:41-15:32 to 07:40 timing push)"
+    layer: strategy
+    symptom: "Led MicroMachine by +504 m/min at 06:00, yet spent 86% of 06:00-07:41 income on simultaneous 3rd Nexus + Double Forge + RoboBay + Twilight + 52 Probes, leaving only 16 supply of army at 07:41."
+    root_cause: "3rd Nexus reserved 400m at total_army>=6 (12 supply), Double Forge & RoboBay had zero standing-army gates, and 2-base probe headroom ran to 50w regardless of army supply."
+    safeguards:
+      - "archon/bot/allocator.py::_allocate_tier2_infra (require total_army>=10 before 2-base 3rd-Nexus reserve)"
+      - "archon/bot/strategy.py (gate Forge #1/#2 at army_supply>=24/42, RoboBay at >=22, 2-base probe headroom at >=20)"
+      - "archon/tests/test_five_pillars.py::test_l064_army_first_midgame_timing_discipline"
+    status: codified
+
 
 
 
