@@ -568,6 +568,49 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l049_urgent_first_stargate_reserves_in_defend_with_gas_bank"
     status: codified
 
+  - id: L050
+    date: "2026-12-07"
+    source: "Sprint 0 6-Game Baseline (MicroMachine bad_engage=0.91/1.00 despite 91-100% BattleEval acc)"
+    layer: combat
+    symptom: "BattleEval accurately predicted 15/16 losing fights (brier 0.01-0.085), yet the army still took suicidal fights into Siege Tanks."
+    root_cause: "BattleEval was disabled whenever home_threat_value > 0 (e.g. 1 Banshee), used suicidal 0.34/0.38 cutoffs, and never gated defensive home-siege fights."
+    safeguards:
+      - "archon/bot/combat.py::CombatController.execute (remove home_threat<=0 disable, raise retreat cutoffs to 0.44 siege / 0.40 open, STAGE <0.52 into siege, and regroup DEFEND vs home_siege when win_prob < 0.42)"
+    status: codified
+
+  - id: L051
+    date: "2026-12-07"
+    source: "Sprint 0 6-Game Baseline (both who games froze Natural until 09:00-09:13)"
+    layer: strategy
+    symptom: "After clearing who's early Cannon Rush by 04:48 (ht=0), ArchonBot stayed on 1 base / 22 Probes for 80+ extra seconds."
+    root_cause: "one_base_defense remained latched until t=360s with no rush-cleared exit condition."
+    safeguards:
+      - "archon/bot/strategy.py::_classify_situation (exit one_base_defense once t>=240s, home_threat==0, and army_supply>=14)"
+      - "archon/tests/test_five_pillars.py::test_l051_one_base_defense_exits_early_once_rush_cleared"
+    status: codified
+
+  - id: L052
+    date: "2026-12-07"
+    source: "Sprint 0 6-Game Baseline (both VeTerran-revived games hit tech_branches=3 [BAD])"
+    layer: strategy
+    symptom: "Opened RoboticsBay + Stargate + TemplarArchive simultaneously in PvT."
+    root_cause: "MacroSnapshot.has_robo_bay/has_templar only checked ready structures, letting pending branches bypass active_branches < 2."
+    safeguards:
+      - "archon/bot/main.py::_build_macro_snapshot (include pending RoboticsBay/TemplarArchive in has_robo_bay/has_templar)"
+    status: codified
+
+  - id: L053
+    date: "2026-12-07"
+    source: "Sprint 0 6-Game Baseline (base_count_mae=1.28-1.70 [BAD] across 4/6 games; 10 Observers died)"
+    layer: intel
+    symptom: "Enemy base count drifted high after bases were destroyed/lifted, and late-game Observers died 5-10x to main-base Missile Turrets."
+    root_cause: "_seen_base_positions never pruned visible empty base sites, and ScoutController repeatedly flew into enemy main edge after 07:00."
+    safeguards:
+      - "archon/bot/intel.py::_scan_structures (prune remembered bases under live vision when empty)"
+      - "archon/bot/scout.py::_enemy_waypoints (sweep natural/3rd/4th before main_edge and skip main_edge past 420s)"
+      - "archon/tests/test_five_pillars.py::test_l053_scout_skips_main_edge_late_and_intel_prunes_empty_bases"
+    status: codified
+
 
 
 

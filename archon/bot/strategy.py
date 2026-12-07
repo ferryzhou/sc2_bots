@@ -68,10 +68,14 @@ def _classify_situation(snap: MacroSnapshot, intel: EnemyRead) -> _Situation:
     t = snap.time
     total_bases = snap.bases + snap.pending_bases
 
-    # L037 (12PoolBot): Exit 1-base ling_flood_defense past 05:30 once we have >=14 army supply (7+ units)
-    # so we unlock Twilight/Archons (spending 350-500g) and expand instead of stalling on 1 base until 07:30.
+    # L037 (12PoolBot) + L051 (who Cannon Rush): Exit 1-base defense once threat is cleared and
+    # we have >=14 army supply (7+ units) so we immediately take our Natural and scale Probes.
     ling_flood_defense = intel.seen_ling_flood and (t < 330.0 or (total_bases <= 1 and snap.army_supply < 14.0))
-    one_base_defense = (intel.seen_one_base_allin and t < 360.0 and total_bases <= 2) or ling_flood_defense
+    rush_cleared = t >= 240.0 and intel.home_threat_value == 0.0 and snap.army_supply >= 14.0
+    one_base_defense = (
+        (intel.seen_one_base_allin and t < 360.0 and total_bases <= 2 and not rush_cleared)
+        or ling_flood_defense
+    )
     pure_light_melee_rush = ling_flood_defense or (
         intel.threat.light_ground >= 0.70
         and intel.threat.armored_ground < 0.15
