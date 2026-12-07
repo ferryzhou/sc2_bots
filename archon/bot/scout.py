@@ -15,6 +15,33 @@ from sc2.position import Point2
 from bot.types import EnemyRead, OpponentAssessment
 
 
+_ENEMY_DETECTOR_TYPES: frozenset[UnitID] = frozenset({
+    UnitID.PHOTONCANNON,
+    UnitID.MISSILETURRET,
+    UnitID.SPORECRAWLER,
+    UnitID.OBSERVER,
+    UnitID.OBSERVERSIEGEMODE,
+    UnitID.RAVEN,
+    UnitID.OVERSEER,
+    UnitID.OVERSEERSIEGEMODE,
+})
+
+
+def compute_detector_avoidance_target(
+    obs_pos: Point2,
+    target: Point2,
+    detector_positions: list[Point2],
+    danger_radius: float = 11.5,
+) -> Point2:
+    """Pure steering helper (L048): sidestep away from nearby enemy detectors while scouting."""
+    nearby = [d for d in detector_positions if obs_pos.distance_to(d) < danger_radius]
+    if not nearby:
+        return target
+    nearest = min(nearby, key=lambda d: obs_pos.distance_to(d))
+    away = obs_pos.towards(nearest, -4.0)
+    return away
+
+
 def should_dispatch_observer_scout(
     *,
     observer_count: int,
@@ -33,13 +60,13 @@ def should_dispatch_observer_scout(
             return False
     elif observer_count < 1:
         return False
-    elif observer_count == 1 and (game_time < 210.0 or confidence >= 0.65):
+    elif observer_count == 1 and (game_time < 210.0 or (confidence >= 0.65 and time_since_last_scout < 60.0)):
         return False
     return confidence < 0.72 or time_since_last_scout >= 45.0
 
 
 class ScoutController:
-    """Lightweight active scout dispatcher with cost/loss-cooldown budget (L041)."""
+    """Lightweight active scout dispatcher with cost/loss-cooldown budget (L041/L048)."""
 
     def __init__(self, loss_cooldown_s: float = 60.0) -> None:
         self._loss_cooldown_s: float = loss_cooldown_s
@@ -80,14 +107,22 @@ class ScoutController:
         waypoints = self._enemy_waypoints(bot)
         if not waypoints:
             return
+        detectors = [
+            u.position
+            for u in (list(getattr(bot, "enemy_units", [])) + list(getattr(bot, "enemy_structures", [])))
+            if u.type_id in _ENEMY_DETECTOR_TYPES
+        ]
         target = waypoints[self._waypoint_idx % len(waypoints)]
-        if scout_obs.distance_to(target) <= 8.0:
+        # Advance waypoint if arrived or if a detector sits directly on top of the waypoint
+        detector_blocks_wp = any(d.distance_to(target) <= 8.5 for d in detectors)
+        if scout_obs.distance_to(target) <= 8.0 or (detector_blocks_wp and scout_obs.distance_to(target) <= 13.0):
             self._waypoint_idx = (self._waypoint_idx + 1) % len(waypoints)
             self._last_scout_t = bot.time
             self.scout_visits += 1
             target = waypoints[self._waypoint_idx]
 
-        scout_obs.move(target)
+        move_target = compute_detector_avoidance_target(scout_obs.position, target, detectors)
+        scout_obs.move(move_target)
 
     @staticmethod
     def _enemy_waypoints(bot) -> list[Point2]:
@@ -98,8 +133,13 @@ class ScoutController:
         expansions = list(getattr(bot, "expansion_locations_list", []))
         if not expansions:
             return [main]
-        # Visit enemy natural, 3rd, 4th, and 5th expansions + main edge
+        # L048: Visit enemy natural AND main tech perimeter FIRST, then 3rd/4th/5th expansions
+        # so Stargate/FleetBeacon/Starport/Spire are scouted by ~04:30 instead of 12:00+.
         ordered = sorted(expansions, key=lambda p: p.distance_to(main))
-        pts = ordered[1:5]
-        pts.append(main.towards(bot.game_info.map_center, 7.0))
+        main_edge = main.towards(bot.game_info.map_center, 7.0)
+        pts: list[Point2] = []
+        if len(ordered) > 1:
+            pts.append(ordered[1])
+        pts.append(main_edge)
+        pts.extend(ordered[2:5])
         return pts
