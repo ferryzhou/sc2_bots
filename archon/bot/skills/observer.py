@@ -261,8 +261,12 @@ class ObserverSkill(UnitSkill):
     ) -> Point2:
         """Choose the optimal position to keep cloaked/burrowed threats revealed for friendly shooters."""
 
-        def threat_priority(e) -> tuple[int, int, float, float]:
+        ctx_bot = getattr(self, "_bot", None)
+        th_positions = [th.position for th in getattr(ctx_bot, "townhalls", [])] if ctx_bot is not None else []
+
+        def threat_priority(e) -> tuple[int, int, int, float, float]:
             already_covered = 1 if any(p.distance_to(e.position) <= 8.5 for p in covered_positions) else 0
+            near_own_base = 0 if (th_positions and min(e.position.distance_to(th) for th in th_positions) <= 24.0) else 1
             actively_hidden = 0 if ((e.is_cloaked or e.is_burrowed) and not e.is_revealed) else (
                 1 if (e.is_cloaked or e.is_burrowed) else 2
             )
@@ -271,7 +275,7 @@ class ObserverSkill(UnitSkill):
                 if combat_allies
                 else army_center.distance_to(e.position)
             )
-            return (already_covered, actively_hidden, ally_dist, obs.distance_to(e))
+            return (already_covered, near_own_base, actively_hidden, ally_dist, obs.distance_to(e))
 
         anchor = min(cloaked, key=threat_priority)
 
@@ -312,6 +316,7 @@ class ObserverSkill(UnitSkill):
         observers = ctx.units
         if not observers:
             return
+        self._bot = ctx.bot
 
         now = float(getattr(ctx.bot, "time", 0.0))
         enemy_structs = list(getattr(ctx.bot, "enemy_structures", []))

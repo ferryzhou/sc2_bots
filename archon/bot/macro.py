@@ -130,14 +130,25 @@ class MacroExecutor:
         if max_gas > 0:
             macro.add(GasBuildingController(to_count=max_gas, max_pending=1 if bot.workers.amount < 36 else 2))
 
-        # 7. Shield Batteries at natural / choke (gated by unified allocator so #2/#3 never starve initial units)
+        # 7. Shield Batteries at natural / 3rd / choke (gated by unified allocator so #2/#3 never starve initial units)
         if decision.allow_shield_battery:
-            battery_loc = bot.mediator.get_own_nat if bot.townhalls.amount >= 2 else None
+            existing_bats = list(bot.structures(UnitID.SHIELDBATTERY))
+            nat = bot.mediator.get_own_nat if bot.townhalls.amount >= 2 else None
+            battery_loc = nat
+            # L074: On 3+ bases, once Natural has a Battery, place Battery #2 at our 3rd Nexus for Overcharge
+            if nat is not None and any(b.distance_to(nat) <= 12.0 for b in existing_bats) and bot.townhalls.amount >= 3:
+                other_ths = sorted(
+                    [th.position for th in bot.townhalls if th.position.distance_to(bot.start_location) > 6.0 and th.position.distance_to(nat) > 6.0],
+                    key=lambda p: p.distance_to(bot.start_location),
+                )
+                uncovered = next((p for p in other_ths if not any(b.distance_to(p) <= 12.0 for b in existing_bats)), None)
+                if uncovered is not None:
+                    battery_loc = uncovered
             if battery_loc is None:
                 battery_loc = bot.main_base_ramp.top_center.towards(bot.start_location, 3.0)
             macro.add(
                 BuildStructure(
-                    base_location=base_loc,
+                    base_location=battery_loc if (battery_loc != nat and bot.townhalls.amount >= 3) else base_loc,
                     structure_id=UnitID.SHIELDBATTERY,
                     closest_to=battery_loc,
                 )
@@ -255,13 +266,28 @@ class MacroExecutor:
         supply_buf = max(6, min(18, 4 + prod_count))
         want_supply = bot.supply_cap < 200 and bot.supply_left <= supply_buf
 
-        obs_count = bot.units(UnitID.OBSERVER).ready.amount + int(bot.already_pending(UnitID.OBSERVER))
+        obs_ready = bot.units(UnitID.OBSERVER).ready.amount
+        obs_count = obs_ready + int(bot.already_pending(UnitID.OBSERVER))
+        prev_obs = getattr(self, "_last_obs_ready", 0)
+        if obs_ready < prev_obs:
+            self._obs2_cooldown_until = bot.time + 30.0
+        self._last_obs_ready = obs_ready
         combat_cnt = sum(1 for u in bot.units if u.type_id not in {UnitID.PROBE, UnitID.OBSERVER, UnitID.INTERCEPTOR})
-        # L041: Observer #1 is always Tier-0 urgent; Observer #2 waits for >=4 combat units so Robo isn't starved
+        # L041/L075: Observer #1 is always Tier-0 urgent; Observer #2 requires >=6 combat units,
+        # no recent Observer loss (30s cooldown), and either >=2 Robos or <2 ready Cannons so
+        # MicroMachine Ravens/Vikings cannot drain 8-9 Observers and starve Colossus/Immortal output.
+        can_build_obs2 = (
+            combat_cnt >= 6
+            and bot.time >= getattr(self, "_obs2_cooldown_until", 0.0)
+            and (
+                bot.structures(UnitID.ROBOTICSFACILITY).ready.amount >= 2
+                or bot.structures(UnitID.PHOTONCANNON).ready.amount < 2
+            )
+        )
         want_observer_now = (
             plan.want_observers > 0
             and obs_count < plan.want_observers
-            and (obs_count == 0 or combat_cnt >= 4)
+            and (obs_count == 0 or can_build_obs2)
         )
 
         unit_counts: dict[UnitID, int] = {}

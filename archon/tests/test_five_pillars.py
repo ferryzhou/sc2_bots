@@ -770,6 +770,48 @@ class FivePillarTests(unittest.TestCase):
         plan = compute_plan(snap, intel)
         self.assertNotIn(UnitID.ZEALOT, plan.composition)
 
+    def test_l072_l073_l074_sprint9_cloak_pvt_zealot_cap_and_3rd_battery(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.allocator import ProductionState, allocate_production
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, Plan, Posture, ThreatProfile
+
+        # L073 + L074: Early/mid PvT on 3 bases before RoboBay caps slow Zealot <=0.13 and targets 2 Batteries
+        snap_pvt = MacroSnapshot(
+            time=312.0, minerals=120, vespene=220, supply_used=68, supply_cap=80, supply_left=12,
+            workers=45, bases=3, pending_bases=0, gateways=5, robos=1, stargates=0, forges=0,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=1400.0, army_supply=22.0, opening_complete=True,
+        )
+        intel_pvt = EnemyRead(
+            race="Terran", seen_bases=2, seen_bio=True,
+            threat=ThreatProfile(light_ground=0.75, armored_ground=0.25),
+        )
+        plan_pvt = compute_plan(snap_pvt, intel_pvt)
+        self.assertLessEqual(plan_pvt.composition.get(UnitID.ZEALOT, 0.0), 0.13)
+        self.assertEqual(plan_pvt.shield_batteries_target, 2)
+
+        # L072: Urgent Stargate #1 reserves at 110g in DEFEND so 50g Stalker warp-ins cannot starve it
+        state = ProductionState(
+            minerals=130, vespene=110, supply_left=14,
+            idle_robos=0, idle_stargates=0, idle_gates=3,
+            total_gates=4, pending_gates=0, total_bases=2, workers=36,
+            unit_counts={UnitID.STALKER: 8},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.ROBOTICSFACILITY}),
+            total_robos=1, total_stargates=0, existing_batteries=1,
+        )
+        plan_sg = Plan(
+            posture=Posture.DEFEND, target_workers=44, target_bases=2, allow_expand=False,
+            composition={UnitID.PHOENIX: 0.50, UnitID.STALKER: 0.50},
+            target_gateways=4, target_robos=1, target_stargates=2, target_forges=0,
+            want_twilight=False, want_robo_bay=False, want_observers=2, upgrades=(),
+            attack_supply=48, want_shield_battery_at_nat=True, shield_batteries_target=1,
+            plan_id="ANTI_AIR_PHOENIX",
+        )
+        dec = allocate_production(state, plan_sg)
+        self.assertEqual(dec.train_gateway, ())
+        self.assertGreaterEqual(dec.reserved_vespene, 150)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

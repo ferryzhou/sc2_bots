@@ -447,9 +447,9 @@ def _allocate_tier2_infra(
             fb_reserved = True
 
     need_sg = (not natural_reserved) and (not fb_reserved) and cyber_ready and (max(state.total_stargates, state.idle_stargates) < plan.target_stargates)
-    # L049: Reserve Stargate #1 even in DEFEND once we already bank >=150g and have >=4 combat units,
-    # so 125m Stalker warp-ins cannot starve anti-air Stargate #1 while Banshees/air wipe our economy.
-    urgent_first_sg = need_sg and state.total_stargates == 0 and state.vespene >= 150 and total_army >= 4
+    # L049/L072: Reserve Stargate #1 even in DEFEND once we bank >=100g and have >=4 combat units,
+    # so 50g Stalker warp-ins cannot starve anti-air Stargate #1 while Banshees/air wipe our economy.
+    urgent_first_sg = need_sg and state.total_stargates == 0 and state.vespene >= 100 and total_army >= 4
     allow_sg_build, sg_reserved = _budget_building(
         need_sg,
         150,
@@ -457,7 +457,7 @@ def _allocate_tier2_infra(
         budget,
         allow_reserve=infra_can_reserve or urgent_first_sg,
         max_min_gap=90 if urgent_first_sg else 60,
-        max_gas_gap=0 if urgent_first_sg else 40,
+        max_gas_gap=50 if urgent_first_sg else 40,
     )
 
     need_robo = (not natural_reserved) and (not fb_reserved) and cyber_ready and (max(state.total_robos, state.idle_robos) < plan.target_robos)
@@ -544,7 +544,7 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         and plan.target_stargates >= 1
         and state.total_stargates == 0
         and UnitID.CYBERNETICSCORE in state.ready_tech
-        and state.vespene >= 150
+        and state.vespene >= 100
         and total_army >= 4
     )
     critical_army_shortage = (

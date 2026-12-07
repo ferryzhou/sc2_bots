@@ -805,9 +805,48 @@ lessons:
       - "archon/bot/macro.py::MacroController._apply_chrono (cast Battery Overcharge on threatened Shield Batteries with damaged allies and reserve 50 energy in DEFEND)"
     status: codified
 
+  - id: L072
+    date: "2026-12-07"
+    source: "Sprint 8 Game 5 (who Terran 12 Cloaked Banshees killed 46 Probes while 2 Observers + 24 supply Stalkers killed 1)"
+    layer: combat
+    symptom: "Stalkers stood at Natural while Cloaked Banshees wiped 46 Probes in Main/Nat, and 50g Stalker warp-ins starved Stargate #1."
+    root_cause: "_pick_objective filtered out unrevealed cloaked units even with ready Observers, ObserverSkill did not prioritize base-adjacent cloak first, and urgent_first_sg required >=150g."
+    safeguards:
+      - "archon/bot/combat.py::_pick_objective (include cloaked base threats when bot has ready Observer)"
+      - "archon/bot/skills/observer.py::_pick_cloak_cover_point (prioritize cloaked threats within 24 tiles of townhalls)"
+      - "archon/bot/allocator.py (trigger urgent_first_sg at vespene>=100 with max_gas_gap=50)"
+      - "archon/tests/test_five_pillars.py::test_l072_l073_l074_sprint9_cloak_pvt_zealot_cap_and_3rd_battery"
+    status: codified
 
+  - id: L073
+    date: "2026-12-07"
+    source: "Sprint 8 Games 1,3,4,6 (all 4 PvT losses fed 5 un-Charged Zealots at 05:30 into Stim Marine/Marauder/Tank kites)"
+    layer: strategy
+    symptom: "ZEALOT weight spiked to 0.43 at 05:12 before RoboBay/Charge, feeding 5 slow Zealots for near-zero damage."
+    root_cause: "blend_counter_weights boosted Zealot vs Terran light_ground before RoboBay unlocked Colossus."
+    safeguards:
+      - "archon/bot/strategy.py::_choose_composition (cap PvT Zealot share at <=0.12 before RoboBay unless floating >=600m/<100g)"
+      - "archon/tests/test_five_pillars.py::test_l072_l073_l074_sprint9_cloak_pvt_zealot_cap_and_3rd_battery"
+    status: codified
 
+  - id: L074
+    date: "2026-12-07"
+    source: "Sprint 8 PvT Audit (bad_engage=0.67-1.00 across all 4 PvT losses; army charged 25 tiles out into Siege Tanks at 05:30)"
+    layer: combat
+    symptom: "20-supply army charged out of Natural Shield Battery range into sieged Tanks at dist=45-54 with p_win<0.25 and got wiped."
+    root_cause: "No P5 BattleEval defensive siege leash existed when not attack-committed, select_base_defense_target under-weighted townhall distance (-0.12), and 3rd Nexus had no Shield Battery."
+    safeguards:
+      - "archon/bot/combat.py (add P5 defensive_siege_hold when blocking_zones active, closest_enemy_to_th>13.5, and p_win<0.35; tighten distance weight to -0.55)"
+      - "archon/bot/strategy.py + macro.py (target 2 Shield Batteries on 3+ bases and place Battery #2 at 3rd Nexus)"
+      - "archon/tests/test_five_pillars.py::test_l072_l073_l074_sprint9_cloak_pvt_zealot_cap_and_3rd_battery"
+    status: codified
 
-
-
-
+  - id: L075
+    date: "2026-12-07"
+    source: "Sprint 8 Games 1 & 4 (MicroMachine killed 8-9 Observers = 675g + 3m Robo time, starving Colossi)"
+    layer: macro
+    symptom: "Single Robo rebuilt Observer #2-#9 back-to-back into Ravens/Vikings instead of training Immortals/Colossi."
+    root_cause: "want_observer_now immediately preempted Tier-0 Robo for Observer #2 on every Observer death with no cooldown."
+    safeguards:
+      - "archon/bot/macro.py::_build_production_state (gate Observer #2 on >=6 combat units, 30s loss cooldown, and >=2 Robos or <2 ready Cannons)"
+    status: codified
