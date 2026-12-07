@@ -129,8 +129,8 @@ class StrategyMixin:
             )
         ):
             target = 3
-        if (self.time >= 450.0 and w >= 54 and army_supply >= 38.0) or (
-            self.time >= 540.0 and w >= 58 and army_supply >= 24.0
+        if (self.time >= 450.0 and w >= 54 and army_supply >= 52.0) or (
+            self.time >= 540.0 and w >= 58 and army_supply >= 36.0
         ):
             target = 4
         if self.time >= 600.0 and w >= 66 and army_supply >= 28.0:
@@ -311,10 +311,8 @@ class StrategyMixin:
         locusts = len(enemy_dict[UnitID.LOCUSTMP]) + len(
             enemy_dict[UnitID.LOCUSTMPFLYING]
         )
-        has_ready_sg = bool(self.structures(UnitID.STARGATE).ready)
-        cap_thresh = 12.0 if (ground >= 24.0 and not has_ready_sg) else 6.0
         return (
-            capital_air >= cap_thresh
+            capital_air >= 6.0
             or swarmhosts >= 1
             or locusts >= 4
             or (
@@ -479,6 +477,7 @@ class StrategyMixin:
             army_shredded
             and bool(enemy_army)
             and forces_supply < 1.8 * max(vis_sup, 1.0)
+            and forces.closest_distance_to(enemy_army.center) > 10.0
         )
         heavy_siege = sum(
             1 for u in sim_enemy_army if u.type_id in HEAVY_SIEGE_TYPES

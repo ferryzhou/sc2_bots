@@ -214,14 +214,12 @@ class MacroMixin:
                 else 0
             )
             supply_buf = min(
-                22,
+                14,
                 4
                 + 2 * len(self.townhalls.ready)
-                + 2 * self.structures(UnitID.ROBOTICSFACILITY).ready.amount
-                + 2 * self.structures(UnitID.STARGATE).ready.amount
                 + bay_bonus,
             )
-            if self.supply_left + 8 * pend_pylons < supply_buf and pend_pylons < 2:
+            if self.supply_left < supply_buf and pend_pylons == 0:
                 pylon_base = (
                     prod_base
                     if pend_pylons == 0 or len(self.townhalls.ready) <= 1
@@ -487,16 +485,16 @@ class MacroMixin:
                     macro_plan, prod_base, UnitID.GATEWAY, production=has_prod_3x3
                 )
         if (
-            len(self.townhalls.ready) >= 2
+            (len(self.townhalls.ready) >= 2 or (self.time >= 165.0 and self.structures(UnitID.CYBERNETICSCORE).ready))
             and free_m >= 100
             and not early_gate_priority
-            and not self._home_threat()
+            and (not self._home_threat() or self.structures(UnitID.SHIELDBATTERY).amount < 2)
         ):
             macro_plan.add(
                 ProtossStaticDefence(
                     pylons_per_base=1,
                     photon_cannons_per_base=0,
-                    shield_batteries_per_base=1,
+                    shield_batteries_per_base=2 if len(self.townhalls.ready) <= 1 else 1,
                 )
             )
 
@@ -571,7 +569,6 @@ class MacroMixin:
             or (
                 len(self.mediator.get_enemy_army_dict[UnitID.BANSHEE]) >= 2
                 and len(self.townhalls) >= 2
-                and self.time >= 240.0
             )
         ) and self._can_queue_unique(UnitID.STARGATE):
             self._queue_structure(
@@ -586,7 +583,7 @@ class MacroMixin:
         elif (
             self._seen_capital_air
             and bool(self.structures(UnitID.STARGATE).ready)
-            and len(self.townhalls) >= 3
+            and len(self.townhalls) >= 2
             and self._can_queue_unique(UnitID.FLEETBEACON)
         ):
             self._queue_structure(
@@ -694,22 +691,24 @@ class MacroMixin:
         if (
             len(self.townhalls.ready) >= 2
             and self.supply_workers >= 44
-            and (self.time >= 345.0 or len(self.townhalls) >= 3)
-            and (army_supply >= 18.0 or self.vespene >= 300)
+            and (self.time >= 360.0 or len(self.townhalls) >= 3)
+            and (army_supply >= 28.0 or self.vespene >= 450)
         ):
             target_robos = 2
         if (
-            len(self.townhalls) >= 4 and (army_supply >= 44.0 or self.vespene >= 450)
+            len(self.townhalls) >= 4 and (army_supply >= 48.0 or self.vespene >= 500)
         ) or (
             len(self.townhalls) >= 3
             and self.supply_workers >= 66
-            and army_supply >= 48.0
+            and army_supply >= 60.0
+            and self.vespene >= 500
         ):
             target_robos = 3
         if (
             not need_expand
             and want_multi_robo
             and robos_now >= 1
+            and not self.structures(UnitID.ROBOTICSFACILITY).ready.idle
             and robos_now + pend_robos < target_robos
             and pend_robos == 0
             and not self.not_started_but_in_building_tracker(UnitID.ROBOTICSFACILITY)
@@ -741,7 +740,7 @@ class MacroMixin:
             and (
                 urgent_archon
                 or not self.structures(UnitID.ROBOTICSBAY)
-                or self._unit_total(UnitID.COLOSSUS) >= 2
+                or self._unit_total(UnitID.COLOSSUS) >= 1
             )
             and bool(self.structures(UnitID.TWILIGHTCOUNCIL).ready)
             and self._can_queue_unique(UnitID.TEMPLARARCHIVE)
@@ -989,22 +988,35 @@ class MacroMixin:
             and len(enemy_dict[UnitID.MUTALISK]) < 5
             and len(enemy_dict[UnitID.ARCHON]) < 2
         )
+        want_storm_ht = (
+            (
+                UpgradeId.PSISTORMTECH in self.state.upgrades
+                or self.already_pending_upgrade(UpgradeId.PSISTORMTECH) >= 0.4
+            )
+            and self.units(UnitID.HIGHTEMPLAR).amount < 3
+            and free_g >= 150
+        )
         if (
             bool(self.structures(UnitID.TEMPLARARCHIVE).ready)
-            and UnitID.VOIDRAY not in comp
+            and (UnitID.VOIDRAY not in comp or want_storm_ht)
             and not (obs_m or robo_u_m)
             and not heavy_arm_no_bio
             and not (
                 len(enemy_dict[UnitID.CYCLONE]) >= 4
                 and len(enemy_dict[UnitID.MARINE]) < 12
             )
-            and free_g >= 200
-            and self.units(UnitID.ARCHON).amount < 8
             and (
-                not self.structures(UnitID.ROBOTICSFACILITY).ready.idle
-                or free_g >= 300
-                or len(enemy_dict[UnitID.ARCHON]) >= 2
-                or len(enemy_dict[UnitID.MUTALISK]) >= 5
+                want_storm_ht
+                or (
+                    free_g >= 200
+                    and self.units(UnitID.ARCHON).amount < 8
+                    and (
+                        not self.structures(UnitID.ROBOTICSFACILITY).ready.idle
+                        or free_g >= 300
+                        or len(enemy_dict[UnitID.ARCHON]) >= 2
+                        or len(enemy_dict[UnitID.MUTALISK]) >= 5
+                    )
+                )
             )
         ):
             ht_share = 0.24
@@ -1477,6 +1489,7 @@ class MacroMixin:
 
         self._research_warpgate()
         self._research_thermal_lance()
+        self._research_psistorm()
         if (
             robo_u_g == 0
             or self.vespene - robo_u_g >= 100

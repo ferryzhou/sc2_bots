@@ -48,6 +48,10 @@ HIGH_BURST_RAIDER_TYPES: set[UnitID] = WIDOW_MINE_TYPES | {
     UnitID.THOR,
     UnitID.THORAP,
     UnitID.MEDIVAC,
+    UnitID.REAPER,
+    UnitID.LOCUSTMP,
+    UnitID.SPINECRAWLER,
+    UnitID.PLANETARYFORTRESS,
 }
 
 MOBILE_DETECTOR_TYPES: set[UnitID] = {
@@ -208,11 +212,17 @@ class DefenseMixin:
         """Evacuate mineral-line Probes from burst raiders and restore when clear."""
         if not self.townhalls.ready or not self.workers:
             return
-        raiders = self.enemy_units.filter(
+        unit_raiders = self.enemy_units.filter(
             lambda u: self._is_real_enemy_combat(u)
             and (u.can_attack_ground or u.type_id in RAIDER_EXTRA_TYPES)
             and any(u.distance_to(th) < 16.0 for th in self.townhalls.ready)
         )
+        static_raiders = self.enemy_structures.filter(
+            lambda s: s.build_progress >= 0.9
+            and s.type_id in (UnitID.SPINECRAWLER, UnitID.PLANETARYFORTRESS)
+            and any(s.distance_to(th) < 16.0 for th in self.townhalls.ready)
+        )
+        raiders = unit_raiders + static_raiders
         safe_ths = [
             th
             for th in self.townhalls.ready

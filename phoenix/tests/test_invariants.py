@@ -1714,7 +1714,7 @@ def test_iter55_macro_acceleration_and_fog_colossus():
     from ares.behaviors.macro import BuildStructure, MacroPlan
     from bot.consts import CHARGELOT_MIXED_COMP
 
-    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(3)]
+    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(4)]
     bot4 = make_bot(
         time=600.0,
         enemy_race=Race.Terran,
@@ -1755,7 +1755,7 @@ def test_iter56_phoenix_dispatch_robo_fallback_and_third_nexus() -> None:
     th = make_unit(UnitID.NEXUS, is_ready=True)
     robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
     sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
-    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(2)]
+    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(4)]
 
     # 1. _train_priority_units must actually dispatch Phoenixes even when VOIDRAY not in comp
     bot1 = make_bot(
@@ -1807,7 +1807,7 @@ def test_iter57_pvt_charge_default_phoenix_colossus_balance() -> None:
     from bot.consts import CHARGELOT_MIXED_COMP
 
     th = make_unit(UnitID.NEXUS, is_ready=True)
-    # 1. PvT with Banshee/Cyclone opening keeps Blink first
+    # 1. PvT with Siege Tank prioritizes Charge even with a Banshee; pure Banshee+Cyclone keeps Blink first
     bot1 = make_bot(
         time=300.0,
         enemy_race=Race.Terran,
@@ -1819,7 +1819,20 @@ def test_iter57_pvt_charge_default_phoenix_colossus_balance() -> None:
     )
     bot1._enemy_air_supply = lambda: 3.0
     bot1._enemy_armored_light_supply = lambda: (3.0, 0.0)
-    assert bot1._next_twilight_upgrade() == UpgradeId.BLINKTECH
+    assert bot1._next_twilight_upgrade() == UpgradeId.CHARGE
+
+    bot1b = make_bot(
+        time=300.0,
+        enemy_race=Race.Terran,
+        townhalls=[th, th],
+        enemy_army_dict={
+            UnitID.BANSHEE: [make_unit(UnitID.BANSHEE, is_flying=True)],
+            UnitID.CYCLONE: [make_unit(UnitID.CYCLONE), make_unit(UnitID.CYCLONE)],
+        },
+    )
+    bot1b._enemy_air_supply = lambda: 3.0
+    bot1b._enemy_armored_light_supply = lambda: (3.0, 0.0)
+    assert bot1b._next_twilight_upgrade() == UpgradeId.BLINKTECH
 
     # 2. Once 2 Phoenixes exist, Robo trains Colossus ahead of Phoenix #3
     robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
@@ -1919,6 +1932,42 @@ def test_iter59_fallback_colossus_and_bc_sg_trigger() -> None:
         structures=[th, th, th, sg],
     )
     assert bot2._needs_capital_air_transition(bot2.mediator.get_enemy_army_dict, 6.0, 30.0) is True
+
+
+def test_iter61_bay_colossus_priority_for_bio_and_swarmhost():
+    """Ready RoboticsBay builds Colossi in Immortal/AA comp vs Bio (>=8 light) or SwarmHost/Locusts."""
+    from bot.consts import CHARGELOT_IMMORTAL_COMP
+
+    th = make_unit(UnitID.NEXUS, is_ready=True)
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
+    stalkers = [make_unit(UnitID.STALKER) for _ in range(8)]
+    bot1 = make_bot(
+        time=420.0,
+        enemy_race=Race.Terran,
+        minerals=200,
+        vespene=200,
+        townhalls=[th, th, th],
+        structures=[th, th, th, robo, bay],
+        units=stalkers,
+    )
+    bot1._enemy_air_supply = lambda: 12.0
+    bot1._enemy_armored_light_supply = lambda: (12.0, 8.0)
+    assert bot1._train_robo_units(CHARGELOT_IMMORTAL_COMP) == (300, 200)
+
+    bot2 = make_bot(
+        time=420.0,
+        enemy_race=Race.Zerg,
+        minerals=200,
+        vespene=200,
+        townhalls=[th, th, th],
+        structures=[th, th, th, robo, bay],
+        units=stalkers,
+        enemy_army_dict={UnitID.SWARMHOSTMP: [make_unit(UnitID.SWARMHOSTMP)]},
+    )
+    bot2._enemy_air_supply = lambda: 0.0
+    bot2._enemy_armored_light_supply = lambda: (0.0, 0.0)
+    assert bot2._bay_wants_colossus(0.0, 0.0, 0) is True
 
 
 if __name__ == "__main__":

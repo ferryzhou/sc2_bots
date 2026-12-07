@@ -67,7 +67,7 @@ class ProductionMixin:
     """Priority Robo/Stargate/Observer/Archon training, research, and Chrono Boost."""
 
     def _morph_archons(self, safe_pos: Point2) -> None:
-        """Merge ready High Templar pairs into Archons and park any odd HT safely."""
+        """Merge spent/excess High Templar pairs into Archons while keeping Storm casters."""
         hts = [
             u
             for u in self.units(UnitID.HIGHTEMPLAR).ready
@@ -77,11 +77,29 @@ class ProductionMixin:
         ]
         if not hts:
             return
-        pair_count = (len(hts) // 2) * 2
-        for ht in hts[:pair_count]:
+        storm_ready = (
+            UpgradeId.PSISTORMTECH in self.state.upgrades
+            or self.already_pending_upgrade(UpgradeId.PSISTORMTECH) >= 0.5
+        )
+        if storm_ready:
+            casters = sorted(
+                [u for u in hts if u.energy >= 50],
+                key=lambda u: u.energy,
+                reverse=True,
+            )[:4]
+            caster_tags = {u.tag for u in casters}
+            morph_pool = [u for u in hts if u.tag not in caster_tags]
+        else:
+            morph_pool = hts
+        pair_count = (len(morph_pool) // 2) * 2
+        for ht in morph_pool[:pair_count]:
             ht(AbilityId.MORPH_ARCHON)
-        if len(hts) > pair_count and hts[-1].distance_to(safe_pos) > 12.0:
-            hts[-1].move(safe_pos)
+        if (
+            not storm_ready
+            and len(morph_pool) > pair_count
+            and morph_pool[-1].distance_to(safe_pos) > 12.0
+        ):
+            morph_pool[-1].move(safe_pos)
 
     def _train_observers(self, urgent_only: bool = False) -> tuple[int, int]:
         """Train Observers from idle Robos, capping non-detection Observers at 3."""
@@ -147,6 +165,34 @@ class ProductionMixin:
             return (25, 75)
         return (0, 0)
 
+    def _bay_wants_colossus(
+        self,
+        armored_sup: float,
+        light_sup: float,
+        colossi: int,
+        col_cap: int = 3,
+        heavy_armored: bool = False,
+    ) -> bool:
+        """True when a ready RoboticsBay should train Colossi vs ground Bio/Terran."""
+        if (
+            not self.structures(UnitID.ROBOTICSBAY).ready
+            or heavy_armored
+            or self._enemy_air_supply() >= 24.0
+        ):
+            return False
+        if light_sup >= 8.0 and colossi < col_cap:
+            return True
+        enemy_dict = self.mediator.get_enemy_army_dict
+        has_swarmhost = (
+            len(enemy_dict[UnitID.SWARMHOSTMP])
+            + len(enemy_dict[UnitID.SWARMHOSTBURROWEDMP])
+            >= 1
+            or len(enemy_dict[UnitID.LOCUSTMP])
+            + len(enemy_dict[UnitID.LOCUSTMPFLYING])
+            >= 4
+        )
+        return colossi < min(2, col_cap) and (light_sup >= 8.0 or has_swarmhost)
+
     def _train_fallback_immortal(
         self,
         idle_robos: Units,
@@ -158,11 +204,7 @@ class ProductionMixin:
         armored_ground, light_ground = self._enemy_armored_light_supply()
         air_sup = self._enemy_air_supply()
         colossi = self._unit_total(UnitID.COLOSSUS)
-        if (
-            self.structures(UnitID.ROBOTICSBAY).ready
-            and light_ground >= 8.0
-            and colossi < 3
-        ):
+        if self._bay_wants_colossus(armored_ground, light_ground, colossi):
             if self.can_afford(UnitID.COLOSSUS) and self.supply_left >= 6:
                 idle_robos.first.train(UnitID.COLOSSUS)
                 self._robo_save_since = 0.0
@@ -262,12 +304,15 @@ class ProductionMixin:
             col_cap = 1
         else:
             col_cap = 3 if self.enemy_race == Race.Terran else 4
+        bay_wants_col = self._bay_wants_colossus(
+            armored_sup, light_sup, colossi, col_cap, heavy_armored
+        )
         need_col = (
             want_col
             and has_bay
             and colossi < col_cap
             and colossi / total < comp[UnitID.COLOSSUS]["proportion"]
-        )
+        ) or bay_wants_col
         imm_prop = comp.get(UnitID.IMMORTAL, {}).get("proportion", 0.25)
         need_imm = (
             (
@@ -283,7 +328,7 @@ class ProductionMixin:
         if need_col and need_imm:
             if heavy_armored and immortals < max(4, colossi + 4):
                 target_unit = UnitID.IMMORTAL
-            elif light_sup >= LIGHT_TRIGGER and colossi < 2:
+            elif (light_sup >= LIGHT_TRIGGER or bay_wants_col) and colossi < 2:
                 target_unit = UnitID.COLOSSUS
             elif (
                 armored_sup >= 1.5 * max(light_sup, 1.0)
@@ -291,8 +336,11 @@ class ProductionMixin:
             ):
                 target_unit = UnitID.IMMORTAL
             else:
-                col_def = comp[UnitID.COLOSSUS]["proportion"] - colossi / total
-                imm_def = comp[UnitID.IMMORTAL]["proportion"] - immortals / total
+                col_def = (
+                    comp.get(UnitID.COLOSSUS, {}).get("proportion", 0.16)
+                    - colossi / total
+                )
+                imm_def = imm_prop - immortals / total
                 target_unit = (
                     UnitID.IMMORTAL
                     if (
@@ -366,7 +414,7 @@ class ProductionMixin:
         if (
             enemy_banshees >= 2
             and not self._seen_capital_air
-            and phx_now < min(6, enemy_banshees + 1)
+            and phx_now < min(4, enemy_banshees + 1)
         ):
             if self.can_afford(UnitID.PHOENIX) and self.supply_left >= 2:
                 idle_sgs.first.train(UnitID.PHOENIX)
@@ -462,7 +510,21 @@ class ProductionMixin:
                 UnitID.TEMPEST
             )
             armored_g, light_g = self._enemy_armored_light_supply()
-            need_ground_robo = (
+            enemy_dict = self.mediator.get_enemy_army_dict
+            swarmhost_colossus = (
+                bool(self.structures(UnitID.ROBOTICSFACILITY).ready.idle)
+                and bool(self.structures(UnitID.ROBOTICSBAY).ready)
+                and self._unit_total(UnitID.COLOSSUS) < 2
+                and (
+                    len(enemy_dict[UnitID.SWARMHOSTMP])
+                    + len(enemy_dict[UnitID.SWARMHOSTBURROWEDMP])
+                    >= 1
+                    or len(enemy_dict[UnitID.LOCUSTMP])
+                    + len(enemy_dict[UnitID.LOCUSTMPFLYING])
+                    >= 4
+                )
+            )
+            need_ground_robo = swarmhost_colossus or (
                 sg_count >= 4
                 and (armored_g + light_g) >= 20.0
                 and bool(self.structures(UnitID.ROBOTICSFACILITY).ready.idle)
@@ -501,7 +563,7 @@ class ProductionMixin:
             phx_now = self._unit_total(UnitID.PHOENIX)
             want_phx = (
                 enemy_banshees >= 2
-                and phx_now < min(5, enemy_banshees + 1)
+                and phx_now < min(4, enemy_banshees + 1)
                 and bool(self.structures(UnitID.STARGATE).ready.idle)
             )
             if want_phx and phx_now < 2:
@@ -644,6 +706,16 @@ class ProductionMixin:
         if idle_bays:
             idle_bays.first.research(UpgradeId.EXTENDEDTHERMALLANCE)
 
+    def _research_psistorm(self) -> None:
+        """Research Psionic Storm as soon as Templar Archives completes."""
+        if not self._upgrade_needed(
+            UpgradeId.PSISTORMTECH
+        ) or not self.can_afford(UpgradeId.PSISTORMTECH):
+            return
+        idle_archives = self.structures(UnitID.TEMPLARARCHIVE).ready.idle
+        if idle_archives:
+            idle_archives.first.research(UpgradeId.PSISTORMTECH)
+
     def _next_twilight_upgrade(self) -> Optional[UpgradeId]:
         """Choose next Twilight Council upgrade, prioritizing Charge vs Bio/Mech/PvP ground."""
         need_blink = self._upgrade_needed(UpgradeId.BLINKTECH)
@@ -677,13 +749,14 @@ class ProductionMixin:
         prefer_charge = (
             len(self.townhalls) >= 2
             and air_sup < 12.0
-            and enemy_banshees == 0
-            and enemy_cyclones == 0
             and (
                 tank_cnt >= 1
                 or len(enemy_army[UnitID.MARAUDER]) >= 2
-                or bio_cnt >= 10
-                or pvp_ground
+                or (
+                    enemy_banshees == 0
+                    and enemy_cyclones == 0
+                    and (bio_cnt >= 10 or pvp_ground)
+                )
             )
         )
         if prefer_charge and need_charge:
@@ -727,6 +800,7 @@ class ProductionMixin:
             UnitID.CYBERNETICSCORE,
             UnitID.TWILIGHTCOUNCIL,
             UnitID.ROBOTICSBAY,
+            UnitID.TEMPLARARCHIVE,
             UnitID.ROBOTICSFACILITY,
             UnitID.STARGATE,
             UnitID.FORGE,
