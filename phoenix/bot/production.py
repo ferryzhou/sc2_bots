@@ -266,7 +266,7 @@ class ProductionMixin:
                 or (want_col and not has_bay)
                 or (armored_sup >= 12.0 and self._enemy_air_supply() < 24.0)
             )
-            and immortals < (8 if want_imm else 5)
+            and immortals < (8 if want_imm else 6)
             and (immortals < 4 or immortals / total < imm_prop)
         )
 
@@ -294,7 +294,7 @@ class ProductionMixin:
             has_bay
             and colossi < 3
             and (immortals >= 3 or light_sup >= LIGHT_TRIGGER)
-            and self._enemy_air_supply() < 16.0
+            and self._enemy_air_supply() < 24.0
         ) or (
             want_imm
             and has_bay

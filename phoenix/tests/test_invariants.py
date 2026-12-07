@@ -1601,6 +1601,90 @@ def test_tempest_vs_zerg_swarmhost_and_push_gate():
     assert siege_hold2 is False
 
 
+def test_iter54_pvt_macro_and_zealot_colossus_sync():
+    from ares.behaviors.combat.individual import AMove, PathUnitToTarget
+    from bot.consts import CHARGELOT_AA_COMP
+
+    # 1. Normal 2-Rax Terran does NOT trigger OneBaseDefense; 3-Rax DOES
+    rax2 = [make_unit(UnitID.BARRACKS, (110.0, 20.0)) for _ in range(2)]
+    bot = make_bot(time=95.0, enemy_race=Race.Terran, enemy_structures=rax2)
+    assert bot._enemy_committed_one_base() is False
+    bot2 = make_bot(
+        time=95.0,
+        enemy_race=Race.Terran,
+        enemy_structures=rax2 + [make_unit(UnitID.BARRACKS, (112.0, 20.0))],
+    )
+    assert bot2._enemy_committed_one_base() is True
+    bot2._t_time = 280.0
+    bot2._t_units = FakeUnits([make_unit(UnitID.STALKER) for _ in range(8)])
+    bot2._home_threat = lambda: False
+    bot2._fortified_static_supply = lambda *a: 0.0
+    assert bot2._enemy_all_in is False
+
+    # 2. 2 harassing Banshees do NOT trigger _serious_home_threat when army >= 24
+    th = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    stalkers = [make_unit(UnitID.STALKER, (30.0, 20.0)) for _ in range(14)]
+    banshees = [
+        make_unit(UnitID.BANSHEE, (22.0, 20.0), is_flying=True) for _ in range(2)
+    ]
+    bot3 = make_bot(
+        time=420.0,
+        enemy_race=Race.Terran,
+        townhalls=[th, th],
+        units=stalkers,
+        enemy_units=banshees,
+    )
+    bot3._home_threat_units = lambda include_workers=False: banshees
+    assert bot3._serious_home_threat() is False
+
+    # 3. Ready RoboticsBay trains Colossus vs Marines even with 6 Banshees (18 air supply)
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
+    bot4 = make_bot(
+        time=540.0,
+        enemy_race=Race.Terran,
+        minerals=350,
+        vespene=250,
+        supply_used=110,
+        supply_cap=140,
+        townhalls=[th, th, th],
+        structures=[th, robo, bay],
+        units=stalkers,
+    )
+    bot4._enemy_air_supply = lambda: 18.0
+    bot4._enemy_armored_light_supply = lambda: (12.0, 14.0)
+    bot4._train_robo_units(CHARGELOT_AA_COMP)
+    robo.train.assert_called_with(UnitID.COLOSSUS)
+
+    # 4. Zealot waits for trailing Colossus instead of trickling into 2+ Sieged Tanks
+    zealot = make_unit(UnitID.ZEALOT, (80.0, 60.0))
+    colossus = make_unit(UnitID.COLOSSUS, (100.0, 60.0))
+    tanks = FakeUnits(
+        [
+            make_unit(UnitID.SIEGETANKSIEGED, (70.0, 60.0)),
+            make_unit(UnitID.SIEGETANKSIEGED, (68.0, 62.0)),
+        ]
+    )
+    added = []
+    bot4._maneuver_engaged_unit(
+        unit=zealot,
+        enemy_target=tanks[0],
+        in_range_unit=False,
+        only_enemy_units=tanks,
+        unrevealed_threats=FakeUnits([]),
+        observers=FakeUnits([]),
+        forces=FakeUnits([zealot, colossus]),
+        target=Point2((70.0, 60.0)),
+        hold_pos=None,
+        grid=None,
+        clean_grid=None,
+        air_grid=None,
+        maneuver=SimpleNamespace(add=added.append),
+    )
+    assert any(isinstance(b, PathUnitToTarget) for b in added)
+    assert not any(isinstance(b, AMove) for b in added)
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

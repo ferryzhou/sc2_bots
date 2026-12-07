@@ -658,6 +658,54 @@ class MicroMixin:
             return
         maneuver.add(StutterUnitForward(unit=unit, target=enemy_target))
 
+    def _maneuver_zealot(
+        self,
+        unit: Unit,
+        enemy_target: Unit,
+        only_enemy_units: Units,
+        unrevealed_threats: Units,
+        forces: Units,
+        grid: np.ndarray,
+        maneuver: CombatManeuver,
+    ) -> None:
+        """Steer Zealots away from unrevealed Lurkers and sync with Robo vs Sieged Tanks."""
+        lurker_blind = unrevealed_threats and any(
+            t.type_id == UnitID.LURKERMPBURROWED
+            and (t.distance_to(unit) < 10.5 or t.distance_to(enemy_target) < 9.5)
+            for t in unrevealed_threats
+        )
+        if lurker_blind:
+            maneuver.add(KeepUnitSafe(unit=unit, grid=grid))
+            return
+        if unit.distance_to(enemy_target) > 6.0 and (
+            robo_allies := forces.of_type({UnitID.COLOSSUS, UnitID.IMMORTAL})
+        ):
+            sieged_near = sum(
+                1
+                for e in only_enemy_units
+                if e.type_id == UnitID.SIEGETANKSIEGED
+                and e.distance_to(enemy_target) < 12.0
+            )
+            front_robo = cy_closest_to(enemy_target.position, robo_allies)
+            if (
+                sieged_near >= 2
+                and front_robo.distance_to(enemy_target) > 13.0
+                and unit.distance_to(front_robo) > 8.0
+                and unit.distance_to(enemy_target) + 4.0
+                < front_robo.distance_to(enemy_target)
+            ):
+                maneuver.add(
+                    PathUnitToTarget(
+                        unit=unit,
+                        grid=grid,
+                        target=front_robo.position.towards(
+                            enemy_target.position, 4.0
+                        ),
+                    )
+                )
+                return
+        maneuver.add(AMove(unit=unit, target=enemy_target.position))
+
     def _maneuver_engaged_unit(
         self,
         unit: Unit,
@@ -680,15 +728,14 @@ class MicroMixin:
         uid = unit.type_id
 
         if uid == UnitID.ZEALOT:
-            lurker_blind = unrevealed_threats and any(
-                t.type_id == UnitID.LURKERMPBURROWED
-                and (t.distance_to(unit) < 10.5 or t.distance_to(enemy_target) < 9.5)
-                for t in unrevealed_threats
-            )
-            maneuver.add(
-                KeepUnitSafe(unit=unit, grid=grid)
-                if lurker_blind
-                else AMove(unit=unit, target=enemy_target.position)
+            self._maneuver_zealot(
+                unit,
+                enemy_target,
+                only_enemy_units,
+                unrevealed_threats,
+                forces,
+                grid,
+                maneuver,
             )
             return
         if uid == UnitID.ARCHON:

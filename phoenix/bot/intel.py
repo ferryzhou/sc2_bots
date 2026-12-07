@@ -107,14 +107,7 @@ class IntelMixin:
         rax = self.enemy_structures.of_type(
             {UnitID.BARRACKS, UnitID.BARRACKSFLYING}
         ).amount
-        rax_tl = self.enemy_structures(UnitID.BARRACKSTECHLAB).amount
-        marauders = self.enemy_units(UnitID.MARAUDER).amount
-        return (
-            rax >= 3
-            or (rax >= ONE_BASE_MIN_GATES and rax_tl >= 2)
-            or (rax >= ONE_BASE_MIN_GATES and rax_tl >= 1 and self.time < 105.0)
-            or (rax >= ONE_BASE_MIN_GATES and marauders >= 2)
-        )
+        return rax >= 3
 
     def _enemy_proxy_aggression(self) -> bool:
         """Forward proxy structure tell near our start location."""
@@ -361,6 +354,12 @@ class IntelMixin:
             return False
         threat_sup = sum(self.calculate_supply_cost(u.type_id) for u in threats)
         army_sup = self._army_supply()
+        if (
+            army_sup >= 24.0
+            and threat_sup <= 9.0
+            and all(u.is_flying for u in threats)
+        ):
+            return False
         return (
             threat_sup >= 20.0
             or threat_sup >= 0.30 * max(army_sup, 1.0)
@@ -485,6 +484,12 @@ class IntelMixin:
             or (
                 self._posthold_logged
                 and (len(self.townhalls) >= 2 or self._army_supply() >= 16.0)
+            )
+            or (
+                self.time >= 270.0
+                and self._army_supply() >= 14.0
+                and not self._home_threat()
+                and not proxy_contain
             )
         ):
             return False

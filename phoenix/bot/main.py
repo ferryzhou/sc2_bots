@@ -153,6 +153,11 @@ class PhoenixBot(
             self.build_order_runner.chosen_opening == "OneBaseDefense"
             and self.time < 450.0
             and not self._enemy_has_expanded
+            and not (
+                self.time >= 270.0
+                and self._army_supply() >= 14.0
+                and not self._home_threat()
+            )
         )
         if self._defense_opening:
             self._all_in_read = True
