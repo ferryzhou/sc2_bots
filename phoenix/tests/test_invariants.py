@@ -337,7 +337,7 @@ def test_charge_prioritized_before_blink_vs_terran_bio_and_pvp_ground():
     bio_bot._enemy_armored_light_supply = lambda: (6.0, 8.0)
     assert bio_bot._next_twilight_upgrade() == UpgradeId.CHARGE
 
-    # Siege Tank Terran keeps Blink first to avoid feeding Chargelots into Tanks
+    # Siege Tank Terran prioritizes Charge first so Chargelots break Tank lines
     tank_bot = make_bot(
         enemy_race=Race.Terran,
         enemy_army_dict={
@@ -347,7 +347,7 @@ def test_charge_prioritized_before_blink_vs_terran_bio_and_pvp_ground():
     )
     tank_bot._enemy_air_supply = lambda: 0.0
     tank_bot._enemy_armored_light_supply = lambda: (6.0, 10.0)
-    assert tank_bot._next_twilight_upgrade() == UpgradeId.BLINKTECH
+    assert tank_bot._next_twilight_upgrade() == UpgradeId.CHARGE
 
     pvp_bot = make_bot(
         enemy_race=Race.Protoss,
@@ -1739,6 +1739,61 @@ def test_iter55_macro_acceleration_and_fog_colossus():
     )
     bot5._train_stargate_units(CHARGELOT_MIXED_COMP)
     sg.train.assert_called_with(UnitID.PHOENIX)
+
+
+def test_iter56_phoenix_dispatch_robo_fallback_and_third_nexus() -> None:
+    """Iter 56: Phoenix trains via _train_priority_units (not dead code), Robo trains
+    fallback Immortals under 2-3 Banshees, and 3rd Nexus triggers at 285s even if
+    Terran built their natural CC in-base."""
+    from bot.consts import ARMY_COMP, CHARGELOT_MIXED_COMP
+
+    th = make_unit(UnitID.NEXUS, is_ready=True)
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(2)]
+
+    # 1. _train_priority_units must actually dispatch Phoenixes even when VOIDRAY not in comp
+    bot1 = make_bot(
+        time=320.0,
+        enemy_race=Race.Terran,
+        minerals=250,
+        vespene=150,
+        townhalls=[th, th],
+        structures=[th, th, robo, sg],
+        enemy_army_dict={UnitID.BANSHEE: banshees},
+    )
+    bot1._train_observers = lambda urgent_only=True: (0, 0)
+    bot1._train_priority_units(CHARGELOT_MIXED_COMP)
+    sg.train.assert_called_with(UnitID.PHOENIX)
+
+    # 2. Fallback Immortal must train under 2-3 Banshees (air_sup=9.0, armored_ground=3.0)
+    robo2 = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    stalkers = [make_unit(UnitID.STALKER) for _ in range(6)]
+    bot2 = make_bot(
+        time=320.0,
+        enemy_race=Race.Terran,
+        minerals=350,
+        vespene=150,
+        townhalls=[th, th],
+        structures=[th, th, robo2],
+        units=stalkers,
+    )
+    bot2._enemy_air_supply = lambda: 9.0
+    bot2._enemy_armored_light_supply = lambda: (3.0, 4.0)
+    bot2._train_robo_units(ARMY_COMP)
+    robo2.train.assert_called_with(UnitID.IMMORTAL)
+
+    # 3. 3rd Nexus triggers at 285s even if _enemy_has_expanded is False (in-base CC)
+    gates = [make_unit(UnitID.WARPGATE, is_ready=True) for _ in range(4)]
+    bot3 = make_bot(
+        time=290.0,
+        enemy_race=Race.Terran,
+        supply_workers=34,
+        townhalls=[th, th],
+        structures=[th, th, *gates],
+    )
+    bot3._enemy_has_expanded = False
+    assert bot3._desired_bases(army_supply=14.0) == 3
 
 
 if __name__ == "__main__":

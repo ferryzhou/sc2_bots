@@ -569,8 +569,9 @@ class MacroMixin:
         elif (
             UnitID.VOIDRAY in comp
             or (
-                len(self.mediator.get_enemy_army_dict[UnitID.BANSHEE]) >= 3
-                and len(self.townhalls) >= 3
+                len(self.mediator.get_enemy_army_dict[UnitID.BANSHEE]) >= 2
+                and len(self.townhalls) >= 2
+                and self.time >= 240.0
             )
         ) and self._can_queue_unique(UnitID.STARGATE):
             self._queue_structure(

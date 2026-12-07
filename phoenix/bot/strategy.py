@@ -117,7 +117,7 @@ class StrategyMixin:
         """Healthy target Nexus count based on clock, workers, enemy expansion, and army."""
         target = 2 if (self.time >= 160.0 or self.supply_workers >= 18) else 1
         safe_for_third = (
-            self._enemy_has_expanded or self.time >= 330.0 or army_supply >= 28.0
+            self._enemy_has_expanded or self.time >= 285.0 or army_supply >= 20.0
         )
         w = self.supply_workers
         if (
@@ -192,7 +192,7 @@ class StrategyMixin:
             or (air >= 9.0 and air >= 0.75 * max(armored, light) and need_more_aa)
             or (air >= 16.0 and air >= 0.5 * ground and need_more_aa)
             or (air >= 6.0 and own_aa < 1.5 * air)
-            or (air_raiders >= 2 and own_aa < 2.8 * max(air, 6.0))
+            or (air_raiders >= 2 and own_aa < 1.8 * max(air, 6.0))
         ):
             if len(enemy_dict[UnitID.ULTRALISK]) >= 1 or (
                 armored >= 12.0 and own_aa >= 1.5 * air
@@ -474,15 +474,18 @@ class StrategyMixin:
             1 for u in sim_enemy_army if u.type_id in HEAVY_SIEGE_TYPES
         )
         has_breakers = (
-            forces_supply >= 44.0
+            forces_supply >= 56.0
             or (
                 UpgradeId.CHARGE in self.state.upgrades
-                and forces(UnitID.ZEALOT).amount >= 8
+                and forces(UnitID.ZEALOT).amount >= 6
             )
-            or forces.of_type(
-                {UnitID.IMMORTAL, UnitID.COLOSSUS, UnitID.ARCHON}
-            ).amount
-            >= 3
+            or (
+                forces_supply >= 48.0
+                and forces.of_type(
+                    {UnitID.IMMORTAL, UnitID.COLOSSUS, UnitID.ARCHON}
+                ).amount
+                >= 3
+            )
             or forces.of_type(
                 {UnitID.VOIDRAY, UnitID.TEMPEST, UnitID.CARRIER}
             ).amount
