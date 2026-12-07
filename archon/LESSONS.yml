@@ -520,6 +520,19 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l045_no_zealot_mineral_dump_vs_air_and_heavy_rush_regroup"
     status: codified
 
+  - id: L046
+    date: "2026-12-06"
+    source: "Div 3 Rematch Audit (#5181902 DannyMars + #5181901 TyrT)"
+    layer: strategy
+    symptom: "Only built 3 Tempests vs DannyMars's 8 Tempests + 5 VoidRays + 3 Carriers (FleetBeacon delayed until Carrier appeared), and floated 199g/42m against TyrT's 1-base Marine rush."
+    root_cause: "seen_tempest did not unlock FleetBeacon+Tempest on 3+ bases, and compute_workers_per_gas only zeroed gas at >=200g (1g above TyrT's 199g float)."
+    safeguards:
+      - "archon/bot/strategy.py::_plan_tech_and_production + _base_composition (unlock FleetBeacon + Tempest on 3+ bases when seen_tempest)"
+      - "archon/bot/allocator.py::compute_workers_per_gas (0 workers/gas during 1-base freeze_gas at >=100g)"
+      - "archon/tests/test_five_pillars.py::test_l046_three_base_tempest_unlocks_fleet_beacon_and_early_gas_zeroing"
+    status: codified
+
+
 
 
 

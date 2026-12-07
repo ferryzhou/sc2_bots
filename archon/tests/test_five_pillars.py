@@ -459,6 +459,27 @@ class FivePillarTests(unittest.TestCase):
             )
         )
 
+    def test_l046_three_base_tempest_unlocks_fleet_beacon_and_early_gas_zeroing(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.allocator import compute_workers_per_gas
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, ThreatProfile
+
+        snap = MacroSnapshot(
+            time=480.0, minerals=300, vespene=250, supply_used=110, supply_cap=140, supply_left=30,
+            workers=58, bases=3, pending_bases=0, gateways=7, robos=1, stargates=2, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=2200.0, army_supply=44.0, opening_complete=True, fleet_beacons=1,
+        )
+        intel = EnemyRead(
+            race="Protoss", seen_bases=3, seen_air_combat=True, seen_tempest=True,
+            threat=ThreatProfile(armored_air=0.60, armored_ground=0.40),
+        )
+        plan = compute_plan(snap, intel)
+        self.assertTrue(plan.want_fleet_beacon)
+        self.assertGreaterEqual(plan.composition.get(UnitID.TEMPEST, 0.0), 0.25)
+        self.assertEqual(compute_workers_per_gas(80, 120, True), 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

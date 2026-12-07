@@ -235,7 +235,7 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
     t = snap.time
     total_bases = sit.total_bases
 
-    want_fleet_beacon = sit.skytoss_needed and not sit.one_base_defense
+    want_fleet_beacon = (sit.skytoss_needed or (intel.seen_tempest and total_bases >= 3)) and not sit.one_base_defense
     want_twilight = (
         (not sit.one_base_defense)
         and snap.has_cyber
@@ -419,6 +419,9 @@ def _base_composition(
         }
 
     if intel.seen_mass_air or intel.seen_tempest:
+        if intel.seen_tempest and snap.fleet_beacons > 0:
+            # L046 (DannyMars): Match enemy Tempests with Tempest + Blink Stalker + VoidRay
+            return {UnitID.TEMPEST: 0.34, UnitID.STALKER: 0.38, UnitID.VOIDRAY: 0.24, UnitID.ZEALOT: 0.04}
         if sit.light_air_dominant:
             return {UnitID.STALKER: 0.45, UnitID.PHOENIX: 0.40, UnitID.ZEALOT: 0.15}
         return {UnitID.STALKER: 0.50, UnitID.VOIDRAY: 0.40, UnitID.ZEALOT: 0.10}
@@ -521,7 +524,7 @@ def _choose_composition(
             weights[air_counter] = weights.get(air_counter, 0.0) + 0.14
         weights[UnitID.ZEALOT] = max(0.08, weights.get(UnitID.ZEALOT, 0.0) - 0.10)
 
-    if not sit.one_base_defense and not sit.skytoss_needed:
+    if not sit.one_base_defense and not sit.skytoss_needed and not (intel.seen_tempest and snap.fleet_beacons > 0):
         weights = blend_counter_weights(
             weights,
             intel.threat,

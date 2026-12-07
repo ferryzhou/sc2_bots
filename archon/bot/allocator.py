@@ -627,7 +627,7 @@ def compute_workers_per_gas(minerals: int, vespene: int, freeze_gas: bool) -> in
 
     Eliminates the universal 54-86m / 300-400g bank imbalance during 2-base macro and 1-base defense.
     """
-    if freeze_gas and vespene >= 200 and minerals < 250:
+    if freeze_gas and vespene >= 100 and minerals < 250:
         return 0
     if vespene >= 500 and minerals < 250:
         return 1
