@@ -662,6 +662,71 @@ class MicroArenaHarnessTests(unittest.TestCase):
         self.assertEqual(c1[0][0], AbilityId.ORACLEREVELATION_ORACLEREVELATION)
         self.assertEqual(c2[0][0], AbilityId.BEHAVIOR_PULSARBEAMON)
 
+    def test_tempest_prioritizes_massive_air_and_avoids_overkill(self):
+        from bot.skills.tempest import TempestSkill
+        from bot.types import Posture, SkillContext
+
+        a1: list = []
+        a2: list = []
+        t1 = _fake_unit(UnitID.TEMPEST, 20.0, 20.0, hp=200.0, hp_max=200.0, shield=100.0, shield_max=100.0, ground_range=10.0)
+        t1.tag = 1
+        t1.air_range = 14.0
+        t1.can_attack_air = True
+        t1.weapon_cooldown = 0.0
+        t1.shield_percentage = 1.0
+        t1.health_percentage = 1.0
+        t1.attack_upgrade_level = 0
+        t1.move = lambda _pt: None
+        t1.attack = lambda e: a1.append(e)
+
+        t2 = _fake_unit(UnitID.TEMPEST, 20.0, 21.5, hp=200.0, hp_max=200.0, shield=100.0, shield_max=100.0, ground_range=10.0)
+        t2.tag = 2
+        t2.air_range = 14.0
+        t2.can_attack_air = True
+        t2.weapon_cooldown = 0.0
+        t2.shield_percentage = 1.0
+        t2.health_percentage = 1.0
+        t2.attack_upgrade_level = 0
+        t2.move = lambda _pt: None
+        t2.attack = lambda e: a2.append(e)
+
+        # Low-HP Brood Lord (30 HP -> 1 Tempest shot kills it) + full-HP Brood Lord
+        bl1 = _fake_unit(UnitID.BROODLORD, 30.0, 20.0, hp=30.0, hp_max=225.0, ground_range=10.0)
+        bl1.tag = 10
+        bl1.is_flying = True
+        bl1.is_massive = True
+        bl1.can_attack_air = False
+        bl1.armor = 1
+        bl1.armor_upgrade_level = 0
+        bl1.shield_upgrade_level = 0
+
+        bl2 = _fake_unit(UnitID.BROODLORD, 31.0, 21.0, hp=225.0, hp_max=225.0, ground_range=10.0)
+        bl2.tag = 11
+        bl2.is_flying = True
+        bl2.is_massive = True
+        bl2.can_attack_air = False
+        bl2.armor = 1
+        bl2.armor_upgrade_level = 0
+        bl2.shield_upgrade_level = 0
+
+        fake_bot = SimpleNamespace(time=10.0, client=SimpleNamespace(game_step=4))
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=[t1, t2],
+            allies=[t1, t2],
+            enemies=[bl1, bl2],
+            target=Point2((30.0, 20.0)),
+            retreat_point=Point2((10.0, 20.0)),
+            posture=Posture.ATTACK,
+            grid=None,
+            air_grid=None,
+            in_arena=True,
+        )
+        TempestSkill().execute(ctx)
+        # Tempest 1 finishes low-HP bl1; Tempest 2 avoids overkill and shoots bl2
+        self.assertEqual(a1[0].tag, 10)
+        self.assertEqual(a2[0].tag, 11)
+
 
 if __name__ == "__main__":
     unittest.main()

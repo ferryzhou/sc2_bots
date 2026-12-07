@@ -76,7 +76,26 @@ class OracleSkill(UnitSkill):
                     u.move(ctx.target)
             return
 
-        healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.25 or u.health_percentage >= 0.75)
+        healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.30)
+        cx = sum(u.position.x for u in units) / len(units)
+        cy = sum(u.position.y for u in units) / len(units)
+        squad_center = Point2((cx, cy))
+
+        # Shared squad focus target (lowest-HP AA/Light ground threat near flock) so Oracles
+        # delete Marines/Hydras sequentially and rapidly cut incoming anti-air DPS.
+        squad_ground = [e for e in visible_ground if e.distance_to(squad_center) <= 12.0]
+        focus_ground = None
+        if squad_ground:
+            focus_ground = max(
+                squad_ground,
+                key=lambda e: (
+                    ORACLE_GROUND_PRIORITY.get(e.type_id, 10.0)
+                    + (26.0 if e.can_attack_air else 0.0)
+                    + (18.0 if e.is_light else 0.0)
+                    + 55.0 * (1.0 - (e.health + e.shield) / max(1.0, e.health_max + e.shield_max))
+                    - 4.0 * e.distance_to(squad_center)
+                ),
+            )
 
         for u in units:
             energy = float(getattr(u, "energy", 0.0))
@@ -100,39 +119,40 @@ class OracleSkill(UnitSkill):
             aa_threats = [
                 e
                 for e in ctx.enemies
-                if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 1.8
+                if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 1.6
             ]
 
-            # 1. Pull wounded Oracle out of AA fire (and shut off Pulsar Beam to conserve energy)
+            # 1. Pull focused Oracle out of AA fire immediately when shields break (keep beam ON
+            #    so we don't waste a tick or 25 energy re-activating when re-engaging).
             if (
                 healthy_allies >= 1
-                and u.shield_percentage < 0.20
-                and u.health_percentage < 0.75
+                and u.shield_percentage < 0.25
+                and u.health_percentage < 0.95
                 and aa_threats
             ):
-                if beam_on:
-                    u(AbilityId.BEHAVIOR_PULSARBEAMOFF)
-                else:
-                    u.move(step_away_point(u, aa_threats, distance=6.0, fallback=ctx.retreat_point))
+                u.move(step_away_point(u, aa_threats, distance=6.5, fallback=ctx.retreat_point))
                 continue
 
             # 2. Engage ground targets with Pulsar Beam (36 DPS vs Light)
             nearby_ground = [e for e in visible_ground if u.distance_to(e) <= 13.0]
             if nearby_ground:
-                target = pick_best_target(
-                    u,
-                    nearby_ground,
-                    priority_bonus=ORACLE_GROUND_PRIORITY,
-                    prefer_light=True,
-                    max_extra_range=8.0,
-                )
+                if focus_ground is not None and u.distance_to(focus_ground) <= 6.2:
+                    target = focus_ground
+                else:
+                    target = pick_best_target(
+                        u,
+                        nearby_ground,
+                        priority_bonus=ORACLE_GROUND_PRIORITY,
+                        prefer_light=True,
+                        max_extra_range=8.0,
+                    )
                 if target is not None:
                     dist = u.distance_to(target)
                     if not beam_on:
-                        if energy >= 28.0 and dist <= 6.2:
+                        if energy >= 26.0 and dist <= 6.2:
                             u(AbilityId.BEHAVIOR_PULSARBEAMON)
                             continue
-                        if energy < 28.0:
+                        if energy < 26.0:
                             # Out of Pulsar Beam energy: stay safe away from AA
                             if aa_threats:
                                 u.move(step_away_point(u, aa_threats, distance=6.0, fallback=ctx.retreat_point))

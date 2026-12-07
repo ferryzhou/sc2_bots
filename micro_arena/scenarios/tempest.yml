@@ -1,0 +1,45 @@
+skill: tempest
+scenarios:
+  - name: tempest_vs_broodlords
+    # Core L006 SkyToss counter: 14-range Massive-air bonus (52 dmg) deletes Brood Lords
+    our_units: { TEMPEST: 4 }
+    enemy_units: { BROODLORD: 4 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: tempest_vs_battlecruisers
+    # Hard capital-ship shootout: kite 6-range Battlecruisers from 14 range with anti-overkill volleys
+    our_units: { TEMPEST: 5 }
+    enemy_units: { BATTLECRUISER: 3 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: tempest_vs_colossus_stalker
+    # Hard PvP SkyToss siege: snipe Colossi from 10-14 range while kiting Stalkers
+    our_units: { TEMPEST: 4, STALKER: 4 }
+    enemy_units: { COLOSSUS: 2, STALKER: 8 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: tempest_vs_broodlords_corruptors_elite
+    # Elite L006 SkyToss test: 5 Tempests + 2 Void Rays vs 4 Brood Lords + 6 Corruptors
+    our_units: { TEMPEST: 5, VOIDRAY: 2 }
+    enemy_units: { BROODLORD: 4, CORRUPTOR: 6 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
