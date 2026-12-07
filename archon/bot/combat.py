@@ -504,7 +504,7 @@ class CombatCoordinator:
             target = bot.main_base_ramp.top_center.towards(bot.start_location, 3.0)
             dispatch_posture = Posture.HOLD
         elif defensive_siege_hold:
-            target = rally
+            target = retreat_point
             dispatch_posture = Posture.HOLD
         elif battle_retreat:
             target = retreat_point
