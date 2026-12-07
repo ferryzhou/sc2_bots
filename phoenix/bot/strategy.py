@@ -178,7 +178,7 @@ class StrategyMixin:
             + 4.0 * self._unit_total(UnitID.VOIDRAY)
             + 5.0 * self._unit_total(UnitID.TEMPEST)
             + 6.0 * self._unit_total(UnitID.CARRIER)
-            + 4.0 * self.units(UnitID.ARCHON).amount
+            + 1.5 * self.units(UnitID.ARCHON).amount
         )
         air_raiders = (
             len(enemy_dict[UnitID.BANSHEE])
