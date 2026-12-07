@@ -453,6 +453,7 @@ class StalkerSkill(UnitSkill):
         dmg_cache = {e.tag: _estimate_shot_damage(units[0], e) for e in enemies}
         assigned_damage: dict[int, float] = {}
         is_lone_cleanup = len(enemies) == 1 and len(units) >= 3
+        has_friendly_colossus = any(a.type_id == UnitID.COLOSSUS for a in ctx.allies)
         danger_zones = collect_danger_effects(bot)
 
         for u in sorted(units, key=lambda s: (s.weapon_cooldown > melee_ready_cd, s.weapon_cooldown, s.tag)):
@@ -507,7 +508,9 @@ class StalkerSkill(UnitSkill):
                 continue
 
             # 3. Coordinated squad focus-fire with anti-overkill tracking
-            target = self._pick_squad_target(u, nearby, squad_center, dmg_cache, assigned_damage, len(threats))
+            target = self._pick_squad_target(
+                u, nearby, squad_center, dmg_cache, assigned_damage, len(threats), has_friendly_colossus
+            )
             if target is None:
                 closest_e = min(nearby, key=lambda e: u.distance_to(e))
                 fleeing = self._radial_speed(u, closest_e, enemy_vel) > 1.0
@@ -571,6 +574,7 @@ class StalkerSkill(UnitSkill):
         dmg_cache: dict[int, float],
         assigned_damage: dict[int, float],
         combat_nearby_count: int,
+        has_friendly_colossus: bool = False,
     ) -> Unit | None:
         best: Unit | None = None
         best_score = -1e9
@@ -579,7 +583,12 @@ class StalkerSkill(UnitSkill):
             dist = unit.distance_to(e)
             rng = effective_range(unit, e)
             is_medivac_cleanup = e.type_id == UnitID.MEDIVAC and combat_nearby_count <= 5
-            max_extra = 7.5 if is_medivac_cleanup else 4.5
+            is_colossus_hunter = has_friendly_colossus and e.type_id in (
+                UnitID.VIKINGFIGHTER,
+                UnitID.CORRUPTOR,
+                UnitID.TEMPEST,
+            )
+            max_extra = 8.0 if (is_medivac_cleanup or is_colossus_hunter) else 4.5
             if dist > rng + max_extra:
                 continue
 
@@ -593,6 +602,8 @@ class StalkerSkill(UnitSkill):
                 range_score = 78.0 - 2.0 * max(0.0, dist - rng)
             elif dist <= rng + 0.15:
                 range_score = 60.0
+            elif is_colossus_hunter:
+                range_score = 42.0 - 4.5 * (dist - rng)
             else:
                 range_score = -12.0 * (dist - rng)
 
@@ -602,7 +613,9 @@ class StalkerSkill(UnitSkill):
             finish_kill_bonus = 14.0 if (0.0 < rem_hp <= dmg_cache[e.tag]) else 0.0
 
             type_bonus = STALKER_PRIORITY.get(e.type_id, 0.0)
-            if e.type_id == UnitID.MEDIVAC and dist <= rng + 0.9:
+            if is_colossus_hunter:
+                type_bonus += 65.0
+            elif e.type_id == UnitID.MEDIVAC and dist <= rng + 0.9:
                 type_bonus += 34.0
             elif e.type_id == UnitID.VOIDRAY and e.has_buff(BuffId.VOIDRAYSWARMDAMAGEBOOST):
                 type_bonus += 10.0
