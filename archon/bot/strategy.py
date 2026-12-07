@@ -309,11 +309,19 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
         and (t >= 340.0 or intel.seen_bio or intel.race == "Terran")
     )
     cloaked_air_needs_sg = intel.race == "Terran" and intel.seen_cloak_or_burrow and intel.seen_air_combat and snap.stargates < 2
+    bio_with_sg_ready = (
+        intel.race == "Terran"
+        and intel.seen_bio
+        and intel.threat.light_ground >= 0.25
+        and snap.stargates >= 2
+        and total_bases >= 3
+        and t >= 480.0
+    )
     want_robo_bay = (
         (not sit.one_base_defense)
-        and (not sit.mass_air)
+        and (not sit.mass_air or bio_with_sg_ready)
         and (not sit.skytoss_needed)
-        and (not sit.air_threat_high)
+        and (not sit.air_threat_high or bio_with_sg_ready)
         and (not cloaked_air_needs_sg)
         and (snap.has_robo_bay or active_branches < 2)
         and (snap.has_robo_bay or snap.army_supply >= 22.0 or snap.vespene >= 400 or t >= 420.0)

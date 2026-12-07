@@ -812,6 +812,107 @@ class FivePillarTests(unittest.TestCase):
         self.assertEqual(dec.train_gateway, ())
         self.assertGreaterEqual(dec.reserved_vespene, 150)
 
+    def test_l074_defensive_siege_hold_runtime_and_late_marine_banshee_robobay(self) -> None:
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.combat import CombatCoordinator
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, Plan, Posture, ThreatProfile
+
+        # 1. Late Marine+Banshee with 2 Stargates on 3 bases unlocks RoboBay (still <=2 branches)
+        snap = MacroSnapshot(
+            time=540.0, minerals=250, vespene=200, supply_used=110, supply_cap=130, supply_left=20,
+            workers=56, bases=3, pending_bases=0, gateways=7, robos=1, stargates=2, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=2200.0, army_supply=44.0, opening_complete=True,
+        )
+        intel = EnemyRead(
+            race="Terran", seen_bases=3, seen_bio=True, seen_cloak_or_burrow=True,
+            seen_air_combat=True, seen_mass_air=True,
+            threat=ThreatProfile(light_ground=0.35, light_air=0.65),
+        )
+        plan = compute_plan(snap, intel)
+        self.assertTrue(plan.want_robo_bay)
+
+        # 2. Exercise CombatCoordinator.step() defensive_siege_hold path directly (catches NameError)
+        class _Units(list):
+            @property
+            def amount(self): return len(self)
+            @property
+            def ready(self): return self
+            def closest_distance_to(self, u):
+                return min((x.position.distance_to(u.position) for x in self), default=999.0)
+            def __call__(self, *args, **kwargs): return _Units()
+
+        class _Unit:
+            def __init__(self, tid, pos, supply=2, hp=80, sh=80):
+                self.type_id = tid
+                self.position = pos
+                self.supply_cost = supply
+                self.health = hp
+                self.health_max = hp
+                self.shield = sh
+                self.shield_max = sh
+                self.shield_percentage = 1.0
+                self.health_percentage = 1.0
+                self.is_ready = True
+                self.is_cloaked = False
+                self.is_revealed = True
+                self.is_flying = False
+                self.can_attack = True
+                self.can_attack_ground = True
+                self.can_attack_air = True
+                self.ground_range = 6.0
+                self.air_range = 6.0
+                self.radius = 0.625
+                self.weapon_cooldown = 0.0
+                self.tag = id(self)
+                self.orders = []
+            def distance_to(self, other):
+                p = other.position if hasattr(other, "position") else other
+                return self.position.distance_to(p)
+            def move(self, p): self.orders.append(("move", p))
+            def attack(self, p): self.orders.append(("attack", p))
+
+        th = _Unit(UnitID.NEXUS, Point2((20.0, 20.0)), supply=0)
+        ours = _Units([_Unit(UnitID.STALKER, Point2((24.0, 20.0)), supply=2) for _ in range(3)])
+        enemies = _Units(
+            [_Unit(UnitID.SIEGETANKSIEGED, Point2((40.0, 20.0)), supply=3) for _ in range(4)]
+            + [_Unit(UnitID.MARINE, Point2((41.0, 20.0)), supply=1) for _ in range(15)]
+        )
+        bot = SimpleNamespace(
+            time=360.0,
+            start_location=Point2((20.0, 20.0)),
+            enemy_start_locations=[Point2((120.0, 120.0))],
+            townhalls=_Units([th]),
+            units=ours,
+            enemy_units=enemies,
+            enemy_structures=_Units(),
+            structures=_Units(),
+            main_base_ramp=SimpleNamespace(top_center=Point2((24.0, 24.0))),
+            game_info=SimpleNamespace(map_center=Point2((70.0, 70.0))),
+            mediator=SimpleNamespace(get_own_nat=Point2((30.0, 20.0)), get_ground_grid=None, get_air_grid=None),
+            supply_used=40,
+            workers=_Units(),
+            expansion_locations_list=[],
+            calculate_supply_cost=lambda _: 2,
+            already_pending_upgrade=lambda _: 0.0,
+        )
+        coord = CombatCoordinator()
+        coord.step(
+            bot,
+            Plan(
+                posture=Posture.DEFEND, target_workers=44, target_bases=2, allow_expand=False,
+                composition={UnitID.STALKER: 1.0}, target_gateways=4, target_robos=1,
+                target_stargates=0, target_forges=0, want_twilight=False, want_robo_bay=False,
+                want_observers=1, upgrades=(), attack_supply=48,
+            ),
+            EnemyRead(race="Terran", seen_bases=2, seen_siege_tanks=True, home_threat_value=1200.0),
+        )
+        self.assertIsNotNone(coord.last_battle_estimate)
+        self.assertLess(coord.last_battle_estimate.win_prob, 0.35)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
