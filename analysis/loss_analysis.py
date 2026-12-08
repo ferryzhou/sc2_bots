@@ -10,6 +10,7 @@ composition matchup, and upgrade deficit -- then a root-cause summary.
 
 Costs are minerals+gas; army value is the sum over alive army units.
 """
+import argparse
 import sys
 import os
 from collections import defaultdict, Counter
@@ -153,8 +154,21 @@ def army_value_made(units, pid, t):
 
 
 def main():
-    path = sys.argv[1]
-    ours = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    parser = argparse.ArgumentParser(
+        description="Deep SC2 replay loss analysis with macro forensics, Why-chain, and metrics plots."
+    )
+    parser.add_argument("replay", help="Path to .SC2Replay file")
+    parser.add_argument("our_pid", nargs="?", type=int, default=1, help="Our player id (default: 1)")
+    parser.add_argument(
+        "--plot",
+        nargs="?",
+        const="__AUTO__",
+        default=None,
+        help="Save a 6-panel metrics dashboard PNG (default: <replay>_analysis.png)",
+    )
+    args = parser.parse_args()
+    path = args.replay
+    ours = args.our_pid
     theirs = 2 if ours == 1 else 1
     r, units, stats, upgrades = load(path)
     length = int(r.game_length.seconds)
@@ -278,7 +292,22 @@ def main():
     print(f"  first fell behind on army ~ {mmss(behind_since) if behind_since else 'never'}")
 
     # 5) macro & opening forensics (tech sprawl, pylon overbuild, idle tech production, rush read)
-    _print_macro_forensics(r, units, stats, ours, theirs, length, eco_behind, behind_since)
+    forensics = _print_macro_forensics(r, units, stats, ours, theirs, length, eco_behind, behind_since)
+
+    # 6) deep "keep asking why" causal chain & concrete fix/win playbook
+    _print_why_chain_and_fixes(
+        r, units, stats, upgrades, ours, theirs, length,
+        tot_lost, tot_killed, ft1, ft2, fa1, fa2, eco_behind, behind_since, forensics,
+    )
+
+    # 7) optional 6-panel metrics dashboard plot
+    if args.plot is not None:
+        out_png = (
+            os.path.splitext(path)[0] + "_analysis.png"
+            if args.plot == "__AUTO__"
+            else args.plot
+        )
+        _save_metrics_plot(r, units, stats, ours, theirs, length, out_png)
 
 
 ROBO_UNITS = {"Immortal", "Colossus", "Observer", "WarpPrism", "Disruptor"}
@@ -385,6 +414,246 @@ def _print_macro_forensics(r, units, stats, ours, theirs, length, eco_behind, be
     print("\n--- root-cause diagnosis ---")
     for item in flags_summary or ["No major macro leaks flagged — check engagement trades above."]:
         print(f"  * {item}")
+
+    return {
+        "our_exp": our_exp,
+        "en_exp": en_exp,
+        "overbuild_times": overbuild_times,
+        "tech_sprawl_times": tech_sprawl_times,
+        "supply_block_times": supply_block_times,
+        "robo_idle": robo_idle,
+        "sg_idle": sg_idle,
+    }
+
+
+WORKER_NAMES = {"Probe", "SCV", "Drone"}
+
+
+def _print_why_chain_and_fixes(
+    r, units, stats, upgrades, ours, theirs, length,
+    tot_lost, tot_killed, ft1, ft2, fa1, fa2, eco_behind, behind_since, fx,
+):
+    """Trace 'keep asking why' from outcome -> fights -> economy -> conversion -> fixes."""
+    overall_trade = tot_killed / max(1, tot_lost)
+    our_wkrs_lost = sum(1 for o, n, b, d in units.values() if o == ours and n in WORKER_NAMES and d is not None)
+    en_wkrs_killed = sum(1 for o, n, b, d in units.values() if o == theirs and n in WORKER_NAMES and d is not None)
+    our_early_wkrs_lost = sum(1 for o, n, b, d in units.values() if o == ours and n in WORKER_NAMES and d is not None and d <= 360)
+    en_early_wkrs_killed = sum(1 for o, n, b, d in units.values() if o == theirs and n in WORKER_NAMES and d is not None and d <= 360)
+    en_ths_killed = sum(1 for o, n, b, d in units.values() if o == theirs and n in TH_NAMES and d is not None)
+
+    # Detect army lead windows (our army >= 1.25x enemy and >= 400v ahead)
+    lead_mins = []
+    peak_lead = (0, 0, 0)  # (delta, t, ratio)
+    for t in range(240, length + 1, 60):
+        ov, _, _ = alive_army(units, ours, t)
+        ev, _, _ = alive_army(units, theirs, t)
+        if ov >= 600 and ov >= 1.25 * max(ev, 1) and (ov - ev) >= 350:
+            lead_mins.append((t, ov, ev))
+            if (ov - ev) > peak_lead[0]:
+                peak_lead = (ov - ev, t, ov / max(1, ev))
+
+    # Average unspent bank from 4:00 onwards
+    bank_samples = [
+        stat_at(stats, ours, t, "minerals_current") + stat_at(stats, ours, t, "vespene_current")
+        for t in range(240, length + 1, 60)
+    ]
+    avg_bank = int(sum(bank_samples) / len(bank_samples)) if bank_samples else 0
+
+    print("\n--- deep why-chain (harass, lead conversion, and why we still lost) ---")
+    print(f"  workers lost vs killed: we lost {our_wkrs_lost} (first 6m: {our_early_wkrs_lost}) "
+          f"| enemy lost {en_wkrs_killed} (first 6m: {en_early_wkrs_killed})")
+    print(f"  enemy townhalls destroyed: {en_ths_killed} | avg unspent bank (>=4:00): {avg_bank} res")
+    if lead_mins:
+        t_start, t_end = lead_mins[0][0], lead_mins[-1][0]
+        print(f"  army lead windows: {len(lead_mins)} min ({mmss(t_start)}..{mmss(t_end)}), "
+              f"peak +{peak_lead[0]}v ({peak_lead[2]:.2f}x) at {mmss(peak_lead[1])}")
+    else:
+        print("  army lead windows: NONE (never held a >=25% / +350v army lead)")
+
+    whys = []
+    fixes = []
+
+    # Branch 1: Early wins / better trades, yet still lost!
+    had_early_win = overall_trade >= 1.0 or len(lead_mins) >= 2
+    if had_early_win:
+        whys.append(
+            f"WHY DID WE LOSE DESPITE WINNING FIGHTS? (overall trade {overall_trade:.2f}"
+            + (f", peak army lead +{peak_lead[0]}v @ {mmss(peak_lead[1])}" if lead_mins else "")
+            + ")"
+        )
+        if en_ths_killed == 0 and en_wkrs_killed <= 4:
+            whys.append(
+                f"  -> UNCONVERTED LEAD: We held an army lead but destroyed 0 enemy bases and only {en_wkrs_killed} workers. "
+                "The opponent recovered unpunished and out-scaled us."
+            )
+            fixes.append(
+                "CONVERT EARLY WINS INTO MAP CONTROL & DAMAGE: Once you win a defensive fight and lead army by >=35%, "
+                "immediately counter-attack the enemy's newest expansion OR send a 4-Zealot / Oracle harass squad while taking your next Nexus behind it."
+            )
+        if ft1 < 0.90 * ft2:
+            whys.append(
+                f"  -> ECONOMY FELL BEHIND: We mined {int(ft1)} vs enemy {int(ft2)} ({ft1/max(1,ft2):.2f}x). "
+                f"Our expansions: {[mmss(t) for t in fx['our_exp'][:4]]} vs enemy {[mmss(t) for t in fx['en_exp'][:4]]}."
+            )
+            fixes.append(
+                "EXPAND & RE-DRONE BEHIND EVERY HOLD: Don't stay locked on 2 bases after winning a hold—start 3rd Nexus by ~05:30–06:30 "
+                "and continuously rebuild Probes to 66+ (especially after losing early Probes)."
+            )
+    else:
+        whys.append(
+            f"WHY DID WE LOSE? Overall fight trade was unfavorable ({overall_trade:.2f}: lost {tot_lost} vs killed {tot_killed})."
+        )
+
+    # Early worker damage
+    if our_early_wkrs_lost >= 6:
+        whys.append(
+            f"  -> EARLY WORKER BLEED: Lost {our_early_wkrs_lost} Probes before 06:00, crippling midgame supply and mineral income."
+        )
+        fixes.append(
+            "PROTECT EARLY PROBES: Pull Probes before Marauders/Reapers/Banshees kill them, keep a Shield Battery at the natural mineral line, "
+            "and get an Oracle or Immortal out before 04:00."
+        )
+
+    # Zero harass pressure
+    if en_wkrs_killed <= 2 and length >= 480:
+        whys.append(
+            f"  -> ZERO HARASS PRESSURE: Enemy only lost {en_wkrs_killed} workers all game, allowing greedy 3rd/4th expansions and late tech."
+        )
+        fixes.append(
+            "ADD CONTINUOUS HARASS: Keep the opening Oracle alive to poke undefended 2nd/3rd/4th mineral lines, "
+            "and dispatch 3–4 Chargelot runbys to outer expansions whenever you have excess minerals."
+        )
+
+    # Spending / tech sprawl / idle production leaks
+    if fx["tech_sprawl_times"]:
+        wt, wd = max(fx["tech_sprawl_times"], key=lambda x: x[1])
+        whys.append(
+            f"  -> TECH SPRAWL: Spent +{wd} more on tech/buildings than enemy at {mmss(wt)} while behind on army."
+        )
+        fixes.append(
+            "FOCUS ONE TECH TREE BEFORE ADDING ANOTHER: Finish 2+ Immortals/Colossi before queuing Templar Archives / extra tech branches."
+        )
+    if fx["robo_idle"]:
+        s0, s1 = fx["robo_idle"][0]
+        whys.append(
+            f"  -> IDLE TECH PRODUCTION: Robotics Facility produced 0 units from {mmss(s0)} to {mmss(s1)}."
+        )
+        fixes.append(
+            "KEEP ROBO BUSY: Reserve gas/minerals for Immortals/Colossi so Gateway warp-ins don't starve Robo production."
+        )
+    if fx["overbuild_times"]:
+        t0, ex = fx["overbuild_times"][0]
+        whys.append(
+            f"  -> PYLON OVERBUILD: +{ex} unused supply at {mmss(t0)} locked ~{ex // 8 * 100} minerals out of early army/probes."
+        )
+        fixes.append(
+            "TIGHTEN PYLON PACING: Avoid queuing extra Pylons when supply headroom is already >= 12."
+        )
+    if len(fx["our_exp"]) < len(fx["en_exp"]) and length >= 540:
+        whys.append(
+            f"  -> EXPANSION DEFICIT: Finished with {len(fx['our_exp'])+1} bases vs enemy {len(fx['en_exp'])+1} bases."
+        )
+
+    print("\n--- keep asking why ---")
+    for line in whys:
+        print(f"  {line}")
+
+    print("\n--- how to fix & how to win ---")
+    for i, fix in enumerate(fixes or ["Review the top 30s engagement buckets above for micro/composition adjustments."], 1):
+        print(f"  {i}. {fix}")
+
+
+def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ts = list(range(30, length + 1, 30))
+    mins = [t / 60.0 for t in ts]
+
+    our_army = [alive_army(units, ours, t)[0] for t in ts]
+    en_army = [alive_army(units, theirs, t)[0] for t in ts]
+    our_wkrs = [stat_at(stats, ours, t, "workers_active_count") for t in ts]
+    en_wkrs = [stat_at(stats, theirs, t, "workers_active_count") for t in ts]
+    our_bases = [bases_at(units, ours, t) for t in ts]
+    en_bases = [bases_at(units, theirs, t) for t in ts]
+    our_inc = [stat_at(stats, ours, t, "minerals_collection_rate") + stat_at(stats, ours, t, "vespene_collection_rate") for t in ts]
+    en_inc = [stat_at(stats, theirs, t, "minerals_collection_rate") + stat_at(stats, theirs, t, "vespene_collection_rate") for t in ts]
+    our_tech = [stat_at(stats, ours, t, "minerals_used_current_technology") + stat_at(stats, ours, t, "vespene_used_current_technology") for t in ts]
+    en_tech = [stat_at(stats, theirs, t, "minerals_used_current_technology") + stat_at(stats, theirs, t, "vespene_used_current_technology") for t in ts]
+    our_sup = [stat_at(stats, ours, t, "food_used") for t in ts]
+    our_cap = [stat_at(stats, ours, t, "food_made") for t in ts]
+    en_sup = [stat_at(stats, theirs, t, "food_used") for t in ts]
+    cum_lost = [deaths_in(units, ours, 0, t)[0] for t in ts]
+    cum_killed = [deaths_in(units, theirs, 0, t)[0] for t in ts]
+
+    plt.style.use("dark_background")
+    fig, axes = plt.subplots(3, 2, figsize=(14, 11), dpi=130)
+    fig.patch.set_facecolor("#0f172a")
+    for ax in axes.flat:
+        ax.set_facecolor("#1e293b")
+        ax.grid(True, alpha=0.2, color="#94a3b8")
+
+    # 1. Army Value
+    ax = axes[0, 0]
+    ax.plot(mins, our_army, color="#38bdf8", lw=2.2, label="PhoenixBot")
+    ax.plot(mins, en_army, color="#f97316", lw=2.2, label="Opponent")
+    ax.fill_between(mins, our_army, en_army, where=[a >= b for a, b in zip(our_army, en_army)], color="#38bdf8", alpha=0.15)
+    ax.fill_between(mins, our_army, en_army, where=[a < b for a, b in zip(our_army, en_army)], color="#f97316", alpha=0.15)
+    ax.set_title("Army Value (Minerals + Gas)")
+    ax.legend(loc="upper left", fontsize=8)
+
+    # 2. Workers & Bases
+    ax = axes[0, 1]
+    ax.plot(mins, our_wkrs, color="#38bdf8", lw=2.2, label="Our Workers")
+    ax.plot(mins, en_wkrs, color="#f97316", lw=2.2, label="Enemy Workers")
+    ax2 = ax.twinx()
+    ax2.step(mins, our_bases, where="post", color="#7dd3fc", ls="--", lw=1.4, label="Our Bases")
+    ax2.step(mins, en_bases, where="post", color="#fdba74", ls="--", lw=1.4, label="Enemy Bases")
+    ax2.set_ylabel("Bases", color="#cbd5e1", fontsize=8)
+    ax.set_title("Workers & Base Count")
+    ax.legend(loc="upper left", fontsize=8)
+
+    # 3. Collection Rate
+    ax = axes[1, 0]
+    ax.plot(mins, our_inc, color="#38bdf8", lw=2.2, label="Our Income/min")
+    ax.plot(mins, en_inc, color="#f97316", lw=2.2, label="Enemy Income/min")
+    ax.set_title("Total Collection Rate (Min + Gas / min)")
+    ax.legend(loc="upper left", fontsize=8)
+
+    # 4. Tech / Building Value
+    ax = axes[1, 1]
+    ax.plot(mins, our_tech, color="#a78bfa", lw=2.2, label="Our Tech/Buildings")
+    ax.plot(mins, en_tech, color="#fb923c", lw=2.2, label="Enemy Tech/Buildings")
+    ax.fill_between(mins, our_tech, en_tech, where=[a >= b + 500 for a, b in zip(our_tech, en_tech)], color="#ef4444", alpha=0.22, label="Tech Sprawl (+500)")
+    ax.set_title("Tech & Building Investment (Tech Sprawl Check)")
+    ax.legend(loc="upper left", fontsize=8)
+
+    # 5. Supply Used vs Cap
+    ax = axes[2, 0]
+    ax.plot(mins, our_sup, color="#38bdf8", lw=2.2, label="Our Supply Used")
+    ax.plot(mins, our_cap, color="#94a3b8", ls="--", lw=1.6, label="Our Supply Cap")
+    ax.plot(mins, en_sup, color="#f97316", lw=1.8, alpha=0.85, label="Enemy Supply Used")
+    ax.fill_between(mins, our_sup, our_cap, where=[(c - u) >= 20 and c < 200 for u, c in zip(our_sup, our_cap)], color="#eab308", alpha=0.2, label="Pylon Overbuild (+20)")
+    ax.set_title("Supply Used vs Supply Cap")
+    ax.set_xlabel("Game Time (min)")
+    ax.legend(loc="upper left", fontsize=8)
+
+    # 6. Cumulative Trade Efficiency
+    ax = axes[2, 1]
+    ax.plot(mins, cum_killed, color="#4ade80", lw=2.2, label="Enemy Army Killed")
+    ax.plot(mins, cum_lost, color="#f87171", lw=2.2, label="Our Army Lost")
+    ax.fill_between(mins, cum_killed, cum_lost, where=[k >= l for k, l in zip(cum_killed, cum_lost)], color="#4ade80", alpha=0.15)
+    ax.fill_between(mins, cum_killed, cum_lost, where=[k < l for k, l in zip(cum_killed, cum_lost)], color="#f87171", alpha=0.15)
+    ax.set_title("Cumulative Army Value Killed vs Lost")
+    ax.set_xlabel("Game Time (min)")
+    ax.legend(loc="upper left", fontsize=8)
+
+    fig.suptitle(f"SC2 Replay Metrics: {os.path.basename(r.filename)} ({r.map_name}, {r.game_length})", fontsize=12, color="#f8fafc", fontweight="bold")
+    plt.tight_layout(rect=[0, 0, 1, 0.96])
+    plt.savefig(out_png, facecolor=fig.get_facecolor())
+    plt.close(fig)
+    print(f"\nSaved metrics plot: {out_png}")
 
 
 def _fmt(counter):
