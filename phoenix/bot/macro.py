@@ -258,7 +258,8 @@ class MacroMixin:
             )
             hold_cyber_m = not (
                 self._emergency
-                and self._army_supply() < 6.0
+                and bool(self._home_threat())
+                and self._army_supply() < 4.0
                 and bool(self.structures(UnitID.GATEWAY).ready.idle)
             )
             if hold_cyber_m:
@@ -472,7 +473,13 @@ class MacroMixin:
                 )
 
         gate_min_m = (
-            200 if (len(self.townhalls) >= 2 and cur_total_gates < 4) else 300
+            175
+            if (
+                cur_total_gates < 3
+                and self.structures(UnitID.CYBERNETICSCORE).amount > 0
+                and self.workers.amount >= 16
+            )
+            else (200 if (len(self.townhalls) >= 2 and cur_total_gates < 4) else 300)
         )
         if free_m >= gate_min_m and not early_gate_priority and self.supply_left >= 2:
             target_gates = (
@@ -622,6 +629,15 @@ class MacroMixin:
         elif (
             (
                 UnitID.COLOSSUS in comp
+                or (
+                    len(self.townhalls) >= 2
+                    and (
+                        len(self.mediator.get_enemy_army_dict[UnitID.SWARMHOSTMP])
+                        + len(self.mediator.get_enemy_army_dict[UnitID.SWARMHOSTBURROWEDMP])
+                        >= 1
+                        or len(self.mediator.get_enemy_army_dict[UnitID.LOCUSTMP]) >= 4
+                    )
+                )
                 or (
                     len(self.townhalls) >= 3
                     and self.structure_present_or_pending(UnitID.STARGATE)
@@ -1489,6 +1505,11 @@ class MacroMixin:
         """Cap Assimilators by worker saturation instead of immediately saturating 2 per Nexus."""
         w = self.supply_workers
         max_by_bases = len(self.townhalls) * 2
+        if (
+            len(self.mediator.get_enemy_army_dict[UnitID.REAPER]) >= 2
+            and self._unit_total(UnitID.STALKER) < 8
+        ):
+            return min(2, max_by_bases)
         if w < 32:
             return min(2, max_by_bases)
         if w < 52:
