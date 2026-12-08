@@ -43,3 +43,36 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+
+  - name: pvt_cia_ht_colossus_vs_bio_ghost_viking_elite
+    # PvT 5-skill late-game clash: CIA + Colossus + HT Feedback vs Bio + Ghost + Medivac + Viking
+    our_units: { ZEALOT: 6, IMMORTAL: 2, ARCHON: 2, COLOSSUS: 2, HIGHTEMPLAR: 2 }
+    enemy_units: { MARINE: 14, MARAUDER: 5, GHOST: 3, MEDIVAC: 2, VIKINGFIGHTER: 4 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
+
+  - name: pvz_cia_storm_disruptor_vs_hydra_ling_bane_elite
+    # PvZ 5-skill splash deathball: CIA + Storm + Disruptor vs Hydra + Speedling + Baneling
+    our_units: { ZEALOT: 6, IMMORTAL: 2, ARCHON: 3, HIGHTEMPLAR: 2, DISRUPTOR: 2 }
+    enemy_units: { HYDRALISK: 10, ZERGLING: 24, BANELING: 8 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
+
+  - name: pvt_skytoss_tempest_carrier_voidray_vs_bc_viking_elite
+    # PvT 4-skill capital-ship fleet clash: Mothership + Carrier + Tempest + Void Ray vs BC + Viking + Raven
+    our_units: { MOTHERSHIP: 1, CARRIER: 2, TEMPEST: 3, VOIDRAY: 3 }
+    enemy_units: { BATTLECRUISER: 3, VIKINGFIGHTER: 7, RAVEN: 1 }
+    spawn_distance: 18
+    rounds: 3
+    max_seconds: 55
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
