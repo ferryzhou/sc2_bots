@@ -447,9 +447,10 @@ def _allocate_tier2_infra(
             fb_reserved = True
 
     need_sg = (not natural_reserved) and (not fb_reserved) and cyber_ready and (max(state.total_stargates, state.idle_stargates) < plan.target_stargates)
-    # L049/L072: Reserve Stargate #1 even in DEFEND once we bank >=100g and have >=4 combat units,
-    # so 50g Stalker warp-ins cannot starve anti-air Stargate #1 while Banshees/air wipe our economy.
-    urgent_first_sg = need_sg and state.total_stargates == 0 and state.vespene >= 100 and total_army >= 4
+    # L049/L072/L080: Reserve Stargate #1 even in DEFEND once we bank >=100g (or >=50g on 1 base vs
+    # proxy air) and have >=4 combat units, so 50g Stalker warp-ins cannot starve anti-air Stargate #1.
+    urgent_sg_gas = 50 if state.total_bases <= 1 else 100
+    urgent_first_sg = need_sg and state.total_stargates == 0 and state.vespene >= urgent_sg_gas and total_army >= 4
     allow_sg_build, sg_reserved = _budget_building(
         need_sg,
         150,
@@ -457,7 +458,7 @@ def _allocate_tier2_infra(
         budget,
         allow_reserve=infra_can_reserve or urgent_first_sg,
         max_min_gap=90 if urgent_first_sg else 60,
-        max_gas_gap=50 if urgent_first_sg else 40,
+        max_gas_gap=(100 if state.total_bases <= 1 else 50) if urgent_first_sg else 40,
     )
 
     need_robo = (not natural_reserved) and (not fb_reserved) and cyber_ready and (max(state.total_robos, state.idle_robos) < plan.target_robos)
@@ -522,6 +523,22 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         state, plan, total_army, budget
     )
 
+    # L079: Reserve FleetBeacon (300m/200g) BEFORE Tier-1 VoidRay/Immortal spending once we have
+    # >=1 Stargate and >=8 standing units, so 17 VoidRays cannot starve FleetBeacon for 15 minutes
+    # while Terran amasses 20 Siege Tanks + 6 Battlecruisers.
+    need_fb_priority = (
+        (not natural_reserved)
+        and plan.want_fleet_beacon
+        and UnitID.FLEETBEACON not in state.ready_tech
+        and state.total_stargates >= 1
+        and total_army >= 8
+    )
+    if need_fb_priority:
+        if budget.can_afford(300, 200):
+            budget.spend(300, 200)
+        elif budget.avail_m >= 120 or budget.avail_g >= 100:
+            budget.reserve(300, 200)
+
     # Tier 1: High-tech facility direct training + decoupled reservation (L031/L076 gas-float unlock)
     # L076: Keep tech reservation alive down to 14 workers when >=100g is banked and Stargate/Robo is idle
     # so Banshee/VoidRay worker harass cannot starve Phoenix/Immortal training for minutes.
@@ -543,14 +560,15 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
             state, plan, counts, budget, idle_robos, allow_tech_reserve
         )
 
-    # L025/L049: Critical army survival — allocate idle Gateways BEFORE extra infra/batteries/probes,
-    # unless we urgently need Stargate #1 (0 Stargates, >=100g banked, >=4 standing units) to answer air.
+    # L025/L049/L080: Critical army survival — allocate idle Gateways BEFORE extra infra/batteries/probes,
+    # unless we urgently need Stargate #1 (0 Stargates, >=100g or >=50g on 1 base, >=4 units) to answer air.
+    urgent_sg_gas = 50 if state.total_bases <= 1 else 100
     urgent_first_sg = (
         (not natural_reserved)
         and plan.target_stargates >= 1
         and state.total_stargates == 0
         and UnitID.CYBERNETICSCORE in state.ready_tech
-        and state.vespene >= 100
+        and state.vespene >= urgent_sg_gas
         and total_army >= 4
     )
     critical_army_shortage = (

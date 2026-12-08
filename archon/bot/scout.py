@@ -143,6 +143,8 @@ class ScoutController:
         pts.extend(ordered[2:4])
         if getattr(bot, "time", 0.0) < 420.0:
             pts.append(main_edge)
-        if len(ordered) > 4:
-            pts.append(ordered[4])
+            if len(ordered) > 4:
+                pts.append(ordered[4])
+        else:
+            pts.extend(ordered[4:7])
         return pts

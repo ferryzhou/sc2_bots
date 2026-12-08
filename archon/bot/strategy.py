@@ -235,9 +235,8 @@ def _plan_production_facilities(
     mass_siege_mech = (
         intel.race == "Terran"
         and intel.seen_siege_tanks
-        and intel.threat.long_range_siege >= 0.16
         and total_bases >= 3
-        and t >= 480.0
+        and t >= 450.0
         and not snap.has_templar
     )
     cloaked_air_threat = intel.race == "Terran" and intel.seen_cloak_or_burrow and intel.seen_air_combat
@@ -265,9 +264,8 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
     mass_siege_mech = (
         intel.race == "Terran"
         and intel.seen_siege_tanks
-        and intel.threat.long_range_siege >= 0.16
         and total_bases >= 3
-        and t >= 480.0
+        and t >= 450.0
         and not snap.has_templar
     )
     want_fleet_beacon = (
