@@ -277,6 +277,115 @@ def main():
           f"  (overall trade {tot_killed/max(1,tot_lost):.2f})")
     print(f"  first fell behind on army ~ {mmss(behind_since) if behind_since else 'never'}")
 
+    # 5) macro & opening forensics (tech sprawl, pylon overbuild, idle tech production, rush read)
+    _print_macro_forensics(r, units, stats, ours, theirs, length, eco_behind, behind_since)
+
+
+ROBO_UNITS = {"Immortal", "Colossus", "Observer", "WarpPrism", "Disruptor"}
+STARGATE_UNITS = {"Oracle", "Phoenix", "VoidRay", "Tempest", "Carrier", "Mothership"}
+TH_NAMES = {"Nexus", "CommandCenter", "OrbitalCommand", "PlanetaryFortress", "Hatchery", "Lair", "Hive"}
+
+
+def _print_macro_forensics(r, units, stats, ours, theirs, length, eco_behind, behind_since):
+    init_by_pid = defaultdict(list)
+    born_by_pid = defaultdict(list)
+    for e in r.tracker_events:
+        if e.name == "UnitInitEvent" and e.control_pid in (ours, theirs):
+            init_by_pid[e.control_pid].append((e.second, e.unit_type_name))
+        elif e.name == "UnitBornEvent" and e.control_pid in (ours, theirs):
+            born_by_pid[e.control_pid].append((e.second, e.unit_type_name))
+
+    def exp_times(pid):
+        return [t for t, u in init_by_pid[pid] if u in TH_NAMES]
+
+    our_exp = exp_times(ours)
+    en_exp = exp_times(theirs)
+    print("\n--- macro & opening forensics ---")
+    print(f"  our expansions started:   {[mmss(t) for t in our_exp[:4]] or '1-base'}")
+    print(f"  enemy expansions started: {[mmss(t) for t in en_exp[:4]] or '1-base'}")
+
+    # Spending split & supply headroom every 2 min
+    print("  time  | sup (used/cap)   | armyVal (u v e) | techVal (u v e)  | flags")
+    flags_summary = []
+    overbuild_times = []
+    tech_sprawl_times = []
+    supply_block_times = []
+    for t in range(120, length + 1, 120):
+        fu = stat_at(stats, ours, t, "food_used")
+        fm = stat_at(stats, ours, t, "food_made")
+        efu = stat_at(stats, theirs, t, "food_used")
+        efm = stat_at(stats, theirs, t, "food_made")
+        a1 = int(stat_at(stats, ours, t, "minerals_used_current_army") + stat_at(stats, ours, t, "vespene_used_current_army"))
+        a2 = int(stat_at(stats, theirs, t, "minerals_used_current_army") + stat_at(stats, theirs, t, "vespene_used_current_army"))
+        tc1 = int(stat_at(stats, ours, t, "minerals_used_current_technology") + stat_at(stats, ours, t, "vespene_used_current_technology"))
+        tc2 = int(stat_at(stats, theirs, t, "minerals_used_current_technology") + stat_at(stats, theirs, t, "vespene_used_current_technology"))
+        row_flags = []
+        if fm < 200 and t <= 600 and (fm - fu) >= 20:
+            row_flags.append(f"PYLON_OVERBUILD(+{int(fm - fu)})")
+            overbuild_times.append((t, int(fm - fu)))
+        if fm < 200 and fu >= fm:
+            row_flags.append("SUPPLY_BLOCK")
+            supply_block_times.append(t)
+        if tc1 >= tc2 + 500 and a1 < a2:
+            row_flags.append(f"TECH_SPRAWL(+{tc1 - tc2})")
+            tech_sprawl_times.append((t, tc1 - tc2))
+        print(f"  {mmss(t):>5} | {fu:>3.0f}/{fm:<3.0f} v {efu:>3.0f}/{efm:<3.0f} | "
+              f"{a1:>5} v {a2:<5}   | {tc1:>5} v {tc2:<5}    | {', '.join(row_flags) or '-'}")
+
+    # Detect multi-minute idle stretches on RoboticsFacility / Stargate
+    def find_idle_stretches(struct_name, unit_set):
+        starts = [t for t, u in init_by_pid[ours] if u == struct_name]
+        if not starts:
+            return []
+        ready_t = starts[0] + 55  # build time ~46-50s
+        stretches = []
+        run_start = None
+        for m_start in range(int(ready_t // 60) * 60 + 60, length, 60):
+            m_end = min(length, m_start + 60)
+            if m_end - m_start < 45:
+                continue
+            produced = [u for t, u in born_by_pid[ours] if m_start < t <= m_end and u in unit_set]
+            if not produced:
+                if run_start is None:
+                    run_start = m_start
+            else:
+                if run_start is not None and (m_start - run_start) >= 120:
+                    stretches.append((run_start, m_start))
+                run_start = None
+        if run_start is not None and (length - run_start) >= 120:
+            stretches.append((run_start, length))
+        return stretches
+
+    robo_idle = find_idle_stretches("RoboticsFacility", ROBO_UNITS)
+    sg_idle = find_idle_stretches("Stargate", STARGATE_UNITS)
+
+    # Automated root-cause summary
+    if length <= 420 and behind_since and behind_since <= 240:
+        ov4, _, _ = alive_army(units, ours, min(240, length))
+        ev4, _, ec4 = alive_army(units, theirs, min(240, length))
+        flags_summary.append(
+            f"EARLY_RUSH_LOSS: fell behind by {mmss(behind_since)} (at 04:00: us {ov4}v vs enemy {ev4}v {_fmt(ec4)}; "
+            f"enemy 2nd base: {mmss(en_exp[0]) if en_exp else 'none'})"
+        )
+    if overbuild_times:
+        t0, excess = overbuild_times[0]
+        flags_summary.append(f"PYLON_OVERBUILD: +{excess} unused supply by {mmss(t0)} (~{excess // 8 * 100}m locked in early pylons)")
+    if tech_sprawl_times:
+        worst_t, worst_d = max(tech_sprawl_times, key=lambda x: x[1])
+        flags_summary.append(f"TECH_SPRAWL: +{worst_d} more spent on tech/buildings than enemy at {mmss(worst_t)} while behind on army")
+    if len(our_exp) >= 2 and our_exp[1] > 390:
+        flags_summary.append(f"LATE_THIRD_BASE: 3rd base not started until {mmss(our_exp[1])} (target ~04:45-05:30)")
+    for s0, s1 in robo_idle:
+        flags_summary.append(f"ROBO_IDLE: zero Robo units born from {mmss(s0)} to {mmss(s1)} ({(s1 - s0)//60}m idle)")
+    for s0, s1 in sg_idle:
+        flags_summary.append(f"STARGATE_IDLE: zero Stargate units born from {mmss(s0)} to {mmss(s1)} ({(s1 - s0)//60}m idle)")
+    if supply_block_times:
+        flags_summary.append(f"SUPPLY_BLOCKED at {[mmss(t) for t in supply_block_times]}")
+
+    print("\n--- root-cause diagnosis ---")
+    for item in flags_summary or ["No major macro leaks flagged — check engagement trades above."]:
+        print(f"  * {item}")
+
 
 def _fmt(counter):
     return ", ".join(f"{n}x{name}" for name, n in counter.most_common(6)) or "-"
