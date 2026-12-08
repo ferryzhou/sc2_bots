@@ -1,0 +1,45 @@
+skill: combined_arms
+scenarios:
+  - name: pvz_cia_storm_sentry_vs_roach_hydra_lurker_elite
+    # PvZ 6-skill ground deathball: Chargelot + Immortal + Archon + Sentry + HT + Observer
+    our_units: { ZEALOT: 6, IMMORTAL: 2, ARCHON: 3, SENTRY: 2, HIGHTEMPLAR: 2, OBSERVER: 1 }
+    enemy_units: { ROACH: 8, HYDRALISK: 8, LURKERMP: 3, RAVAGER: 2 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
+
+  - name: pvt_colossus_stalker_disruptor_ht_vs_bio_viking_elite
+    # PvT 5-skill late-game splash: Zealot + Blink Stalker + Colossus + Disruptor + HT vs Bio/Medivac/Viking
+    our_units: { ZEALOT: 4, STALKER: 6, COLOSSUS: 2, DISRUPTOR: 2, HIGHTEMPLAR: 2 }
+    enemy_units: { MARINE: 16, MARAUDER: 6, MEDIVAC: 3, VIKINGFIGHTER: 4 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
+
+  - name: skytoss_mothership_carrier_tempest_ht_vs_corruptor_hydra_elite
+    # PvZ 5-skill late-game SkyToss: Mothership + Carrier + Tempest + HT + Archon vs Overseer + Corruptor + Hydra
+    our_units: { MOTHERSHIP: 1, CARRIER: 3, TEMPEST: 2, HIGHTEMPLAR: 2, ARCHON: 2 }
+    enemy_units: { OVERSEER: 1, CORRUPTOR: 9, HYDRALISK: 8 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
+
+  - name: pvp_cia_disruptor_prism_vs_stalker_colossus_archon_elite
+    # PvP 6-skill full-tech clash: Chargelot + Immortal + Archon + Stalker + Disruptor + Warp Prism
+    our_units: { ZEALOT: 4, IMMORTAL: 2, ARCHON: 2, STALKER: 4, DISRUPTOR: 2, WARPPRISM: 1 }
+    enemy_units: { STALKER: 8, COLOSSUS: 2, ARCHON: 2, ZEALOT: 4 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: elite
+    enemy_ai: smart
