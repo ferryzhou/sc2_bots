@@ -1090,9 +1090,10 @@ class MicroMixin:
             if (outside_ready_static and unit.type_id != UnitID.TEMPEST)
             else []
         )
-        has_long_range = (
-            bool(self.units.of_type({UnitID.TEMPEST, UnitID.COLOSSUS}).ready)
-            and self.supply_used < 180
+        has_long_range = bool(
+            self.units.of_type(
+                {UnitID.TEMPEST, UnitID.CARRIER, UnitID.COLOSSUS}
+            ).ready
         )
         if (
             (not self._commenced_attack or has_long_range)
@@ -1106,8 +1107,7 @@ class MicroMixin:
                 and s.type_id == UnitID.SPINECRAWLER
                 and s.distance_to(self.start_location) > 18.0
             ]
-            min_spines = 5 if self._commenced_attack else 3
-            extra = list(spines) if len(spines) >= min_spines else []
+            extra = list(spines) if len(spines) >= 3 else []
             extra.extend(
                 s
                 for s in self.enemy_structures

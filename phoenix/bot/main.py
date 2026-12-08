@@ -157,11 +157,11 @@ class PhoenixBot(
             and not self._enemy_has_expanded
             and not (
                 self.time >= 210.0
-                and not self._home_threat()
+                and not self._serious_home_threat()
                 and (
                     self._army_supply() >= 14.0
                     or (
-                        self._army_supply() >= 8.0
+                        self._army_supply() >= 4.0
                         and not self._enemy_proxy_aggression()
                     )
                 )

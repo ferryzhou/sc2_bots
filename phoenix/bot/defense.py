@@ -180,14 +180,9 @@ class DefenseMixin:
         targets = inv_melee + inv_workers
         anchor = targets[0].position
         reserve_wk = 1 if len(inv_workers) >= 4 else 3
-        worker_pull = (
-            len(inv_workers) + 2
-            if len(inv_workers) <= 2
-            else len(inv_workers) + 4
-        )
         need = min(
             max(0, self.workers.amount - reserve_wk),
-            worker_pull + 4 * len(inv_melee),
+            len(inv_workers) + 4 * len(inv_melee) + 4,
         )
         far_min = (
             max(
@@ -218,13 +213,7 @@ class DefenseMixin:
                     e.distance_to(probe),
                 ),
             )
-            cd = getattr(probe, "weapon_cooldown", 0.0)
-            if (
-                not isinstance(cd, (int, float))
-                or cd <= 0.0
-                or probe.distance_to(target) > 1.2
-            ):
-                probe.attack(target)
+            probe.attack(target)
             pulled_tags.add(probe.tag)
         for probe in defenders:
             if probe.tag not in pulled_tags:

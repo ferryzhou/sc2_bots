@@ -2051,11 +2051,39 @@ def test_iter64_onebase_emergency_release_after_worker_rush_hold():
         units=[make_unit(UnitID.STALKER), make_unit(UnitID.ZEALOT)],
     )
     bot._emergency = True
-    bot._last_threat_time = 180.0
-    bot._home_threat = lambda: None
+    bot._serious_home_threat = lambda: False
+    bot._enemy_proxy_aggression = lambda: False
     assert bot._should_release_emergency(4.0, 0.0) is True
-    # Still stays locked if enemy has >4 combat supply scouted
-    assert bot._should_release_emergency(4.0, 8.0) is False
+    # Still stays locked if enemy has >8 combat supply scouted
+    assert bot._should_release_emergency(4.0, 10.0) is False
+
+
+def test_iter65_two_base_robobay_vs_swarmhost_and_spine_guard():
+    """Iter 65: Unlock 2-base RoboticsBay vs SwarmHosts and keep <8-range ground out of >=3 Spines."""
+    from bot.consts import CAPITAL_AIR_COMP
+
+    th = make_unit(UnitID.NEXUS, is_ready=True)
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True)
+    sg = make_unit(UnitID.STARGATE, is_ready=True)
+    fb = make_unit(UnitID.FLEETBEACON, is_ready=True)
+    bot = make_bot(
+        time=420.0,
+        enemy_race=Race.Zerg,
+        minerals=200,
+        vespene=200,
+        townhalls=[th, th],
+        structures=[th, th, robo, sg, fb],
+        units=[make_unit(UnitID.STALKER) for _ in range(8)],
+        enemy_army_dict={UnitID.SWARMHOSTMP: [make_unit(UnitID.SWARMHOSTMP)]},
+    )
+    bot._seen_capital_air = True
+    mp = MagicMock()
+    queued = []
+    bot._queue_structure = lambda _mp, _base, uid, **kw: queued.append(uid)
+    bot._plan_primary_tech_branch(
+        mp, CAPITAL_AIR_COMP, Point2((40, 40)), True, True, True, 0, 0
+    )
+    assert UnitID.ROBOTICSBAY in queued
 
 
 if __name__ == "__main__":

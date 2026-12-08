@@ -393,8 +393,16 @@ class IntelMixin:
             s.distance_to(self.start_location) < 50.0
             for s in self.enemy_structures
         )
+        reapers = sum(
+            1
+            for u in self.enemy_units
+            if not u.is_memory
+            and u.type_id == UnitID.REAPER
+            and u.distance_to(self.start_location) < 50.0
+        )
         return (
             combat >= 3
+            or reapers >= 2
             or proxy
             or pulled_workers >= 5
             or (pulled_workers >= 3 and combat >= 1)
@@ -555,12 +563,12 @@ class IntelMixin:
         if self._won_the_hold():
             return True
         if (
-            self.time >= 195.0
+            self.time >= 210.0
             and len(self.townhalls) == 1
-            and not self._home_threat()
+            and not self._serious_home_threat()
+            and not self._enemy_proxy_aggression()
             and army_supply >= 4.0
-            and scouted_enemy <= 4.0
-            and self.time - self._last_threat_time >= 20.0
+            and scouted_enemy <= 8.0
         ):
             return True
         if (
