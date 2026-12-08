@@ -880,7 +880,42 @@ lessons:
     symptom: "Probe count stalled at 16-21 during prolonged DEFEND even with 6-9 standing combat units."
     root_cause: "defend_worker_pause halted Probe production whenever total_army<10 and workers>=14."
     safeguards:
-      - "archon/bot/allocator.py::allocate_production (only pause Probes in DEFEND when total_army<6 and workers>=18)"
+      - "archon/bot/allocator.py::allocate_production (only pause Probes in DEFEND when total_army<6 and workers>=14)"
       - "archon/tests/test_five_pillars.py::test_l076_l077_l078_sprint10_stargate_reserve_colossus_range_and_probe_recovery"
     status: codified
+
+  - id: L079
+    date: "2026-12-07"
+    source: "Sprint 10 PvT Audit (17 VoidRays trained with 0 FleetBeacon/0 Tempests vs 20 Siege Tanks + 6 Battlecruisers)"
+    layer: macro
+    symptom: "FleetBeacon never built (or built at 19:00) while 2 Stargates & 2 Robos drained every mineral/gas in Tier 1."
+    root_cause: "Tier-1 VoidRay/Immortal training ran before Tier-2a FleetBeacon reservation, and mass_siege_mech flickered off whenever long_range_siege dipped <0.16."
+    safeguards:
+      - "archon/bot/allocator.py::allocate_production (reserve FleetBeacon 300m/200g BEFORE Tier-1 once >=1 Stargate & >=8 units exist)"
+      - "archon/bot/strategy.py (trigger mass_siege_mech reliably on 3+ bases past t>=450s whenever seen_siege_tanks)"
+      - "archon/tests/test_five_pillars.py::test_l079_l080_l081_sprint11_fleetbeacon_priority_1base_sg_and_late_scout"
+    status: codified
+
+  - id: L080
+    date: "2026-12-07"
+    source: "Sprint 10 Game 5 (who 1-base proxy 8 VoidRays + 22 Batteries: 28 Stalkers spent gas at 50g so 0 Stargates built)"
+    layer: macro
+    symptom: "Stargate #1 never built on 1 base (AvgG=63) because 50g Stalker warp-ins kept gas below the 100g urgent_first_sg trigger."
+    root_cause: "urgent_first_sg required vespene>=100 even on 1 base."
+    safeguards:
+      - "archon/bot/allocator.py (trigger urgent_first_sg at vespene>=50 with max_gas_gap=100 on 1 base)"
+      - "archon/tests/test_five_pillars.py::test_l079_l080_l081_sprint11_fleetbeacon_priority_1base_sg_and_late_scout"
+    status: codified
+
+  - id: L081
+    date: "2026-12-07"
+    source: "Sprint 10 PvT Audit (P1 base_count_mae=1.32-1.56 [BAD] against 9-11 Command Center Terrans)"
+    layer: intel
+    symptom: "Scout Observer never visited enemy 5th/6th expansions past 07:00."
+    root_cause: "ScoutController._enemy_waypoints stopped at ordered[4]."
+    safeguards:
+      - "archon/bot/scout.py::_enemy_waypoints (sweep ordered[4:7] past t>=420s)"
+      - "archon/tests/test_five_pillars.py::test_l079_l080_l081_sprint11_fleetbeacon_priority_1base_sg_and_late_scout"
+    status: codified
+
 

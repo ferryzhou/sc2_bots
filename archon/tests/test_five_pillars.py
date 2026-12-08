@@ -857,6 +857,65 @@ class FivePillarTests(unittest.TestCase):
         self.assertGreaterEqual(dec.reserved_minerals, 150)
         self.assertTrue(dec.allow_workers)
 
+    def test_l079_l080_l081_sprint11_fleetbeacon_priority_1base_sg_and_late_scout(self) -> None:
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.allocator import ProductionState, allocate_production
+        from bot.scout import ScoutController
+        from bot.types import Plan, Posture
+
+        # 1. L079: FleetBeacon reserves 300m/200g BEFORE Tier-1 VoidRay training
+        state_fb = ProductionState(
+            minerals=260, vespene=160, supply_left=20,
+            idle_robos=1, idle_stargates=2, idle_gates=4,
+            total_gates=8, pending_gates=0, total_bases=4, workers=68,
+            unit_counts={UnitID.STALKER: 10, UnitID.IMMORTAL: 3, UnitID.VOIDRAY: 4},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.ROBOTICSFACILITY, UnitID.STARGATE}),
+            total_robos=2, total_stargates=2, existing_batteries=2,
+        )
+        plan_fb = Plan(
+            posture=Posture.MACRO, target_workers=70, target_bases=4, allow_expand=False,
+            composition={UnitID.TEMPEST: 0.35, UnitID.VOIDRAY: 0.25, UnitID.STALKER: 0.40},
+            target_gateways=8, target_robos=2, target_stargates=2, target_forges=2,
+            want_twilight=True, want_robo_bay=False, want_fleet_beacon=True, want_observers=1,
+            upgrades=(), attack_supply=48,
+        )
+        dec_fb = allocate_production(state_fb, plan_fb)
+        self.assertEqual(dec_fb.train_stargate, ())
+        self.assertGreaterEqual(dec_fb.reserved_minerals, 300)
+        self.assertGreaterEqual(dec_fb.reserved_vespene, 200)
+
+        # 2. L080: 1-base proxy air reserves gas for Stargate #1 at 65g instead of spending 50g on Stalker
+        state_1b = ProductionState(
+            minerals=140, vespene=65, supply_left=10,
+            idle_robos=0, idle_stargates=0, idle_gates=3,
+            total_gates=3, pending_gates=0, total_bases=1, workers=22,
+            unit_counts={UnitID.STALKER: 5},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE}),
+            total_robos=0, total_stargates=0, existing_batteries=3,
+        )
+        plan_1b = Plan(
+            posture=Posture.HOLD, target_workers=22, target_bases=1, allow_expand=False,
+            composition={UnitID.STALKER: 0.55, UnitID.VOIDRAY: 0.45},
+            target_gateways=3, target_robos=0, target_stargates=1, target_forges=0,
+            want_twilight=False, want_robo_bay=False, want_observers=0, upgrades=(),
+            attack_supply=46, freeze_gas_and_tech=False,
+        )
+        dec_1b = allocate_production(state_1b, plan_1b)
+        self.assertEqual(dec_1b.train_gateway, ())
+        self.assertGreaterEqual(dec_1b.reserved_vespene, 150)
+
+        # 3. L081: Late-game Observer waypoints include 5th & 6th expansions (6 total waypoints)
+        exps = [Point2((10 * i, 10 * i)) for i in range(1, 9)]
+        bot_late = SimpleNamespace(
+            enemy_start_locations=[exps[0]],
+            expansion_locations_list=exps,
+            game_info=SimpleNamespace(map_center=Point2((50, 50))),
+            time=500.0,
+        )
+        self.assertEqual(len(ScoutController._enemy_waypoints(bot_late)), 6)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
