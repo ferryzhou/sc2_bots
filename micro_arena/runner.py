@@ -138,15 +138,20 @@ def run_skill_group(
 
     merged: dict = {"skills": {}}
     batch_idx = 0
-
+    max_per_game = 12
+    chunked_batches: list[tuple[str, list[Scenario]]] = []
     for (engine, _our_upg, _enemy_upg), batch in batches.items():
+        for i in range(0, len(batch), max_per_game):
+            chunked_batches.append((engine, batch[i : i + max_per_game]))
+
+    for engine, batch in chunked_batches:
         if not batch:
             continue
         batch_idx += 1
         replay_arg = None
         if save_replay:
             rp = Path(save_replay)
-            replay_arg = str(rp if len(batches) == 1 else rp.with_stem(f"{rp.stem}_{batch_idx}"))
+            replay_arg = str(rp if len(chunked_batches) == 1 else rp.with_stem(f"{rp.stem}_{batch_idx}"))
 
         with tempfile.TemporaryDirectory(prefix="micro_arena_") as td:
             out_path = Path(td) / "results.json"
