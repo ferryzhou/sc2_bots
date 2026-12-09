@@ -2086,6 +2086,123 @@ def test_iter65_two_base_robobay_vs_swarmhost_and_spine_guard():
     assert UnitID.ROBOTICSBAY in queued
 
 
+def test_iter66_pylon_cap_robo_save_and_oracle_defense():
+    """Iter 66: Cap pylon overbuild, preserve Robo save window, and Oracle shreds Marauders."""
+    from sc2.ids.ability_id import AbilityId
+
+    th = make_unit(UnitID.NEXUS, is_ready=True, pos=Point2((30, 30)))
+    # 1. Oracle activates Pulsar Beam and attacks Marauders at home
+    oracle = make_unit(UnitID.ORACLE, pos=Point2((33, 30)))
+    oracle.energy = 60
+    oracle.shield_percentage = 1.0
+    oracle.has_buff = MagicMock(return_value=False)
+    marauder = make_unit(UnitID.MARAUDER, pos=Point2((36, 30)), is_flying=False)
+    marauder.can_attack_air = False
+    marauder.has_buff = MagicMock(return_value=False)
+    bot = make_bot(
+        time=230.0,
+        enemy_race=Race.Terran,
+        townhalls=[th],
+        structures=[th],
+        units=[oracle],
+        enemy_units=[marauder],
+    )
+    bot.mediator.get_air_grid = MagicMock()
+    # Frame 1: activates Pulsar Beam without overwriting it with attack() on same frame
+    bot._micro_oracles(bot.units)
+    oracle.assert_called_with(AbilityId.BEHAVIOR_PULSARBEAMON)
+    oracle.attack.assert_not_called()
+    # Frame 2: with ORACLEWEAPON buff active, attacks the Marauder
+    oracle.has_buff = MagicMock(return_value=True)
+    bot._micro_oracles(bot.units)
+    oracle.attack.assert_called_with(marauder)
+
+    # 2. Pylon 3x3 matrix fallback does not fire when supply_left >= 16
+    bot2 = make_bot(
+        time=240.0,
+        minerals=400,
+        supply_used=30,
+        supply_cap=54,
+        townhalls=[th, th],
+        structures=[th, th],
+    )
+    mp = MagicMock()
+    queued = []
+    bot2._queue_structure = lambda _mp, _base, uid, **kw: queued.append(uid)
+    bot2._plan_supply_and_pylons(mp, Point2((30, 30)), False, False, True)
+    assert UnitID.PYLON not in queued
+
+    # 3. Ready Stargate in early PvT trains an opening Oracle via _train_priority_units
+    from bot.consts import ARMY_COMP
+
+    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
+    bot3 = make_bot(
+        time=220.0,
+        enemy_race=Race.Terran,
+        minerals=200,
+        vespene=175,
+        supply_used=27,
+        supply_cap=38,
+        townhalls=[th, th],
+        structures=[th, th, sg],
+    )
+    bot3._train_priority_units(ARMY_COMP)
+    sg.train.assert_called_once_with(UnitID.ORACLE)
+
+
+def test_warp_prism_picks_up_locked_on_immortal():
+    """Warp Prism immediately loads a Cyclone-locked Immortal to cancel Lock-On."""
+    from sc2.ids.ability_id import AbilityId
+    from sc2.ids.buff_id import BuffId
+
+    prism = make_unit(UnitID.WARPPRISM, pos=Point2((50, 50)), is_flying=True)
+    prism.cargo_left = 8
+    prism.cargo_used = 0
+    prism.passengers = set()
+    prism.has_buff = MagicMock(return_value=False)
+    imm = make_unit(UnitID.IMMORTAL, pos=Point2((54, 50)), is_flying=False)
+    imm.cargo_size = 4
+    imm.has_buff = MagicMock(side_effect=lambda b: b == BuffId.LOCKON)
+    imm.weapon_cooldown = 0
+    cyc = make_unit(UnitID.CYCLONE, pos=Point2((64, 50)), is_flying=False)
+    cyc.can_attack_air = True
+    cyc.air_range = 7.0
+    bot = make_bot(
+        time=400.0,
+        enemy_race=Race.Terran,
+        units=[prism, imm],
+        enemy_units=[cyc],
+    )
+    bot.mediator.get_air_grid = None
+    bot._micro_warp_prisms(FakeUnits([imm]))
+    prism.assert_called_once_with(AbilityId.LOAD_WARPPRISM, imm)
+
+
+def test_phoenix_flees_viking_instead_of_engaging():
+    """Phoenix must kite away from nearby Vikings instead of flying into Viking range."""
+    from ares.behaviors.combat import CombatManeuver
+    from ares.behaviors.combat.individual import PathUnitToTarget
+
+    phx = make_unit(UnitID.PHOENIX, pos=Point2((50, 50)), is_flying=True)
+    phx.energy = 20
+    vik = make_unit(UnitID.VIKINGFIGHTER, pos=Point2((58, 50)), is_flying=True)
+    vik.can_attack_air = True
+    vik.air_range = 9.0
+    bot = make_bot(
+        time=500.0,
+        enemy_race=Race.Terran,
+        units=[phx],
+        enemy_units=[vik],
+    )
+    added = []
+    maneuver = MagicMock()
+    maneuver.add = added.append
+    bot._maneuver_phoenix(phx, vik, FakeUnits([vik]), False, None, maneuver)
+    assert len(added) == 1
+    assert isinstance(added[0], PathUnitToTarget)
+    assert added[0].target.x < phx.position.x
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

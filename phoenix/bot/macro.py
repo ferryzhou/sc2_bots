@@ -105,7 +105,10 @@ class MacroMixin:
         ) and (emerg_air >= emerg_armored or emerg_stalkers < 8):
             return ARMY_COMP
         if self.structures(UnitID.ROBOTICSFACILITY).ready and (
-            emerg_armored >= 6.0 or enemy_cannons_near_home
+            emerg_armored >= 6.0
+            or enemy_marauders >= 1
+            or getattr(self.mediator, "get_enemy_marauder_rush", False)
+            or enemy_cannons_near_home
         ):
             return IMMORTAL_COMP
         if (
@@ -160,7 +163,6 @@ class MacroMixin:
             (self.time >= 180.0 and gates_total >= 4 and emerg_army_supply >= 8.0)
             or (
                 early_marauder_threat
-                and emerg_army_supply >= 2.0
                 and self.vespene >= 100
             )
             or (
@@ -196,17 +198,19 @@ class MacroMixin:
         has_any_3x3: bool,
     ) -> None:
         """Add AutoSupply, extra midgame supply buffer Pylons, and 3x3 matrix Pylons."""
-        macro_plan.add(AutoSupply(base_location=prod_base))
         pend_pylons = self.already_pending(UnitID.PYLON) + (
             1 if self.not_started_but_in_building_tracker(UnitID.PYLON) else 0
         )
+        eff_supply_left = self.supply_left + 15 * self.already_pending(UnitID.NEXUS)
+        if eff_supply_left < 10 and pend_pylons == 0:
+            macro_plan.add(AutoSupply(base_location=prod_base))
         if (
             self.supply_cap < 200
             and self.supply_used >= 44
             and self.minerals >= 100
         ):
             bay_bonus = (
-                4
+                2
                 if (
                     self.structure_present_or_pending(UnitID.ROBOTICSBAY)
                     or self.structure_present_or_pending(UnitID.FLEETBEACON)
@@ -214,9 +218,9 @@ class MacroMixin:
                 else 0
             )
             supply_buf = min(
-                14,
-                4
-                + 2 * len(self.townhalls.ready)
+                8,
+                3
+                + len(self.townhalls.ready)
                 + bay_bonus,
             )
             if self.supply_left < supply_buf and pend_pylons == 0:
@@ -229,7 +233,7 @@ class MacroMixin:
                     macro_plan, pylon_base, UnitID.PYLON, production=False
                 )
         if pend_pylons == 0 and (
-            (self.minerals >= 350 and not has_prod_3x3)
+            (self.minerals >= 350 and not has_prod_3x3 and self.supply_left < 16)
             or (need_urgent_3x3 and self.minerals >= 100 and not has_any_3x3)
         ):
             self._queue_structure(
@@ -265,6 +269,28 @@ class MacroMixin:
             if hold_cyber_m:
                 reserve_m = max(reserve_m, 150)
         if need_detection_robo:
+            self._queue_structure(
+                macro_plan,
+                prod_base,
+                UnitID.ROBOTICSFACILITY,
+                to_count=1,
+                production=has_prod_3x3,
+            )
+            reserve_m, reserve_g = max(reserve_m, 175), max(reserve_g, 100)
+        # Rush RoboticsFacility -> Chrono-Boosted Immortals on Marauder rush
+        enemy_marauders = len(
+            self.mediator.get_enemy_army_dict[UnitID.MARAUDER]
+        )
+        if (
+            self.enemy_race == Race.Terran
+            and self.time < 300.0
+            and (
+                getattr(self.mediator, "get_enemy_marauder_rush", False)
+                or enemy_marauders >= 1
+            )
+            and self.structures(UnitID.CYBERNETICSCORE).ready
+            and not self.structure_present_or_pending(UnitID.ROBOTICSFACILITY)
+        ):
             self._queue_structure(
                 macro_plan,
                 prod_base,
@@ -380,11 +406,42 @@ class MacroMixin:
             )
 
         free_m, free_g = self.minerals - reserve_m, self.vespene - reserve_g
+        gw_comp = self._strip_non_gateway_comp(comp)
         if (reserve_m == 0 and reserve_g == 0) or (free_m >= 125 and free_g >= 50):
-            macro_plan.add(SpawnController(comp))
-        elif free_m >= 250 and UnitID.ZEALOT in comp:
+            macro_plan.add(SpawnController(gw_comp))
+        elif free_m >= 100 and UnitID.ZEALOT in gw_comp:
             macro_plan.add(SpawnController(ZEALOT_DUMP_COMP))
         return free_m, free_g
+
+    def _queue_front_shield_battery(
+        self, macro_plan: MacroPlan, want_count: int
+    ) -> None:
+        """Queue a Shield Battery at the front-most ready Nexus without extra Pylons."""
+        if (
+            not self.townhalls.ready
+            or self.already_pending(UnitID.SHIELDBATTERY)
+            or self.not_started_but_in_building_tracker(UnitID.SHIELDBATTERY)
+        ):
+            return
+        front_th = min(
+            self.townhalls.ready,
+            key=lambda th: th.distance_to(self.game_info.map_center),
+        )
+        if (
+            self.structures(UnitID.SHIELDBATTERY)
+            .closer_than(14.0, front_th)
+            .amount
+            < want_count
+        ):
+            self._queue_structure(
+                macro_plan,
+                front_th.position,
+                UnitID.SHIELDBATTERY,
+                closest_to=front_th.position.towards(
+                    self.game_info.map_center, 5.0
+                ),
+                production=False,
+            )
 
     def _plan_emergency_macro(
         self,
@@ -434,6 +491,11 @@ class MacroMixin:
                 bool(self._home_threat())
                 and emerg_army_supply < 8.0
                 and self.workers.amount >= 16
+            )
+            or (
+                reserve_m >= 150
+                and self.minerals < reserve_m
+                and self.workers.amount >= 20
             )
         )
         if not pause_probes:
@@ -497,13 +559,12 @@ class MacroMixin:
             and not early_gate_priority
             and (not self._home_threat() or self.structures(UnitID.SHIELDBATTERY).amount < 2)
         ):
-            macro_plan.add(
-                ProtossStaticDefence(
-                    pylons_per_base=1,
-                    photon_cannons_per_base=0,
-                    shield_batteries_per_base=2 if len(self.townhalls.ready) <= 1 else 1,
-                )
+            marauder_def = self.enemy_race == Race.Terran and (
+                getattr(self.mediator, "get_enemy_marauder_rush", False)
+                or len(self.mediator.get_enemy_army_dict[UnitID.MARAUDER]) >= 1
             )
+            want_bats = 2 if (len(self.townhalls.ready) <= 1 or marauder_def) else 1
+            self._queue_front_shield_battery(macro_plan, want_bats)
 
     def _desired_worker_target(
         self, army_supply: float, two_base_hold: bool
@@ -514,15 +575,31 @@ class MacroMixin:
                 return 28
             if army_supply < 26.0:
                 return 34
-            return 38
+            return (
+                44
+                if (self.time >= 330.0 and not self._serious_home_threat())
+                else 38
+            )
         bonus = 6 if (len(self.townhalls) >= 3 and self.time >= 420.0) else 0
         return min(80, 22 * len(self.townhalls) + bonus)
 
     def _plan_workers_and_expansions(
-        self, macro_plan: MacroPlan, army_supply: float, two_base_hold: bool
+        self,
+        macro_plan: MacroPlan,
+        army_supply: float,
+        two_base_hold: bool,
+        reserve_m: int = 0,
     ) -> tuple[int, bool]:
         """Queue Probes and natural/3rd/4th expansions, returning `(desired_bases, need_expand)`."""
-        if not (self._serious_home_threat() and self.supply_workers >= 36):
+        saving_for_tech_unit = (
+            reserve_m >= 150
+            and self.minerals < reserve_m
+            and self.workers.amount >= 20
+        )
+        if not (
+            (self._serious_home_threat() and self.supply_workers >= 36)
+            or saving_for_tech_unit
+        ):
             macro_plan.add(
                 BuildWorkers(
                     to_count=self._desired_worker_target(
@@ -532,11 +609,31 @@ class MacroMixin:
             )
 
         desired_bases = self._desired_bases(army_supply)
-        need_expand = (
-            not self._all_in_read
-            and not self._emergency
-            and not (self.time < 300.0 and self._enemy_proxy_aggression())
+        rebuild_nat = (
+            len(self.townhalls) < 2
+            and self.time >= 300.0
+            and army_supply >= 14.0
             and not self._serious_home_threat()
+        )
+        minor_poke_only = (
+            len(self.townhalls) == 2
+            and self.time >= 315.0
+            and army_supply >= 14.0
+            and self._effective_threat_supply(
+                self._home_threat_units(include_workers=False)
+            )
+            < 12.0
+        )
+        need_expand = (
+            (
+                rebuild_nat
+                or (
+                    not self._all_in_read
+                    and not self._emergency
+                    and not (self.time < 300.0 and self._enemy_proxy_aggression())
+                    and (not self._serious_home_threat() or minor_poke_only)
+                )
+            )
             and len(self.townhalls) < desired_bases
             and not self.already_pending(UnitID.NEXUS)
         )
@@ -562,6 +659,7 @@ class MacroMixin:
         pend_sgs = self.already_pending(UnitID.STARGATE)
         target_sgs = 3 if (len(self.townhalls) >= 4 and self.vespene >= 250) else 2
         anti_siege_tp = self._want_anti_siege_tempests()
+        banshees = len(self.mediator.get_enemy_army_dict[UnitID.BANSHEE])
         if want_robo and not self.structures(UnitID.ROBOTICSFACILITY):
             self._queue_structure(
                 macro_plan,
@@ -575,10 +673,7 @@ class MacroMixin:
         elif (
             UnitID.VOIDRAY in comp
             or anti_siege_tp
-            or (
-                len(self.mediator.get_enemy_army_dict[UnitID.BANSHEE]) >= 2
-                and len(self.townhalls) >= 2
-            )
+            or (banshees >= 1 and len(self.townhalls) >= 2)
         ) and self._can_queue_unique(UnitID.STARGATE):
             self._queue_structure(
                 macro_plan,
@@ -643,6 +738,10 @@ class MacroMixin:
                     and self.structure_present_or_pending(UnitID.STARGATE)
                     and self._enemy_armored_light_supply()[1] >= 10.0
                 )
+                or (
+                    self.enemy_race == Race.Terran and len(self.townhalls) >= 3
+                    and self._unit_total(UnitID.IMMORTAL) >= 2 and self._enemy_air_supply() < 20.0
+                )
             )
             and self.structures(UnitID.ROBOTICSFACILITY).ready
             and not self.structures(UnitID.ROBOTICSBAY)
@@ -660,6 +759,7 @@ class MacroMixin:
             UnitID.COLOSSUS in comp
             and can_pause
             and self.structures(UnitID.ROBOTICSBAY).ready.idle
+            and self._unit_total(UnitID.COLOSSUS) >= 1
             and self._upgrade_needed(UpgradeId.EXTENDEDTHERMALLANCE)
             and self.vespene >= 100
         ):
@@ -679,15 +779,13 @@ class MacroMixin:
         reserve_g: int,
     ) -> tuple[int, int]:
         """Queue TwilightCouncil -> 2nd/3rd RoboticsFacility -> TemplarArchives."""
+        twi_ready = (self.time >= 205.0 and len(self.townhalls.ready) >= 2) or (
+            self.enemy_race == Race.Terran and self.time >= 175.0 and len(self.townhalls) >= 2
+        )
         if (
-            not need_expand
-            and self.time >= 205.0
-            and len(self.townhalls.ready) >= 2
-            and bool(self.structures(UnitID.ROBOTICSFACILITY))
+            not need_expand and twi_ready and bool(self.structures(UnitID.ROBOTICSFACILITY))
             and self._can_queue_unique(UnitID.TWILIGHTCOUNCIL)
-            and not self._serious_home_threat()
-            and army_supply >= 6.0
-            and self.vespene >= 75
+            and not self._serious_home_threat() and army_supply >= 6.0 and self.vespene >= 75
         ):
             self._queue_structure(
                 macro_plan,
@@ -715,6 +813,11 @@ class MacroMixin:
             and self.supply_workers >= 44
             and (self.time >= 360.0 or len(self.townhalls) >= 3)
             and (army_supply >= 28.0 or self.vespene >= 450)
+        ) or (
+            self.enemy_race == Race.Terran
+            and len(self.townhalls) >= 3
+            and bool(self.structures(UnitID.ROBOTICSBAY))
+            and self.supply_workers >= 36
         ):
             target_robos = 2
         if (
@@ -729,6 +832,10 @@ class MacroMixin:
         if (
             not need_expand
             and want_multi_robo
+            and not (
+                len(self.mediator.get_enemy_army_dict[UnitID.BANSHEE]) >= 1
+                and not self.structures(UnitID.STARGATE)
+            )
             and robos_now >= 1
             and not self.structures(UnitID.ROBOTICSFACILITY).ready.idle
             and robos_now + pend_robos < target_robos
@@ -766,7 +873,7 @@ class MacroMixin:
             and len(self.townhalls.ready) >= (2 if enemy_mutas >= 5 else 3)
             and army_supply >= (16.0 if gas_float_ta else (18.0 if enemy_mutas >= 5 else 26.0))
             and (robos_now + pend_robos >= 2 or urgent_archon or gas_float_ta or has_sh)
-            and (urgent_archon or gas_float_ta or has_sh or not self.structures(UnitID.ROBOTICSBAY) or self._unit_total(UnitID.COLOSSUS) >= 1)
+            and (urgent_archon or has_sh or not self.structures(UnitID.ROBOTICSBAY) or self._unit_total(UnitID.COLOSSUS) >= 2)
             and bool(self.structures(UnitID.TWILIGHTCOUNCIL).ready)
             and self._can_queue_unique(UnitID.TEMPLARARCHIVE)
             and (not self._serious_home_threat() or enemy_mutas >= 5)
@@ -796,9 +903,9 @@ class MacroMixin:
     ) -> tuple[int, int]:
         """Coordinate expansion reservation, tech structures, and Twilight/Forge reserves."""
         can_pause = not self._serious_home_threat() or army_supply >= 20.0
-        robo_t = 165.0
+        robo_t = 115.0 if self.enemy_race == Race.Terran else 165.0
         macro_robo_ready = (
-            len(self.townhalls) >= 2
+            (len(self.townhalls) >= 2 or (self.enemy_race == Race.Terran and self.time >= 115.0))
             and self.time >= robo_t
             and self.supply_workers >= 20
             and self.vespene >= 100
@@ -986,24 +1093,27 @@ class MacroMixin:
                 )
         return reserve_m, free_m, free_g
 
-    def _build_gateway_spawn_comp(
-        self, comp: dict[UnitID, dict], obs_m: int, robo_u_m: int, free_g: int
-    ) -> dict[UnitID, dict]:
-        """Strip Robo/Stargate entries and inject HighTemplar share for Archons."""
+    @staticmethod
+    def _strip_non_gateway_comp(comp: dict[UnitID, dict]) -> dict[UnitID, dict]:
+        """Strip Robo/Stargate entries so SpawnController never stalls Gateways."""
         gw_only = {
             k: v
             for k, v in comp.items()
             if k not in (UnitID.IMMORTAL, UnitID.COLOSSUS, UnitID.VOIDRAY)
         }
         gw_sum = sum(v["proportion"] for v in gw_only.values())
-        spawn_comp = (
-            {
+        if gw_only and gw_sum > 0:
+            return {
                 k: {"proportion": v["proportion"] / gw_sum, "priority": v["priority"]}
                 for k, v in gw_only.items()
             }
-            if (gw_only and gw_sum > 0)
-            else dict(comp)
-        )
+        return dict(comp)
+
+    def _build_gateway_spawn_comp(
+        self, comp: dict[UnitID, dict], obs_m: int, robo_u_m: int, free_g: int
+    ) -> dict[UnitID, dict]:
+        """Strip Robo/Stargate entries and inject HighTemplar share for Archons."""
+        spawn_comp = self._strip_non_gateway_comp(comp)
         enemy_dict = self.mediator.get_enemy_army_dict
         arm_g, light_g = self._enemy_armored_light_supply()
         heavy_arm_no_bio = (
@@ -1145,28 +1255,8 @@ class MacroMixin:
             and len(self.townhalls.ready) >= 2
             and total_gates >= 4
             and free_m >= 100
-            and not self.already_pending(UnitID.SHIELDBATTERY)
-            and not self.not_started_but_in_building_tracker(UnitID.SHIELDBATTERY)
         ):
-            front_th = min(
-                self.townhalls.ready,
-                key=lambda th: th.distance_to(self.game_info.map_center),
-            )
-            if (
-                self.structures(UnitID.SHIELDBATTERY)
-                .closer_than(14.0, front_th)
-                .amount
-                < 2
-            ):
-                self._queue_structure(
-                    macro_plan,
-                    front_th.position,
-                    UnitID.SHIELDBATTERY,
-                    closest_to=front_th.position.towards(
-                        self.game_info.map_center, 5.0
-                    ),
-                    production=False,
-                )
+            self._queue_front_shield_battery(macro_plan, 2)
 
         early_gate_priority = (
             bool(self.structures(UnitID.GATEWAY).ready.idle)
@@ -1214,19 +1304,28 @@ class MacroMixin:
             if self.structures(UnitID.SHIELDBATTERY).amount < len(self.townhalls) + 1
             else 0
         )
+        need_first_pvt_bat = (
+            self.enemy_race == Race.Terran
+            and len(self.townhalls.ready) >= 2
+            and self.structures(UnitID.CYBERNETICSCORE).ready
+            and self.structures(UnitID.SHIELDBATTERY).amount == 0
+        )
         if (
-            not early_gate_priority
+            (not early_gate_priority or need_first_pvt_bat)
             and free_m >= (150 if want_base_cannon else 100)
-            and (not self._home_threat() or want_base_cannon)
+            and (not self._home_threat() or want_base_cannon or need_first_pvt_bat)
             and (cannons_per_base > 0 or bat_per_base > 0)
         ):
-            macro_plan.add(
-                ProtossStaticDefence(
-                    pylons_per_base=1,
-                    photon_cannons_per_base=cannons_per_base,
-                    shield_batteries_per_base=bat_per_base,
+            if want_base_cannon or len(self.townhalls.ready) >= 3:
+                macro_plan.add(
+                    ProtossStaticDefence(
+                        pylons_per_base=1,
+                        photon_cannons_per_base=cannons_per_base,
+                        shield_batteries_per_base=bat_per_base,
+                    )
                 )
-            )
+            elif bat_per_base > 0:
+                self._queue_front_shield_battery(macro_plan, 1)
         if (
             not self._all_in_read
             and not self._emergency
@@ -1329,7 +1428,7 @@ class MacroMixin:
         army_supply = self._army_supply()
         two_base_hold = self._unexpanded_two_base_hold
         desired_bases, need_expand = self._plan_workers_and_expansions(
-            macro_plan, army_supply, two_base_hold
+            macro_plan, army_supply, two_base_hold, reserve_m
         )
         reserve_m, reserve_g = self._plan_tech_progression(
             macro_plan,
@@ -1377,6 +1476,40 @@ class MacroMixin:
             free_m,
         )
 
+    def _expand_save_flags(self, army_supply: float) -> tuple[bool, bool]:
+        """Return `(saving_for_expand, nat_expand_ready)` for completed macro."""
+        minor_poke = (
+            len(self.townhalls) == 2
+            and self.time >= 315.0
+            and army_supply >= 14.0
+            and self._effective_threat_supply(
+                self._home_threat_units(include_workers=False)
+            )
+            < 12.0
+        )
+        nat_ready = (
+            len(self.townhalls) == 1
+            and self.enemy_race == Race.Terran
+            and (
+                self._enemy_has_expanded
+                or (bool(self.structures(UnitID.ROBOTICSFACILITY)) and army_supply >= 6.0)
+            )
+        )
+        floor = 0.0 if (nat_ready and self._enemy_has_expanded) else (
+            6.0 if nat_ready else (14.0 if (len(self.townhalls) == 2 and self.time >= 315.0) else 16.0)
+        )
+        min_floor = 0 if (nat_ready and self._enemy_has_expanded) else (100 if nat_ready else 250)
+        saving = (
+            not self._emergency
+            and not self._all_in_read
+            and (not self._serious_home_threat() or minor_poke)
+            and army_supply >= floor
+            and len(self.townhalls) < min(5, self._desired_bases(army_supply))
+            and not self.already_pending(UnitID.NEXUS)
+            and min_floor <= self.minerals < 675
+        )
+        return saving, nat_ready
+
     def _build_completed_macro_plan(
         self,
         macro_plan: MacroPlan,
@@ -1408,26 +1541,9 @@ class MacroMixin:
         self._plan_supply_and_pylons(
             macro_plan, prod_base, need_urgent_3x3, has_prod_3x3, has_any_3x3
         )
-        saving_for_expand = (
-            not self._emergency
-            and not self._all_in_read
-            and not self._serious_home_threat()
-            and army_supply >= 14.0
-            and len(self.townhalls) < min(3, self._desired_bases(army_supply))
-            and not self.already_pending(UnitID.NEXUS)
-            and 225 <= self.minerals < 675
-        )
+        saving_for_expand, nat_expand_ready = self._expand_save_flags(army_supply)
         saving_for_fleet_beacon = (
-            (
-                self._seen_capital_air
-                or (
-                    self._want_anti_siege_tempests()
-                    and (
-                        len(self.mediator.get_enemy_army_dict[UnitID.BANSHEE]) < 2
-                        or self._unit_total(UnitID.PHOENIX) >= 2
-                    )
-                )
-            )
+            (self._seen_capital_air or self._want_anti_siege_tempests())
             and bool(self.structures(UnitID.STARGATE).ready)
             and len(self.townhalls) >= 2
             and not self.structure_present_or_pending(UnitID.FLEETBEACON)
@@ -1444,6 +1560,11 @@ class MacroMixin:
         reserve_m, reserve_g = max(obs_m, robo_u_m, sg_u_m), max(
             obs_g, robo_u_g, sg_u_g
         )
+        if saving_for_expand and (
+            nat_expand_ready
+            or (len(self.townhalls) == 2 and not self._home_threat())
+        ):
+            reserve_m = max(reserve_m, 400)
         hold_cyber_m, reserve_m, reserve_g = self._plan_urgent_core_structures(
             macro_plan,
             prod_base,

@@ -31,6 +31,7 @@ from bot.helpers import BotHelpersMixin
 from bot.intel import IntelMixin
 from bot.macro import MacroMixin
 from bot.micro import MicroMixin
+from bot.prism import PrismMixin
 from bot.production import ProductionMixin
 from bot.strategy import StrategyMixin
 from bot.tuning import Tuner
@@ -43,6 +44,7 @@ class PhoenixBot(
     ProductionMixin,
     MacroMixin,
     DefenseMixin,
+    PrismMixin,
     MicroMixin,
     AresBot,
 ):
@@ -54,6 +56,8 @@ class PhoenixBot(
         self._commenced_attack: bool = False
         self._emergency: bool = False
         self._defense_opening: bool = False
+        self._emergency_released_until: float = 0.0
+        self._runby_tags: set[int] = set()
         self._switched_to_defense: bool = False
         self._posthold_logged: bool = False
         self._need_detection: bool = False
@@ -152,7 +156,8 @@ class PhoenixBot(
         self._midgame_nat_rescout()
         self._all_in_read: bool = self._enemy_all_in
         self._defense_opening = (
-            self.build_order_runner.chosen_opening == "OneBaseDefense"
+            self.build_order_runner.chosen_opening
+            in ("OneBaseDefense", "OneBaseOracleDefense")
             and self.time < 450.0
             and not self._enemy_has_expanded
             and not (
@@ -184,6 +189,14 @@ class PhoenixBot(
 
         self._micro_high_templars(all_forces)
         self._micro_sentries(all_forces)
+        self._micro_oracles(all_forces)
+        self._micro_warp_prisms(all_forces)
+        forces = all_forces.filter(
+            lambda u: u.type_id
+            not in (UnitID.ORACLE, UnitID.WARPPRISM, UnitID.WARPPRISMPHASING)
+        )
+        forces = self._dispatch_chargelot_runby(forces)
+        forces_supply = self.get_total_supply(forces)
         if threat := self._home_threat():
             handled, forces, forces_supply = self._defend_home_threat(
                 threat, all_forces, forces, forces_supply

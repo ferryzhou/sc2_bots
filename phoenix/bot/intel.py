@@ -61,11 +61,17 @@ class IntelMixin:
     """Enemy intelligence, threat assessment, and emergency/hold posture."""
 
     def _update_enemy_expanded(self) -> None:
-        """Latch `_enemy_has_expanded` only on genuine expansions, ignoring
-        proxy cheese townhalls placed near our own base."""
-        if self._enemy_has_expanded or not self.mediator.get_enemy_expanded:
+        """Latch `_enemy_has_expanded` on natural or in-base 2nd townhall, ignoring proxies."""
+        if self._enemy_has_expanded:
             return
         enemy_ths = self.enemy_structures.of_type(TOWNHALL_TYPES)
+        if len(enemy_ths) >= 2 and not any(
+            th.distance_to(self.start_location) < 45.0 for th in enemy_ths
+        ):
+            self._enemy_has_expanded = True
+            return
+        if not self.mediator.get_enemy_expanded:
+            return
         if any(th.distance_to(self.start_location) < 45.0 for th in enemy_ths):
             enemy_main = self.enemy_start_locations[0]
             real_expansions = [
@@ -93,6 +99,10 @@ class IntelMixin:
             and u.type_id in WORKER_TYPES
             and u.distance_to(self.start_location) < 35.0
         )
+        rax = self.enemy_structures.of_type(
+            {UnitID.BARRACKS, UnitID.BARRACKSFLYING}
+        ).amount
+        rax_techlabs = self.enemy_structures(UnitID.BARRACKSTECHLAB).amount
         if (
             gates >= 3
             or (gates >= ONE_BASE_MIN_GATES and p_gas == 0 and self.time < 150.0)
@@ -101,6 +111,7 @@ class IntelMixin:
                 and p_gas >= ONE_BASE_MIN_GAS
                 and self.time >= 150.0
             )
+            or (rax >= 2 and rax_techlabs >= 1 and self.time < 165.0)
             or (self.time < 210.0 and enemy_rush_workers >= 4)
         ):
             return True
@@ -129,17 +140,19 @@ class IntelMixin:
         if (
             self._switched_to_defense
             or self.build_order_runner.build_completed
-            or self.build_order_runner.chosen_opening == "OneBaseDefense"
+            or self.build_order_runner.chosen_opening
+            in ("OneBaseDefense", "OneBaseOracleDefense")
             or self.time > DEFENSE_SWITCH_UNTIL
         ):
             return
         proxy = self._enemy_proxy_aggression()
         if self._enemy_committed_one_base() or proxy:
-            self.build_order_runner.switch_opening("OneBaseDefense")
+            target_opening = "OneBaseDefense"
+            self.build_order_runner.switch_opening(target_opening)
             self._switched_to_defense = True
             reason = "proxy all-in" if proxy else "committed one-base all-in"
             logger.warning(
-                f"{self.time_formatted} SCOUT SWITCH -> OneBaseDefense ({reason})"
+                f"{self.time_formatted} SCOUT SWITCH -> {target_opening} ({reason})"
             )
 
     def _update_detection(self) -> None:
@@ -499,6 +512,7 @@ class IntelMixin:
                 self._posthold_logged
                 and (len(self.townhalls) >= 2 or self._army_supply() >= 16.0)
             )
+            or (self.time >= 360.0 and not proxy_contain)
             or (
                 self.time >= 270.0
                 and self._army_supply() >= 14.0
@@ -522,7 +536,7 @@ class IntelMixin:
 
     def _won_the_hold(self) -> bool:
         """True once an early/1-base all-in is weathered and our army dominates."""
-        if self.time < 390.0:
+        if self.time < 330.0:
             return False
         own = self._army_supply()
         own_val = sum(
@@ -543,14 +557,14 @@ class IntelMixin:
                     enemy_val += val.minerals + val.vespene
         if self.time < 420.0:
             return (
-                own >= 24.0
+                own >= 20.0
                 and (
-                    own >= 2.0 * max(enemy, 1.0)
-                    or own_val >= 2.0 * max(enemy_val, 1.0)
+                    own >= 1.5 * max(enemy, 1.0)
+                    or own_val >= 1.5 * max(enemy_val, 1.0)
                 )
                 and not self._home_threat()
             )
-        ratio = 1.65 if static_home >= 6.0 else 1.5
+        ratio = 1.65 if static_home >= 6.0 else 1.35
         return own >= 18.0 and (
             own >= ratio * max(enemy, 1.0)
             or own_val >= ratio * max(enemy_val, 1.0)
@@ -572,10 +586,26 @@ class IntelMixin:
         ):
             return True
         if (
+            self.time >= 225.0
+            and army_supply >= 10.0
+            and army_supply >= 1.35 * max(scouted_enemy, 1.0)
+            and not self._serious_home_threat()
+        ):
+            return True
+        if (
+            self.time >= 270.0
+            and len(self.townhalls.ready) >= 2
+            and army_supply >= 8.0
+            and army_supply >= 1.35 * max(scouted_enemy, 1.0)
+            and not self._serious_home_threat()
+        ):
+            return True
+        if (
             self.time >= 300.0
             and len(self.townhalls.ready) >= 2
             and army_supply >= 16.0
-            and army_supply >= 1.8 * max(scouted_enemy, 1.0)
+            and army_supply
+            >= (1.35 if self.time >= 330.0 else 1.6) * max(scouted_enemy, 1.0)
             and (
                 not self._home_threat()
                 or (
@@ -595,9 +625,28 @@ class IntelMixin:
 
     def _update_emergency(self) -> None:
         """Manage rush/all-in emergency lockdown and release."""
+        if (
+            self.enemy_race == Race.Terran
+            and not self.build_order_runner.build_completed
+            and self.time < 105.0
+            and len(self.townhalls) == 1
+            and self._enemy_has_expanded
+            and bool(self.structures(UnitID.CYBERNETICSCORE))
+        ):
+            self.build_order_runner.set_build_completed()
         early_rush = (
             self._intel_rush() or self._early_aggression_seen()
         ) and self.time < EARLY_THREAT_UNTIL
+        if (
+            early_rush
+            and self.enemy_race == Race.Terran
+            and not self.build_order_runner.build_completed
+            and self.time < 165.0
+            and len(self.townhalls) == 1
+            and not self._enemy_proxy_aggression()
+            and not self._serious_home_threat()
+        ):
+            early_rush = False
         army_supply = self._army_supply()
         scouted_enemy = (
             sum(
@@ -610,12 +659,26 @@ class IntelMixin:
         )
         if self._should_release_emergency(army_supply, scouted_enemy):
             self._all_in_read = False
+            self._emergency_released_until = max(
+                getattr(self, "_emergency_released_until", 0.0),
+                self.time + 45.0,
+            )
             if self._emergency:
                 self._emergency = False
                 logger.warning(
                     f"{self.time_formatted} POST-HOLD: lockdown released "
                     f"(clearly ahead) - resuming full macro"
                 )
+            return
+        in_release_grace = (
+            self.time < getattr(self, "_emergency_released_until", 0.0)
+            and (
+                not self._serious_home_threat()
+                or army_supply >= 1.2 * max(scouted_enemy, 1.0)
+            )
+        )
+        if in_release_grace:
+            self._all_in_read = False
             return
         if early_rush or self._all_in_read:
             self._last_threat_time = self.time

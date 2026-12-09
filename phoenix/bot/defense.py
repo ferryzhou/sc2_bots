@@ -383,7 +383,7 @@ class DefenseMixin:
             9.0
             if near_det
             else (
-                8.0
+                5.5
                 if any(target_unit.distance_to(u) < 12.0 for u in aa_threats)
                 else 2.5
             )
@@ -616,8 +616,8 @@ class DefenseMixin:
             and (
                 (
                     self._commenced_attack
-                    and forces_supply >= 32.0
-                    and local_home_supply <= max(10.0, 0.35 * forces_supply)
+                    and forces_supply >= 20.0
+                    and local_home_supply <= max(8.0, 0.35 * forces_supply)
                 )
                 or large_army_override
             )
@@ -632,12 +632,12 @@ class DefenseMixin:
                 u.distance_to(threat),
             ),
         )
-        def_need = max(8.0, 2.0 * local_home_supply)
+        def_need = max(6.0, 2.0 * local_home_supply)
         def_tags: set[int] = set()
         def_supply = 0.0
         for u in candidates:
             u_sup = self.calculate_supply_cost(u.type_id)
-            if def_supply < def_need and forces_supply - (def_supply + u_sup) >= 22.0:
+            if def_supply < def_need and forces_supply - (def_supply + u_sup) >= 14.0:
                 def_tags.add(u.tag)
                 def_supply += u_sup
         defenders = forces.filter(lambda u: u.tag in def_tags)
@@ -839,6 +839,22 @@ class DefenseMixin:
             else 0.0
         )
         ratio_gate = 1.5 if self._emergency else 1.35
+        # When severely outnumbered early at home, hold under a ready Shield Battery
+        # (or ramp top) instead of feeding 1-2 Stalkers 1-by-1 before Immortal #1 pops.
+        if (
+            forces_supply < 10.0
+            and local_enemy_supply >= 4.0
+            and forces_supply < 0.85 * local_enemy_supply
+            and not air_harassing
+        ):
+            near_bats = [
+                b
+                for b in self.structures(UnitID.SHIELDBATTERY).ready
+                if b.energy >= 15
+                and any(b.distance_to(th) < 16.0 for th in self.townhalls)
+            ]
+            if near_bats:
+                return min(near_bats, key=lambda b: b.distance_to(threat)).position
         if (
             shelling
             or air_harassing

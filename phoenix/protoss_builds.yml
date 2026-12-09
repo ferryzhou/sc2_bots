@@ -43,7 +43,7 @@ BuildChoices:
     Terran:
         BotName: TerranRace
         Cycle:
-            - SafeExpandTerran
+            - TwoGateRoboTerran
 
     Zerg:
         BotName: ZergRace
@@ -69,8 +69,90 @@ Builds:
             - 27 expand
             - 27 gas
 
+    # PvT Oracle opening: 20 Nexus + Stalker (stops Reaper) + fast Stargate Oracle.
+    # Oracle shreds early Marauder pushes (cannot shoot up), harasses SCVs,
+    # reveals Cloaked Banshees, and leaves a Stargate ready for Phoenix/Tempest.
+    OracleExpandTerran:
+        ConstantWorkerProductionTill: 44
+        OpeningBuildOrder:
+            - 14 pylon @ ramp
+            - 15 gateway @ ramp
+            - 15 worker_scout
+            - 16 gas
+            - 19 core @ ramp
+            - 20 expand
+            - 21 pylon
+            - 21 gas
+            - 22 stalker
+            - 22 stargate
+            - 24 oracle
+
+    # PvT anti-rush: 1-base fast Stargate + Chrono-boosted Oracle + Stalker
+    # (triggered by _maybe_switch_to_defense on scouted 2-Rax / early TechLab).
+    OneBaseOracleDefense:
+        ConstantWorkerProductionTill: 22
+        OpeningBuildOrder:
+            - 14 pylon @ ramp
+            - 15 gateway @ ramp
+            - 15 worker_scout
+            - 16 gas
+            - 17 gas
+            - 18 core @ ramp
+            - 20 pylon
+            - 20 stalker
+            - 21 stargate
+            - 22 oracle
+
     # PvT standard opening: 20 Nexus + fast Stalkers (never 2 Zealots that get
     # kited for 0 damage by 02:20 Reapers and leave 0 Stalkers vs 03:15 Cyclones).
+    VoidRayTerran:
+        ConstantWorkerProductionTill: 24
+        OpeningBuildOrder:
+            - 14 pylon @ ramp
+            - 16 gateway @ ramp
+            - 16 worker_scout
+            - 16 gas
+            - 18 gas
+            - 19 core @ ramp
+            - 20 stargate
+            - 21 pylon
+            - 22 stalker
+            - 23 voidray
+            - 26 stargate
+            - 27 voidray
+
+    FourGateTerran:
+        ConstantWorkerProductionTill: 21
+        OpeningBuildOrder:
+            - 14 pylon @ ramp
+            - 16 gateway @ ramp
+            - 16 worker_scout
+            - 16 gas
+            - 18 gas
+            - 19 core @ ramp
+            - 20 gateway @ ramp
+            - 21 pylon
+            - 22 stalker
+            - 23 gateway @ ramp
+            - 24 gateway @ ramp
+            - 25 stalker
+            - 26 pylon
+
+    TwoGateRoboTerran:
+        ConstantWorkerProductionTill: 24
+        OpeningBuildOrder:
+            - 14 pylon @ ramp
+            - 16 gateway @ ramp
+            - 16 worker_scout
+            - 16 gas
+            - 18 gas
+            - 19 core @ ramp
+            - 20 gateway @ ramp
+            - 21 pylon
+            - 22 stalker
+            - 24 stalker
+            - 26 expand
+
     SafeExpandTerran:
         ConstantWorkerProductionTill: 44
         OpeningBuildOrder:
