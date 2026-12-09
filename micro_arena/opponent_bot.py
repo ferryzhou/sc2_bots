@@ -63,6 +63,7 @@ class ArenaSharedState:
     enemy_spawn_pos: Point2 = field(default_factory=lambda: Point2((0.0, 0.0)))
     arena_center: Point2 = field(default_factory=lambda: Point2((0.0, 0.0)))
     done: bool = False
+    cleanup_needed: bool = False
     # Ground-truth Player 2 unit stats (avoids fog-of-war clipping at spawn_distance > 9)
     p2_unit_count: int = 0
     p2_combat_count: int = 0
@@ -158,6 +159,15 @@ class MicroOpponentBot(BotAI):
 
     async def on_step(self, iteration: int) -> None:
         if self.shared.done:
+            return
+
+        if self.shared.cleanup_needed:
+            ours = [u for u in self.units if u.type_id not in BASE_TYPES and u.type_id not in WORKER_TYPES]
+            structs = [s for s in self.structures if s.type_id not in BASE_TYPES]
+            tags = [u.tag for u in ours] + [s.tag for s in structs]
+            if tags:
+                await self.client.debug_kill_unit(tags)
+            self._update_shared_telemetry()
             return
 
         ours = self._update_shared_telemetry()

@@ -3,18 +3,31 @@
 Core behaviors:
 - Charge immediately into enemy lines without pre-engagement move delays.
 - Prioritize Siege Tanks strongly so Zealots jump on tanks first (forcing splash & shutting down siege DPS).
-- Spread melee assignments across enemies by unit radius to eliminate body-blocking and maximize surround DPS.
-- Pull back critically wounded Zealots taking fire when healthy allies are engaged so enemies switch aggro.
+- Spread melee assignments across enemies by unit radius and spatial anti-Baneling clustering
+  to eliminate body-blocking, avoid multi-Zealot Baneling splash, and maximize surround DPS.
+- Shared per-tick anti-overkill ledger (`get_tick_damage_ledger`) strictly write-gated on melee swing.
+- Pull back critically wounded Zealots taking fire when healthy allies are engaged, and dodge
+  AoE danger zones (Biles/Storms/Nukes/Novas) when not mid-swing.
 - Never issue move commands in melee range that cancel the Zealot's 2-hit Psi Blades swing.
 """
 
-import math
-
+from sc2.ids.effect_id import EffectId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
-from sc2.position import Point2
 from sc2.unit import Unit
 
-from bot.skills.base import UnitSkill, can_shoot_target, effective_range
+from bot.skills.base import (
+    DANGER_EFFECT_RADIUS,
+    DamageTracker,
+    UnitSkill,
+    can_shoot_target,
+    collect_danger_effects,
+    dodge_effect_point,
+    effective_range,
+    estimate_unit_damage,
+    get_tick_damage_ledger,
+    record_assigned_damage,
+    safe_retreat_point,
+)
 from bot.types import SkillContext
 
 ZEALOT_PRIORITY: dict[UnitID, float] = {
@@ -30,66 +43,17 @@ ZEALOT_PRIORITY: dict[UnitID, float] = {
     UnitID.BANELING: -25.0,  # let ranged units snipe banelings first
 }
 
-_SEARCH_ANGLES_RAD: tuple[float, ...] = tuple(
-    math.radians(deg) for deg in (0, 30, -30, 60, -60, 90, -90, 120, -120)
-)
-
 
 def _melee_slot_capacity(enemy: Unit) -> int:
     """Estimate how many Zealots can swing at this enemy simultaneously without body-blocking."""
     if enemy.type_id in (UnitID.SIEGETANKSIEGED, UnitID.SIEGETANK, UnitID.THOR, UnitID.ULTRALISK, UnitID.COLOSSUS):
         return 3
-    if enemy.radius >= 0.7:
+    rad = float(getattr(enemy, "radius", 0.5))
+    if rad >= 0.7:
         return 3
-    if enemy.radius >= 0.5:
+    if rad >= 0.5:
         return 2
     return 1
-
-
-def _safe_retreat_point(
-    bot,
-    unit: Unit,
-    threats: list[Unit],
-    distance: float,
-    fallback: Point2,
-) -> Point2:
-    """Compute a pathable retreat point weighted away from closest threats."""
-    if not threats:
-        return fallback
-
-    vx = 0.0
-    vy = 0.0
-    for t in threats:
-        dx = unit.position.x - t.position.x
-        dy = unit.position.y - t.position.y
-        d = math.hypot(dx, dy)
-        if d < 0.05:
-            continue
-        w = 1.0 / max(0.5, d * d)
-        vx += (dx / d) * w
-        vy += (dy / d) * w
-
-    mag = math.hypot(vx, vy)
-    if mag < 1e-4:
-        dx = fallback.x - unit.position.x
-        dy = fallback.y - unit.position.y
-        mag = math.hypot(dx, dy)
-        if mag < 1e-4:
-            return fallback
-        ux, uy = dx / mag, dy / mag
-    else:
-        ux, uy = vx / mag, vy / mag
-
-    base_angle = math.atan2(uy, ux)
-    for dist_try in (distance, distance * 0.65):
-        for offset in _SEARCH_ANGLES_RAD:
-            ang = base_angle + offset
-            cand = Point2(
-                (unit.position.x + dist_try * math.cos(ang), unit.position.y + dist_try * math.sin(ang))
-            )
-            if bot.in_pathing_grid(cand):
-                return cand
-    return fallback
 
 
 class ZealotSkill(UnitSkill):
@@ -97,8 +61,7 @@ class ZealotSkill(UnitSkill):
     unit_types = (UnitID.ZEALOT,)
 
     def __init__(self) -> None:
-        self._prev_ehp: dict[int, float] = {}
-        self._last_hit_at: dict[int, float] = {}
+        self._dmg_tracker = DamageTracker()
 
     def execute(self, ctx: SkillContext) -> None:
         units = list(ctx.units)
@@ -112,29 +75,55 @@ class ZealotSkill(UnitSkill):
             return
 
         bot = ctx.bot
-        now = bot.time
+        now = float(getattr(bot, "time", 0.0))
+        game_step = float(getattr(getattr(bot, "client", None), "game_step", 4))
+        ready_cd = game_step + 2.0
 
-        # Update Zealot damage tracking
-        live_tags = {u.tag for u in units}
-        for store in (self._prev_ehp, self._last_hit_at):
-            for tag in list(store.keys()):
-                if tag not in live_tags:
-                    del store[tag]
-        for u in units:
-            cur_ehp = float(u.health + u.shield)
-            prev_ehp = self._prev_ehp.get(u.tag, cur_ehp)
-            if prev_ehp - cur_ehp >= 2.0:
-                self._last_hit_at[u.tag] = now
-            self._prev_ehp[u.tag] = cur_ehp
+        self._dmg_tracker.update(units, now, min_delta=2.0, ttl=5.0)
+        danger_zones = collect_danger_effects(bot, ctx.enemies, include_novas=True)
+        # Never make charging Zealots flee friendly High Templar Psi Storms
+        if danger_zones and any(a.type_id == UnitID.HIGHTEMPLAR for a in ctx.allies):
+            storm_positions = set()
+            state = getattr(bot, "state", None)
+            for eff in getattr(state, "effects", ()) or ():
+                if eff.id == EffectId.PSISTORMPERSISTENT:
+                    for pos in eff.positions:
+                        storm_positions.add((round(pos.x, 2), round(pos.y, 2)))
+            if storm_positions:
+                storm_rad = DANGER_EFFECT_RADIUS[EffectId.PSISTORMPERSISTENT]
+                danger_zones = [
+                    (pos, rad)
+                    for pos, rad in danger_zones
+                    if not (
+                        abs(rad - storm_rad) < 1e-6
+                        and (round(pos.x, 2), round(pos.y, 2)) in storm_positions
+                    )
+                ]
+        ledger = get_tick_damage_ledger(bot)
 
         has_ranged_allies = any(
-            a.type_id not in (UnitID.ZEALOT, UnitID.PROBE, UnitID.OBSERVER) for a in ctx.allies
+            a.type_id
+            not in (
+                UnitID.ZEALOT,
+                UnitID.DARKTEMPLAR,
+                UnitID.PROBE,
+                UnitID.OBSERVER,
+                UnitID.HIGHTEMPLAR,
+                UnitID.WARPPRISM,
+                UnitID.WARPPRISMPHASING,
+                UnitID.DISRUPTOR,
+                UnitID.DISRUPTORPHASED,
+            )
+            for a in ctx.allies
         )
         healthy_zealots = sum(1 for u in units if (u.health + u.shield) >= 70.0)
 
         # Sort closest-to-enemy Zealots first so frontline units claim natural adjacent targets
         # and trailing Zealots fan out to unoccupied flanking targets without body-blocking.
-        units_sorted = sorted(units, key=lambda u: (min(u.distance_to(e) for e in ground_enemies), u.tag))
+        units_sorted = sorted(
+            units,
+            key=lambda u: (min(u.distance_to(e) for e in ground_enemies), u.tag),
+        )
         assigned_count: dict[int, int] = {}
 
         for u in units_sorted:
@@ -144,10 +133,19 @@ class ZealotSkill(UnitSkill):
                 u.attack(closest_e.position)
                 continue
 
+            w_cd = float(getattr(u, "weapon_cooldown", 0.0))
+            in_melee = any(u.distance_to(e) <= effective_range(u, e) + 0.5 for e in nearby)
+
+            # Dodge AoE danger zones (Biles/Storms/Nukes/Novas) when not mid-swing in melee
+            if danger_zones and (w_cd > ready_cd or not in_melee):
+                dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+                if dodge_pt is not None:
+                    u.move(dodge_pt)
+                    continue
+
             # Pull back critically low Zealot taking fire when healthier Zealots are alive to tank
             # (only if not already swinging in melee range, where turning around forfeits DPS for free hits).
-            recently_hit = (now - self._last_hit_at.get(u.tag, -10.0)) <= 0.65
-            in_melee = any(u.distance_to(e) <= effective_range(u, e) + 0.5 for e in nearby)
+            recently_hit = self._dmg_tracker.recently_hit(u.tag, now, window=0.65)
             if (
                 not in_melee
                 and healthy_zealots >= 2
@@ -157,11 +155,17 @@ class ZealotSkill(UnitSkill):
             ):
                 shooters = [e for e in nearby if u.distance_to(e) <= effective_range(e, u) + 1.8]
                 if shooters:
-                    pt = _safe_retreat_point(bot, u, shooters, distance=4.5, fallback=ctx.retreat_point)
+                    pt = safe_retreat_point(bot, u, shooters, distance=4.5, fallback=ctx.retreat_point)
                     u.move(pt)
                     continue
 
-            target = self._pick_surround_target(u, nearby, assigned_count, has_ranged_allies)
+            target = self._pick_surround_target(
+                u,
+                nearby,
+                assigned_count,
+                ledger,
+                has_ranged_allies,
+            )
             if target is None:
                 u.attack(ctx.target)
                 continue
@@ -170,11 +174,16 @@ class ZealotSkill(UnitSkill):
             # Always issue attack(target) so Charge triggers cleanly and the 2-hit Psi Blades swing is never canceled
             u.attack(target)
 
+            rng = effective_range(u, target)
+            if w_cd <= ready_cd and u.distance_to(target) <= rng + 0.35:
+                record_assigned_damage(ledger, target.tag, estimate_unit_damage(u, target))
+
     @staticmethod
     def _pick_surround_target(
         unit: Unit,
         nearby: list[Unit],
         assigned_count: dict[int, int],
+        ledger: dict[int, float],
         has_ranged_allies: bool,
     ) -> Unit | None:
         best: Unit | None = None
@@ -187,15 +196,17 @@ class ZealotSkill(UnitSkill):
             cur_assigned = assigned_count.get(e.tag, 0)
 
             # Spread Zealots across enemies without forcing long cross-path detours
-            if cur_assigned >= cap:
-                slot_penalty = -28.0 * (cur_assigned - cap + 1)
-            else:
-                slot_penalty = 0.0
+            slot_penalty = -28.0 * (cur_assigned - cap + 1) if cur_assigned >= cap else 0.0
+
+            # Overkill avoidance only for immediate melee swings (never push charging Zealots past frontline)
+            hp_max = max(1.0, float(e.health_max + e.shield_max))
+            cur_hp = float(e.health + e.shield)
+            rem_hp = cur_hp - ledger.get(e.tag, 0.0)
+            overkill_penalty = -18.0 if (rem_hp <= 0.0 and dist <= rng + 0.6) else 0.0
 
             # Strong bonus to keep swinging at an enemy already in melee reach
             in_range_bonus = 36.0 if dist <= rng + 0.35 else 0.0
-            hp_max = max(1.0, float(e.health_max + e.shield_max))
-            hp_frac = float(e.health + e.shield) / hp_max
+            hp_frac = max(0.0, rem_hp) / hp_max
             low_hp_bonus = 24.0 * (1.0 - hp_frac) if cur_assigned == 0 else 5.0 * (1.0 - hp_frac)
 
             type_bonus = ZEALOT_PRIORITY.get(e.type_id, 0.0)
@@ -203,12 +214,16 @@ class ZealotSkill(UnitSkill):
                 type_bonus -= 20.0
 
             # Distance penalty keeps each Zealot on its own side of the concave
-            score = in_range_bonus + low_hp_bonus + type_bonus + slot_penalty - 3.6 * dist
+            score = (
+                overkill_penalty
+                + in_range_bonus
+                + low_hp_bonus
+                + type_bonus
+                + slot_penalty
+                - 3.6 * dist
+            )
             if score > best_score:
                 best_score = score
                 best = e
 
         return best
-
-
-

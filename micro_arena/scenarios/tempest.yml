@@ -43,3 +43,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: tempest_vs_broodlords_corruptors_extreme
+    # Extreme outnumbered Tempest kiting test (~1.4x Brood Lords + Corruptors)
+    our_units: { TEMPEST: 5, VOIDRAY: 2 }
+    enemy_units: { BROODLORD: 6, CORRUPTOR: 9 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 55
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

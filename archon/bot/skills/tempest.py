@@ -13,10 +13,16 @@ from sc2.position import Point2
 from sc2.unit import Unit
 
 from bot.skills.base import (
+    DamageTracker,
     UnitSkill,
     can_shoot_target,
+    collect_danger_effects,
+    dodge_effect_point,
     effective_range,
-    step_away_point,
+    estimate_unit_damage,
+    get_tick_damage_ledger,
+    record_assigned_damage,
+    safe_retreat_point,
 )
 from bot.types import SkillContext
 
@@ -40,20 +46,6 @@ TEMPEST_PRIORITY: dict[UnitID, float] = {
 }
 
 
-def _estimate_tempest_damage(tempest: Unit, enemy: Unit) -> float:
-    base = 30.0 if enemy.is_flying else 40.0
-    if enemy.is_flying and getattr(enemy, "is_massive", False):
-        base += 22.0
-    atk_lvl = int(getattr(tempest, "attack_upgrade_level", 0))
-    base += (3.0 if enemy.is_flying else 4.0) * atk_lvl
-    armor = (
-        int(getattr(enemy, "shield_upgrade_level", 0))
-        if enemy.shield > 0
-        else int(getattr(enemy, "armor", 0)) + int(getattr(enemy, "armor_upgrade_level", 0))
-    )
-    return max(1.0, base - armor)
-
-
 def _pick_tempest_target(
     unit: Unit,
     enemies: list[Unit],
@@ -71,11 +63,30 @@ def _pick_tempest_target(
         rem_hp = cur_hp - assigned_damage.get(e.tag, 0.0)
         overkill_pen = -300.0 if rem_hp <= 0.0 else 0.0
         hp_max = max(1.0, float(e.health_max + e.shield_max))
+        est_dmg = estimate_unit_damage(unit, e)
+        finish_bonus = 14.0 if (0.0 < rem_hp <= est_dmg) else 0.0
         low_hp = 48.0 * (1.0 - max(0.0, rem_hp) / hp_max)
         in_range = 55.0 if dist <= rng + 0.2 else -10.0 * (dist - rng)
         massive_air = 24.0 if (e.is_flying and getattr(e, "is_massive", False)) else 0.0
         type_bonus = TEMPEST_PRIORITY.get(e.type_id, 0.0)
-        score = overkill_pen + in_range + low_hp + massive_air + type_bonus - 1.2 * squad_center.distance_to(e)
+
+        # Delete fast-closing AA (Corruptors, Vikings, Mutalisks) before they reach Tempest range
+        threat_bonus = 0.0
+        if getattr(e, "can_attack_air", False):
+            e_rng = effective_range(e, unit)
+            if dist <= max(10.5, e_rng + 4.5):
+                threat_bonus = 18.0 + 3.5 * max(0.0, max(10.5, e_rng + 4.5) - dist)
+
+        score = (
+            overkill_pen
+            + in_range
+            + low_hp
+            + finish_bonus
+            + massive_air
+            + type_bonus
+            + threat_bonus
+            - 1.2 * squad_center.distance_to(e)
+        )
         if score > best_score:
             best_score = score
             best = e
@@ -86,18 +97,28 @@ class TempestSkill(UnitSkill):
     name = "tempest"
     unit_types = (UnitID.TEMPEST,)
 
+    def __init__(self) -> None:
+        self._dmg_tracker = DamageTracker()
+
     def execute(self, ctx: SkillContext) -> None:
         units = list(ctx.units)
         if not units:
             return
+        bot = ctx.bot
+        now = float(getattr(bot, "time", 0.0))
+        self._dmg_tracker.update(units, now, min_delta=2.0)
+        danger_zones = collect_danger_effects(bot)
+
         enemies = [e for e in ctx.enemies if can_shoot_target(units[0], e)]
         if not enemies:
             for u in units:
-                if u.distance_to(ctx.target) > 6.0:
+                dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+                if dodge_pt is not None:
+                    u.move(dodge_pt)
+                elif u.distance_to(ctx.target) > 6.0:
                     u.attack(ctx.target)
             return
 
-        bot = ctx.bot
         game_step = float(getattr(getattr(bot, "client", None), "game_step", 4))
         ready_cd = game_step + 2.5
 
@@ -105,9 +126,14 @@ class TempestSkill(UnitSkill):
         cy = sum(u.position.y for u in units) / len(units)
         squad_center = Point2((cx, cy))
         healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.25)
-        assigned_damage: dict[int, float] = {}
+        ledger = get_tick_damage_ledger(bot)
 
         for u in sorted(units, key=lambda t: (t.weapon_cooldown > ready_cd, t.weapon_cooldown, t.tag)):
+            dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+            if dodge_pt is not None:
+                u.move(dodge_pt)
+                continue
+
             nearby = [e for e in enemies if u.distance_to(e) <= 18.0]
             if not nearby:
                 closest = min(enemies, key=lambda e: u.distance_to(e))
@@ -117,20 +143,22 @@ class TempestSkill(UnitSkill):
             aa_threats = [
                 e
                 for e in nearby
-                if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 2.8
+                if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 3.0
             ]
 
-            # 1. Pull wounded Tempest out of AA fire while healthy Tempests hold
+            # 1. Pull actively focused wounded Tempest out of AA fire while healthy Tempests hold
+            recently_hit = self._dmg_tracker.recently_hit(u.tag, now, window=0.65)
             if (
                 healthy_allies >= 1
-                and u.shield_percentage < 0.18
-                and u.health_percentage < 0.85
+                and u.shield_percentage < 0.20
+                and u.health_percentage < 0.88
                 and aa_threats
+                and (recently_hit or u.shield_percentage < 0.10)
             ):
-                u.move(step_away_point(u, aa_threats, distance=6.0, fallback=ctx.retreat_point))
+                u.move(safe_retreat_point(bot, u, aa_threats, distance=5.5, fallback=ctx.retreat_point))
                 continue
 
-            target = _pick_tempest_target(u, nearby, squad_center, assigned_damage)
+            target = _pick_tempest_target(u, nearby, squad_center, ledger)
             if target is None:
                 closest = min(nearby, key=lambda e: u.distance_to(e))
                 u.attack(closest)
@@ -139,18 +167,16 @@ class TempestSkill(UnitSkill):
             dist = u.distance_to(target)
             rng = effective_range(u, target)
 
-            # 2. Fire window: volley focus target and record anti-overkill damage
+            # 2. Fire window: volley focus target and record anti-overkill damage (write-gated)
             if u.weapon_cooldown <= ready_cd:
+                if dist <= rng + 0.35:
+                    record_assigned_damage(ledger, target.tag, estimate_unit_damage(u, target))
                 u.attack(target)
-                if dist <= rng + 0.4:
-                    assigned_damage[target.tag] = (
-                        assigned_damage.get(target.tag, 0.0) + _estimate_tempest_damage(u, target)
-                    )
                 continue
 
             # 3. Cooldown standoff kiting: glide back during 2.36s cooldown away from shorter-range AA
             if aa_threats:
-                u.move(step_away_point(u, aa_threats, distance=4.5, fallback=ctx.retreat_point))
+                u.move(safe_retreat_point(bot, u, aa_threats, distance=4.5, fallback=ctx.retreat_point))
             elif dist > rng - 0.5:
                 u.move(target.position)
             else:

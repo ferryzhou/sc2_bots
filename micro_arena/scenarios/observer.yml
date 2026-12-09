@@ -46,3 +46,14 @@ scenarios:
     objective: survive_detect
     tier: elite
     enemy_ai: smart
+  - name: observer_vs_lurkers_hydras_extreme
+    # Extreme detection + survival test (~1.5x Lurkers & Hydralisks)
+    our_units: { OBSERVER: 1, IMMORTAL: 3, STALKER: 5 }
+    enemy_units: { LURKERMP: 4, HYDRALISK: 10 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    objective: survive_detect
+    tier: extreme
+    enemy_ai: snipe_support

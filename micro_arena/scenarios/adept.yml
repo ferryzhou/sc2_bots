@@ -43,3 +43,13 @@ scenarios:
     upgrades: false
     tier: elite
     enemy_ai: smart
+  - name: adepts_vs_ling_bane_extreme
+    # Extreme outnumbered test (~1.4x Zerg swarm volume): maximize shade-kiting trade ratio
+    our_units: { ADEPT: 6 }
+    enemy_units: { ZERGLING: 28, BANELING: 9 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

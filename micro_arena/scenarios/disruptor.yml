@@ -43,3 +43,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: disruptor_vs_hydra_lurker_extreme
+    # Extreme outnumbered Disruptor test (~1.4x Lurker/Hydra siege): Nova value maximization
+    our_units: { DISRUPTOR: 3, STALKER: 6, OBSERVER: 1 }
+    enemy_units: { LURKERMP: 4, HYDRALISK: 12 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 55
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

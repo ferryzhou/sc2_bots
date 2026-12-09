@@ -50,6 +50,7 @@ def load_scenarios(
     scenario_filter: str | None = None,
     tier_filter: str = "all",
     enemy_ai_override: str | None = None,
+    enemy_scale: float = 1.0,
 ) -> list[Scenario]:
     files = sorted(SCENARIOS_DIR.glob("*.yml"))
     if skill_filter:
@@ -82,12 +83,20 @@ def load_scenarios(
             if enemy_ai not in VALID_ENEMY_AI_MODES:
                 sys.exit(f"Invalid enemy_ai '{enemy_ai}' in {f.name}:{name}. Valid: {VALID_ENEMY_AI_MODES}")
             enemy_upg = item.get("enemy_upgrades", None)
+            raw_enemy_units = item["enemy_units"]
+            if enemy_scale != 1.0:
+                enemy_units = {
+                    k: max(1, int(round(v * enemy_scale)))
+                    for k, v in raw_enemy_units.items()
+                }
+            else:
+                enemy_units = raw_enemy_units
             scenarios.append(
                 Scenario(
                     name=name,
                     skill=skill,
                     our_units=item["our_units"],
-                    enemy_units=item["enemy_units"],
+                    enemy_units=enemy_units,
                     spawn_distance=float(item.get("spawn_distance", 14.0)),
                     rounds=int(item.get("rounds", 3)),
                     max_seconds=float(item.get("max_seconds", 40.0)),
@@ -216,13 +225,23 @@ def check_regression(results: dict, baseline: dict, tolerance: float) -> list[st
     for sk, sk_data in results["skills"].items():
         if sk not in base_skills:
             continue
+        base_scs = base_skills[sk].get("scenarios", {})
+        # Compare composite only across scenarios present in the baseline so newly added tiers don't skew the gate
+        shared_scores = [
+            m["score"] for sc_name, m in sk_data["scenarios"].items() if sc_name in base_scs
+        ]
+        comp_to_check = (
+            round(sum(shared_scores) / len(shared_scores), 2)
+            if shared_scores
+            else sk_data["composite_score"]
+        )
         b_comp = base_skills[sk]["composite_score"]
-        if sk_data["composite_score"] < b_comp - tolerance:
+        if comp_to_check < b_comp - tolerance:
             failures.append(
-                f"[{sk}] composite regressed: {sk_data['composite_score']:.2f} < {b_comp:.2f} (tol {tolerance})"
+                f"[{sk}] composite regressed: {comp_to_check:.2f} < {b_comp:.2f} (tol {tolerance})"
             )
         for sc_name, m in sk_data["scenarios"].items():
-            b_sc = base_skills[sk].get("scenarios", {}).get(sc_name)
+            b_sc = base_scs.get(sc_name)
             if b_sc and m["score"] < b_sc["score"] - (tolerance * 1.5):
                 failures.append(
                     f"[{sk}/{sc_name}] regressed: {m['score']:.2f} < {b_sc['score']:.2f}"
@@ -234,12 +253,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run dedicated Per-Unit Micro Arena benchmarks.")
     parser.add_argument("--skill", default=None, help="unit skill name(s), comma-separated (e.g. stalker,adept)")
     parser.add_argument("--scenario", default=None, help="specific scenario name(s), comma-separated")
-    parser.add_argument("--tier", choices=("all", "standard", "hard", "elite"), default="all", help="filter by difficulty tier")
+    parser.add_argument("--tier", choices=("all", "standard", "hard", "elite", "extreme"), default="all", help="filter by difficulty tier")
     parser.add_argument("--enemy-ai", choices=VALID_ENEMY_AI_MODES, default=None, help="override enemy_ai mode")
+    parser.add_argument("--enemy-scale", type=float, default=1.0, help="multiply enemy unit counts by this factor (default: 1.0)")
     parser.add_argument("--all", action="store_true", help="run all unit skill scenario suites")
     parser.add_argument("--map", default=None, help="SC2 map name (default: PylonAIE_v4)")
     parser.add_argument("--rounds", type=int, default=None, help="override rounds per scenario")
     parser.add_argument("--save-replay", default=None, help="optional path to save arena SC2Replay")
+    parser.add_argument("--json-out", default=None, help="optional path to write full benchmark results JSON")
     parser.add_argument("--compare", default=None, help="baseline JSON to enforce non-regression against")
     parser.add_argument("--tolerance", type=float, default=3.0, help="allowed score noise tolerance (default: 3.0)")
     parser.add_argument("--update-baseline", default=None, help="merge/write results into baseline JSON path")
@@ -253,6 +274,7 @@ def main() -> None:
         scenario_filter=args.scenario,
         tier_filter=args.tier,
         enemy_ai_override=args.enemy_ai,
+        enemy_scale=args.enemy_scale,
     )
     if args.rounds is not None:
         for s in scenarios:
@@ -266,6 +288,11 @@ def main() -> None:
         baseline = json.loads(Path(args.compare).read_text())
 
     print_summary(results, baseline)
+
+    if args.json_out:
+        jout = Path(args.json_out)
+        jout.parent.mkdir(parents=True, exist_ok=True)
+        jout.write_text(json.dumps(results, indent=2) + "\n")
 
     if baseline is not None:
         failures = check_regression(results, baseline, args.tolerance)

@@ -42,3 +42,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: colossus_vs_bio_viking_extreme
+    # Extreme outnumbered bio+viking test (~1.35x Terran volume): sweep kiting & viking focus
+    our_units: { COLOSSUS: 2, STALKER: 6 }
+    enemy_units: { MARINE: 27, MARAUDER: 6, VIKINGFIGHTER: 5, MEDIVAC: 3 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

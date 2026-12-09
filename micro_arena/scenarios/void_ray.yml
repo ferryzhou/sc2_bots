@@ -41,3 +41,13 @@ scenarios:
     upgrades: false
     tier: elite
     enemy_ai: smart
+  - name: voidrays_vs_corruptor_swarm_extreme
+    # Extreme outnumbered Void Ray test (~1.4x Corruptors): Prismatic Alignment focus-fire trade
+    our_units: { VOIDRAY: 4 }
+    enemy_units: { CORRUPTOR: 11 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

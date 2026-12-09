@@ -15,9 +15,14 @@ from sc2.position import Point2
 from bot.skills.base import (
     UnitSkill,
     can_shoot_target,
+    collect_danger_effects,
+    dodge_effect_point,
     effective_range,
+    estimate_unit_damage,
+    get_tick_damage_ledger,
     pick_best_target,
-    step_away_point,
+    record_assigned_damage,
+    safe_retreat_point,
 )
 from bot.types import SkillContext
 
@@ -51,17 +56,24 @@ class CarrierSkill(UnitSkill):
         units = list(ctx.units)
         if not units:
             return
-        enemies = [e for e in ctx.enemies if can_shoot_target(units[0], e)]
-        if not enemies:
-            for u in units:
-                if u.distance_to(ctx.target) > 6.0:
-                    u.attack(ctx.target)
-            return
-
         bot = ctx.bot
         now = float(getattr(bot, "time", 0.0))
         minerals = float(getattr(bot, "minerals", 0.0))
+        danger_zones = collect_danger_effects(bot)
 
+        enemies = [e for e in ctx.enemies if can_shoot_target(units[0], e)]
+        if not enemies:
+            for u in units:
+                dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+                if dodge_pt is not None:
+                    u.move(dodge_pt)
+                elif u.distance_to(ctx.target) > 6.0:
+                    u.attack(ctx.target)
+            return
+
+        game_step = float(getattr(getattr(bot, "client", None), "game_step", 4))
+        ready_cd = game_step + 1.5
+        ledger = get_tick_damage_ledger(bot)
         cx = sum(u.position.x for u in units) / len(units)
         cy = sum(u.position.y for u in units) / len(units)
         squad_center = Point2((cx, cy))
@@ -92,6 +104,11 @@ class CarrierSkill(UnitSkill):
                 except Exception:
                     pass
 
+            dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+            if dodge_pt is not None:
+                u.move(dodge_pt)
+                continue
+
             nearby = [e for e in enemies if u.distance_to(e) <= 16.0]
             if not nearby:
                 closest = min(enemies, key=lambda e: u.distance_to(e))
@@ -103,7 +120,6 @@ class CarrierSkill(UnitSkill):
                 for e in nearby
                 if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 1.6
             ]
-
             # 1. Pull focused Carrier out of AA fire while healthy Carriers hold
             if (
                 healthy_allies >= 1
@@ -111,7 +127,11 @@ class CarrierSkill(UnitSkill):
                 and u.health_percentage < 0.85
                 and aa_threats
             ):
-                u.move(step_away_point(u, aa_threats, distance=5.5, fallback=ctx.retreat_point))
+                u.move(
+                    safe_retreat_point(
+                        bot, u, aa_threats, distance=5.5, fallback=ctx.retreat_point, shelter_bias=ctx.retreat_point
+                    )
+                )
                 continue
 
             if focus_target is not None and u.distance_to(focus_target) <= LAUNCH_RANGE + 1.8:
@@ -128,14 +148,31 @@ class CarrierSkill(UnitSkill):
                 continue
 
             dist = u.distance_to(target)
+            rng = effective_range(u, target)
+            w_cd = float(getattr(u, "weapon_cooldown", 0.0))
+
             # 2. Tight Interceptor leash kiting: attack at <=8.6 to launch Interceptors, then glide
-            #    back briefly (0.4..2.0s) only while inside 10.0 range so Interceptors never recall.
+            #    back briefly only while inside leash range so Interceptors never recall.
+            #    Never glide backwards against longer-range air AA (Vikings/Tempests, air_range>=9)
+            #    while healthy—pressing in keeps Interceptors latched and prevents 45s kiting stalls.
             since_launch = now - self._launched_at.get(u.tag, -10.0)
             if dist <= LAUNCH_RANGE + 0.6 and since_launch > 2.6:
                 self._launched_at[u.tag] = now
                 since_launch = 0.0
 
-            if 0.4 <= since_launch <= 2.0 and aa_threats and dist < LEASH_MAX_RANGE - 0.8:
-                u.move(step_away_point(u, aa_threats, distance=2.6, fallback=ctx.retreat_point))
+            outranged_aa = any(float(getattr(e, "air_range", 0.0) or 0.0) >= 9.0 for e in aa_threats)
+            if (
+                not (outranged_aa and u.shield_percentage >= 0.40)
+                and 0.4 <= since_launch <= 2.0
+                and aa_threats
+                and dist < LEASH_MAX_RANGE - 0.8
+            ):
+                u.move(
+                    safe_retreat_point(
+                        bot, u, aa_threats, distance=2.6, fallback=ctx.retreat_point, shelter_bias=ctx.retreat_point
+                    )
+                )
             else:
+                if w_cd <= ready_cd and dist <= rng + 0.35:
+                    record_assigned_damage(ledger, target.tag, estimate_unit_damage(u, target))
                 u.attack(target)

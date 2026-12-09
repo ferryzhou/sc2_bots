@@ -66,7 +66,7 @@ class MicroArenaHarnessTests(unittest.TestCase):
             self.assertNotIn(sc.name, seen_names, f"Duplicate scenario name: {sc.name}")
             seen_names.add(sc.name)
             self.assertIn(sc.enemy_ai, VALID_ENEMY_AI_MODES)
-            self.assertIn(sc.tier, ("standard", "hard", "elite"))
+            self.assertIn(sc.tier, ("standard", "hard", "elite", "extreme"))
             self.assertGreater(len(sc.our_units), 0)
             self.assertGreater(len(sc.enemy_units), 0)
             for uname, qty in {**sc.our_units, **sc.enemy_units}.items():
@@ -952,6 +952,330 @@ class MicroArenaHarnessTests(unittest.TestCase):
         skill.execute(ctx)
         self.assertEqual(cmds[-1][0], "attack")
         self.assertEqual(cmds[-1][1].tag, 10)
+
+
+class BaseSkillHelpersM1Tests(unittest.TestCase):
+    def test_effective_range_checks_upgrades_safely(self):
+        from sc2.ids.upgrade_id import UpgradeId
+        from bot.skills.base import effective_range
+
+        phx = _fake_unit(UnitID.PHOENIX, 10.0, 10.0, is_flying=True, air_range=5.0, radius=0.75)
+        muta = _fake_unit(UnitID.MUTALISK, 15.0, 10.0, is_flying=True, radius=0.5)
+        # Mock without _bot_object / is_mine -> base range
+        self.assertAlmostEqual(effective_range(phx, muta), 5.0 + 0.75 + 0.5)
+
+        phx.is_mine = True
+        phx._bot_object = SimpleNamespace(state=SimpleNamespace(upgrades={UpgradeId.PHOENIXRANGEUPGRADE}))
+        self.assertAlmostEqual(effective_range(phx, muta), 7.0 + 0.75 + 0.5)
+
+        # Enemy Phoenix must not receive our upgrade
+        phx.is_mine = False
+        self.assertAlmostEqual(effective_range(phx, muta), 5.0 + 0.75 + 0.5)
+
+        col = _fake_unit(UnitID.COLOSSUS, 10.0, 10.0, is_flying=False, ground_range=7.0, radius=1.0)
+        marine = _fake_unit(UnitID.MARINE, 16.0, 10.0, is_flying=False, radius=0.375)
+        col.is_mine = True
+        col._bot_object = SimpleNamespace(state=SimpleNamespace(upgrades={UpgradeId.EXTENDEDTHERMALLANCE}))
+        self.assertAlmostEqual(effective_range(col, marine), 9.0 + 1.0 + 0.375)
+
+    def test_is_pathable_or_flyable_bounds_and_exception_safety(self):
+        from sc2.position import Rect
+        from bot.skills.base import is_pathable_or_flyable
+
+        def strict_grid(pt: Point2) -> bool:
+            assert 0 <= round(pt.x) < 64
+            assert 0 <= round(pt.y) < 64
+            return round(pt.x) >= 2
+
+        bot = SimpleNamespace(
+            game_info=SimpleNamespace(playable_area=Rect((0, 0, 64, 64))),
+            in_pathing_grid=strict_grid,
+        )
+        ground_u = _fake_unit(UnitID.STALKER, 10.0, 10.0, is_flying=False)
+        flyer_u = _fake_unit(UnitID.PHOENIX, 10.0, 10.0, is_flying=True)
+
+        self.assertFalse(is_pathable_or_flyable(bot, ground_u, Point2((-1.0, 10.0))))
+        self.assertFalse(is_pathable_or_flyable(bot, ground_u, Point2((1.0, 10.0))))
+        self.assertTrue(is_pathable_or_flyable(bot, ground_u, Point2((5.0, 10.0))))
+
+        # Flyers ignore ground pathing grid obstacles inside playable_area, but respect playable_area bounds
+        self.assertTrue(is_pathable_or_flyable(bot, flyer_u, Point2((1.0, 10.0))))
+        self.assertFalse(is_pathable_or_flyable(bot, flyer_u, Point2((64.5, 10.0))))
+        self.assertFalse(is_pathable_or_flyable(bot, flyer_u, Point2((-0.5, 10.0))))
+
+    def test_safe_retreat_point_bounds_and_flyer_corner_escape(self):
+        from sc2.position import Rect
+        from bot.skills.base import is_pathable_or_flyable, safe_retreat_point
+
+        bot = SimpleNamespace(
+            game_info=SimpleNamespace(playable_area=Rect((0, 0, 64, 64))),
+            in_pathing_grid=lambda pt: 0.0 <= pt.x < 64.0 and 0.0 <= pt.y < 64.0,
+        )
+        # Flyer trapped near bottom-left corner with threat approaching diagonally
+        phx = _fake_unit(UnitID.PHOENIX, 0.5, 0.5, is_flying=True, air_range=7.0)
+        muta = _fake_unit(UnitID.MUTALISK, 4.5, 4.5, is_flying=True, air_range=3.0)
+        retreat = safe_retreat_point(bot, phx, [muta], 4.0, Point2((0.0, 0.0)))
+        self.assertTrue(is_pathable_or_flyable(bot, phx, retreat))
+        self.assertGreater(retreat.distance_to(phx.position), 1.5)
+
+        # Ground unit near edge with blocked midpoint prefers valid angled point
+        st = _fake_unit(UnitID.STALKER, 5.0, 20.0, is_flying=False, ground_range=6.0)
+        roach = _fake_unit(UnitID.ROACH, 9.0, 20.0, is_flying=False, ground_range=4.0)
+        ground_bot = SimpleNamespace(
+            game_info=SimpleNamespace(playable_area=Rect((0, 0, 64, 64))),
+            in_pathing_grid=lambda pt: pt.x >= 4.0,
+        )
+        g_retreat = safe_retreat_point(
+            ground_bot, st, [roach], 3.5, Point2((32.0, 20.0)), check_midpoint=True
+        )
+        self.assertTrue(is_pathable_or_flyable(ground_bot, st, g_retreat))
+        self.assertGreaterEqual(g_retreat.x, 4.0)
+
+    def test_tick_damage_ledger_sharing_and_mock_isolation(self):
+        from bot.skills.base import get_tick_damage_ledger, record_assigned_damage
+
+        # With integer game_loop, ledger is shared across callers on same tick and resets on next tick
+        real_bot = SimpleNamespace(state=SimpleNamespace(game_loop=100))
+        l1 = get_tick_damage_ledger(real_bot)
+        l2 = get_tick_damage_ledger(real_bot)
+        self.assertIs(l1, l2)
+        record_assigned_damage(l1, 42, 20.0)
+        self.assertAlmostEqual(l2[42], 20.0)
+
+        real_bot.state.game_loop = 101
+        l3 = get_tick_damage_ledger(real_bot)
+        self.assertEqual(l3, {})
+
+        # With missing game_loop (mock tests), every call gets a fresh isolated dict
+        mock_bot = SimpleNamespace(time=10.0)
+        m1 = get_tick_damage_ledger(mock_bot)
+        record_assigned_damage(m1, 42, 50.0)
+        m2 = get_tick_damage_ledger(mock_bot)
+        self.assertEqual(m2, {})
+
+        # Splash damage accounting records neighbors within splash_radius
+        p = _fake_unit(UnitID.ZERGLING, 10.0, 10.0)
+        p.tag = 1
+        near = _fake_unit(UnitID.ZERGLING, 10.8, 10.0)
+        near.tag = 2
+        far = _fake_unit(UnitID.ZERGLING, 12.5, 10.0)
+        far.tag = 3
+        splash_ledger: dict[int, float] = {}
+        record_assigned_damage(
+            splash_ledger, 1, 25.0, splash_enemies=[p, near, far], splash_center=p.position, splash_radius=1.1
+        )
+        self.assertAlmostEqual(splash_ledger[1], 25.0)
+        self.assertAlmostEqual(splash_ledger[2], 25.0)
+        self.assertNotIn(3, splash_ledger)
+
+    def test_estimate_unit_damage_typeerror_and_beam_fallbacks(self):
+        from sc2.ids.buff_id import BuffId
+        from bot.skills.base import estimate_unit_damage
+
+        # 1-arg calculate_damage_vs_target mock (like test_combat_siege.py) triggers TypeError retry
+        stalker_1arg = _fake_unit(UnitID.STALKER, 0.0, 0.0)
+        stalker_1arg.calculate_damage_vs_target = lambda _target: (13.0, 1.34, 6.0)
+        target = _fake_unit(UnitID.MARINE, 4.0, 0.0)
+        self.assertAlmostEqual(estimate_unit_damage(stalker_1arg, target), 13.0)
+
+        # Beam unit returning (0, 0, 0) uses unit-type fallback table + Prismatic Alignment buff
+        vr = _fake_unit(UnitID.VOIDRAY, 0.0, 0.0, is_flying=True)
+        vr.attack_upgrade_level = 0
+        vr.calculate_damage_vs_target = lambda _t, include_overkill_damage=True: (0, 0, 0)
+        vr.has_buff = lambda b: b == BuffId.VOIDRAYSWARMDAMAGEBOOST
+        cor = _fake_unit(UnitID.CORRUPTOR, 5.0, 0.0, is_flying=True)
+        cor.is_armored = True
+        cor.armor = 2
+        cor.armor_upgrade_level = 0
+        # 6 base + 4 armored + 6 aligned - 2 armor = 14
+        self.assertAlmostEqual(estimate_unit_damage(vr, cor), 14.0)
+
+        # Oracle vs Light vs non-Light
+        oracle = _fake_unit(UnitID.ORACLE, 0.0, 0.0, is_flying=True)
+        ling = _fake_unit(UnitID.ZERGLING, 2.0, 0.0)
+        ling.is_light = True
+        ling.armor = 0
+        self.assertAlmostEqual(estimate_unit_damage(oracle, ling), 22.0)
+
+        roach = _fake_unit(UnitID.ROACH, 2.0, 0.0)
+        roach.is_light = False
+        roach.is_armored = True
+        roach.armor = 1
+        self.assertAlmostEqual(estimate_unit_damage(oracle, roach), 14.0)
+
+        # Tempest vs Massive air
+        temp = _fake_unit(UnitID.TEMPEST, 0.0, 0.0, is_flying=True)
+        bl = _fake_unit(UnitID.BROODLORD, 10.0, 0.0, is_flying=True)
+        bl.is_massive = True
+        bl.armor = 1
+        self.assertAlmostEqual(estimate_unit_damage(temp, bl), 51.0)
+
+        # Other Protoss units covered in fallback table
+        dt = _fake_unit(UnitID.DARKTEMPLAR, 0.0, 0.0)
+        self.assertAlmostEqual(estimate_unit_damage(dt, ling), 45.0)
+        adept = _fake_unit(UnitID.ADEPT, 0.0, 0.0)
+        self.assertAlmostEqual(estimate_unit_damage(adept, ling), 22.0)
+        imm = _fake_unit(UnitID.IMMORTAL, 0.0, 0.0)
+        self.assertAlmostEqual(estimate_unit_damage(imm, roach), 49.0)
+        carrier = _fake_unit(UnitID.CARRIER, 0.0, 0.0, is_flying=True)
+        self.assertAlmostEqual(estimate_unit_damage(carrier, ling), 10.0)
+
+    def test_damage_and_velocity_trackers_same_tick_double_dispatch_safe(self):
+        from bot.skills.base import DamageTracker, VelocityTracker
+
+        # DamageTracker: CombatCoordinator splits main_group and reinf_group on the same tick
+        dt_tracker = DamageTracker()
+        u_main = _fake_unit(UnitID.STALKER, 20.0, 20.0, hp=80.0, hp_max=80.0, shield=80.0, shield_max=80.0)
+        u_main.tag = 1
+        u_reinf = _fake_unit(UnitID.STALKER, 5.0, 5.0, hp=80.0, hp_max=80.0, shield=80.0, shield_max=80.0)
+        u_reinf.tag = 2
+
+        dt_tracker.update([u_main], now=10.0)
+        dt_tracker.update([u_reinf], now=10.0)
+        # On next tick u_main takes 25 dmg: sibling dispatch at 10.0 must NOT have wiped u_main's prev_ehp
+        u_main.shield = 55.0
+        lost = dt_tracker.update([u_main], now=10.2)
+        self.assertAlmostEqual(lost[1], 25.0)
+        self.assertTrue(dt_tracker.recently_hit(1, now=10.2))
+
+        # VelocityTracker: dt < 0.05 (same-tick double-dispatch) must preserve cached velocity
+        vt = VelocityTracker()
+        enemy = _fake_unit(UnitID.ZERGLING, 10.0, 10.0)
+        enemy.tag = 99
+        enemy.real_speed = 4.13
+        vt.update([enemy], now=10.0)
+
+        enemy.position = Point2((11.0, 10.0))
+        vel1 = vt.update([enemy], now=10.25)
+        self.assertAlmostEqual(vel1[99][0], 4.0)
+
+        # Second dispatch in the same game tick (dt == 0.0) must NOT zero the cached velocity
+        vel2 = vt.update([enemy], now=10.25)
+        self.assertAlmostEqual(vel2[99][0], 4.0)
+
+        # After ttl expires, stale entries are pruned
+        vel_after_ttl = vt.update([], now=16.0, ttl=5.0)
+        self.assertEqual(vel_after_ttl, {})
+
+    def test_collect_danger_effects_with_novas_and_flyer_dodge(self):
+        from sc2.ids.effect_id import EffectId
+        from sc2.position import Rect
+        from bot.skills.base import collect_danger_effects, dodge_effect_point
+
+        bile = SimpleNamespace(id=EffectId.RAVAGERCORROSIVEBILECP, positions=[Point2((20.0, 20.0))])
+        nova = _fake_unit(UnitID.DISRUPTORPHASED, 25.0, 20.0)
+        bot = SimpleNamespace(
+            game_info=SimpleNamespace(playable_area=Rect((0, 0, 64, 64))),
+            state=SimpleNamespace(effects=[bile]),
+            in_pathing_grid=lambda _pt: False,  # unpathable ground everywhere
+        )
+
+        # Default 1-arg call ignores Novas
+        zones_default = collect_danger_effects(bot)
+        self.assertEqual(len(zones_default), 1)
+
+        zones_with_novas = collect_danger_effects(bot, enemies=[nova], include_novas=True)
+        self.assertEqual(len(zones_with_novas), 2)
+        self.assertAlmostEqual(zones_with_novas[1][1], 1.75)
+
+        # Flying Oracle dodges Bile even when ground pathing grid returns False
+        oracle = _fake_unit(UnitID.ORACLE, 20.2, 20.0, is_flying=True)
+        dodge_pt = dodge_effect_point(bot, oracle, zones_with_novas, Point2((10.0, 20.0)))
+        self.assertIsNotNone(dodge_pt)
+        self.assertGreater(dodge_pt.distance_to(Point2((20.0, 20.0))), 1.25 + 0.6)
+
+    def test_pick_best_target_with_assigned_damage_avoids_overkill(self):
+        from bot.skills.base import pick_best_target
+
+        st = _fake_unit(UnitID.STALKER, 20.0, 20.0, ground_range=6.0)
+        e1 = _fake_unit(UnitID.MARINE, 24.0, 20.0, hp=10.0, hp_max=45.0)
+        e1.tag = 1
+        e2 = _fake_unit(UnitID.MARINE, 24.5, 20.0, hp=45.0, hp_max=45.0)
+        e2.tag = 2
+
+        # Without assigned_damage, picks injured e1
+        self.assertIs(pick_best_target(st, [e1, e2]), e1)
+        # Once 13 dmg is assigned to 10 HP e1, switches cleanly to e2
+        self.assertIs(pick_best_target(st, [e1, e2], assigned_damage={1: 13.0}), e2)
+
+    def test_can_shoot_target_excludes_disruptor_phased_nova(self):
+        from bot.skills.base import can_shoot_target, collect_danger_effects
+
+        nova = _fake_unit(UnitID.DISRUPTORPHASED, 22.0, 20.0, is_flying=False)
+        for uid, flying in (
+            (UnitID.STALKER, False),
+            (UnitID.VOIDRAY, True),
+            (UnitID.ORACLE, True),
+            (UnitID.CARRIER, True),
+        ):
+            shooter = _fake_unit(uid, 20.0, 20.0, is_flying=flying)
+            self.assertFalse(can_shoot_target(shooter, nova))
+
+        # Danger effect collection still detects DISRUPTORPHASED even though can_shoot_target is False
+        zones = collect_danger_effects(SimpleNamespace(state=SimpleNamespace(effects=[])), enemies=[nova], include_novas=True)
+        self.assertEqual(len(zones), 1)
+        self.assertAlmostEqual(zones[0][1], 1.75)
+
+    def test_degenerate_empty_playable_area_does_not_clamp_or_block(self):
+        from sc2.position import Rect
+        from bot.skills.base import is_pathable_or_flyable, safe_retreat_point
+
+        bot = SimpleNamespace(
+            game_info=SimpleNamespace(playable_area=Rect((0, 0, 0, 0))),
+            in_pathing_grid=lambda _pt: True,
+        )
+        stalker = _fake_unit(UnitID.STALKER, 20.0, 20.0, is_flying=False, ground_range=6.0)
+        roach = _fake_unit(UnitID.ROACH, 24.0, 20.0, is_flying=False, ground_range=4.0)
+        self.assertTrue(is_pathable_or_flyable(bot, stalker, Point2((20.0, 20.0))))
+
+        retreat = safe_retreat_point(bot, stalker, [roach], 3.5, Point2((12.0, 20.0)))
+        self.assertGreater(retreat.x, 0.0)
+        self.assertGreater(retreat.y, 0.0)
+        self.assertLess(retreat.x, stalker.position.x)
+
+    def test_opponent_bot_cleanup_needed_kills_non_base_units_and_updates_telemetry(self):
+        import asyncio
+        from micro_arena.opponent_bot import ArenaSharedState
+
+        killed: list[list[int]] = []
+
+        async def _debug_kill(tags):
+            killed.append(list(tags))
+
+        shared = ArenaSharedState(fight_active=True, cleanup_needed=True)
+        opp = MicroOpponentBot(shared)
+        zergling = _fake_unit(UnitID.ZERGLING, 30.0, 30.0)
+        zergling.tag = 101
+        zergling.can_attack = True
+        zergling.attack = lambda _t: self.fail("Should not attack during cleanup_needed")
+        spore = _fake_unit(UnitID.SPORECRAWLER, 32.0, 30.0)
+        spore.tag = 102
+        spore.can_attack = True
+        hatch = _fake_unit(UnitID.HATCHERY, 10.0, 10.0)
+        hatch.tag = 103
+        hatch.can_attack = False
+        drone = _fake_unit(UnitID.DRONE, 11.0, 10.0)
+        drone.tag = 104
+        drone.can_attack = True
+
+        opp._units = [zergling, drone]
+        opp._structures = [spore, hatch]
+        # BotAI exposes .units / .structures as properties or attributes; set on instance dict safely
+        opp.__dict__["units"] = [zergling, drone]
+        opp.__dict__["structures"] = [spore, hatch]
+        opp.__dict__["enemy_units"] = []
+        opp.client = SimpleNamespace(debug_kill_unit=_debug_kill)
+        opp.calculate_unit_value = lambda _uid: SimpleNamespace(minerals=50, vespene=0)
+
+        asyncio.run(opp.on_step(10))
+        self.assertEqual(killed, [[101, 102]])
+        self.assertEqual(shared.p2_unit_count, 2)
+
+        # Once units are removed on the next tick, telemetry drops to 0
+        opp.__dict__["units"] = [drone]
+        opp.__dict__["structures"] = [hatch]
+        asyncio.run(opp.on_step(11))
+        self.assertEqual(shared.p2_unit_count, 0)
 
 
 if __name__ == "__main__":

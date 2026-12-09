@@ -17,7 +17,7 @@ from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.position import Point2
 
-from bot.skills.base import UnitSkill
+from bot.skills.base import UnitSkill, collect_danger_effects, dodge_effect_point
 from bot.types import SkillContext
 
 STATIC_DETECTORS = {
@@ -67,7 +67,7 @@ OBSERVER_DETECT_RADIUS = 11.0
 def _clamp_to_map(pos: Point2, bot) -> Point2:
     game_info = getattr(bot, "game_info", None)
     area = getattr(game_info, "playable_area", None) if game_info is not None else None
-    if area is None:
+    if area is None or (area.right - area.x) <= 3.0 or (area.top - area.y) <= 3.0:
         return pos
     pad = 1.5
     x = min(max(pos.x, area.x + pad), area.right - pad)
@@ -262,7 +262,9 @@ class ObserverSkill(UnitSkill):
         """Choose the optimal position to keep cloaked/burrowed threats revealed for friendly shooters."""
 
         ctx_bot = getattr(self, "_bot", None)
-        th_positions = [th.position for th in getattr(ctx_bot, "townhalls", [])] if ctx_bot is not None else []
+        th_positions = [
+            th.position for th in ((getattr(ctx_bot, "townhalls", None) or ()) if ctx_bot is not None else ())
+        ]
 
         def threat_priority(e) -> tuple[int, int, int, float, float]:
             already_covered = 1 if any(p.distance_to(e.position) <= 8.5 for p in covered_positions) else 0
@@ -319,7 +321,7 @@ class ObserverSkill(UnitSkill):
         self._bot = ctx.bot
 
         now = float(getattr(ctx.bot, "time", 0.0))
-        enemy_structs = list(getattr(ctx.bot, "enemy_structures", []))
+        enemy_structs = list(getattr(ctx.bot, "enemy_structures", None) or ())
         all_enemies = list(ctx.enemies) + enemy_structs
 
         static_det = [e for e in all_enemies if e.type_id in STATIC_DETECTORS]
@@ -347,6 +349,7 @@ class ObserverSkill(UnitSkill):
             army_center = ctx.retreat_point
 
         covered_positions: list[Point2] = []
+        aoe_dangers = collect_danger_effects(ctx.bot)
 
         for obs in observers:
             # Track damage so Scanner Sweep / EMP / hidden AA triggers evasion immediately
@@ -374,6 +377,13 @@ class ObserverSkill(UnitSkill):
                 obs.move(escape_pos)
                 continue
 
+            # 1b. Sidestep active AoE effects (Corrosive Bile / Psi Storm / Nuke)
+            if aoe_dangers:
+                dodge_pt = dodge_effect_point(ctx.bot, obs, aoe_dangers, ctx.retreat_point)
+                if dodge_pt is not None:
+                    obs.move(_project_outside_dangers(dodge_pt, dangers, ctx.retreat_point, ctx.bot))
+                    continue
+
             # 2. Reveal cloaked/burrowed threats tightly while staying outside all danger zones
             if cloaked:
                 desired_pos = self._pick_cloak_cover_point(
@@ -382,7 +392,7 @@ class ObserverSkill(UnitSkill):
                 safe_pos = _project_outside_dangers(desired_pos, dangers, army_center, ctx.bot)
                 move_pos = _steer_around_dangers(obs.position, safe_pos, dangers, army_center, ctx.bot)
                 covered_positions.append(safe_pos)
-                if obs.position.distance_to(move_pos) > 0.75:
+                if obs.position.distance_to(move_pos) > 0.4:
                     obs.move(move_pos)
                 continue
 

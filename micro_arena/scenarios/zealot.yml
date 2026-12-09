@@ -41,3 +41,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: charge_zealots_vs_ling_bane_extreme
+    # Extreme outnumbered Zealot test (~1.4x Ling/Bane): anti-bane split & charge trade ratio
+    our_units: { ZEALOT: 8, STALKER: 4 }
+    enemy_units: { ZERGLING: 34, BANELING: 9 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart
