@@ -9,7 +9,13 @@ Generic early-rush & base-intrusion worker micro:
 
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 
-from bot.skills.base import UnitSkill, step_away_point
+from bot.skills.base import (
+    UnitSkill,
+    collect_danger_effects,
+    dodge_effect_point,
+    safe_retreat_point,
+    step_away_point,
+)
 from bot.types import SkillContext
 
 WORKER_TYPES = {UnitID.PROBE, UnitID.SCV, UnitID.DRONE}
@@ -39,17 +45,34 @@ class ProbeSkill(UnitSkill):
         if not probes or not ctx.enemies:
             return
 
+        danger_zones = (
+            collect_danger_effects(ctx.bot, ctx.enemies, include_novas=True)
+            if ctx.bot is not None
+            else []
+        )
+        evacuated_tags: set[int] = set()
+        if danger_zones:
+            for p in probes:
+                dodge_pt = dodge_effect_point(ctx.bot, p, danger_zones, ctx.retreat_point)
+                if dodge_pt is not None:
+                    p.move(dodge_pt)
+                    evacuated_tags.add(p.tag)
+
         threats = [e for e in ctx.enemies if e.can_attack_ground and (not e.is_cloaked or e.is_revealed)]
         if not threats:
             return
 
         # 1. Always evacuate injured Probes near any combat threat
         combat_threats = [e for e in threats if e.type_id not in WORKER_TYPES]
-        evacuated_tags: set[int] = set()
         for p in probes:
+            if p.tag in evacuated_tags:
+                continue
             close = [t for t in combat_threats if p.distance_to(t) <= 6.5]
             if close and (p.shield_percentage < 0.35 or p.health_percentage < 0.85):
-                p.move(step_away_point(p, close, distance=6.0, fallback=ctx.retreat_point))
+                if ctx.bot is not None:
+                    p.move(safe_retreat_point(ctx.bot, p, close, distance=6.0, fallback=ctx.retreat_point))
+                else:
+                    p.move(step_away_point(p, close, distance=6.0, fallback=ctx.retreat_point))
                 evacuated_tags.add(p.tag)
 
         # 2. Generic early-rush defense: pull healthy Probes when intruders are inside our

@@ -41,3 +41,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: archons_vs_hydra_ling_bane_extreme
+    # Extreme outnumbered test (~1.4x Zerg volume): splash choke & shield trade maximization
+    our_units: { ARCHON: 4 }
+    enemy_units: { HYDRALISK: 7, ZERGLING: 22, BANELING: 6 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

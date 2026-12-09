@@ -43,3 +43,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: warp_prism_immortal_vs_roach_ravager_extreme
+    # Extreme outnumbered Warp Prism juggle test (~1.4x Roach/Ravager): infinite pickup trade ratio
+    our_units: { WARPPRISM: 1, IMMORTAL: 3 }
+    enemy_units: { ROACH: 13, RAVAGER: 6 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 55
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

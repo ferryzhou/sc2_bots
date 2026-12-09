@@ -43,3 +43,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: mothership_skytoss_vs_corruptors_extreme
+    # Extreme outnumbered Mothership test (~1.4x Corruptors + 2 Overseers)
+    our_units: { MOTHERSHIP: 1, CARRIER: 3 }
+    enemy_units: { OVERSEER: 2, CORRUPTOR: 14 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 55
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

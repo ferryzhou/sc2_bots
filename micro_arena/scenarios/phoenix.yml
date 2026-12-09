@@ -43,3 +43,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: phoenix_vs_muta_corruptor_extreme
+    # Extreme outnumbered air kiting test (~1.4x Muta/Corruptor): moving-shot trade ratio
+    our_units: { PHOENIX: 6 }
+    enemy_units: { MUTALISK: 11, CORRUPTOR: 5 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

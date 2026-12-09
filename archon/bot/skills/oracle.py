@@ -14,18 +14,24 @@ from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.position import Point2
 
 from bot.skills.base import (
+    DamageTracker,
     UnitSkill,
+    collect_danger_effects,
+    dodge_effect_point,
     effective_range,
+    estimate_unit_damage,
+    get_tick_damage_ledger,
     pick_best_target,
-    step_away_point,
+    record_assigned_damage,
+    safe_retreat_point,
 )
 from bot.types import SkillContext
 
 ORACLE_GROUND_PRIORITY: dict[UnitID, float] = {
-    UnitID.MARINE: 42.0,
-    UnitID.HYDRALISK: 42.0,
-    UnitID.BANELING: 40.0,
-    UnitID.GHOST: 40.0,
+    UnitID.MARINE: 46.0,
+    UnitID.HYDRALISK: 46.0,
+    UnitID.BANELING: 42.0,
+    UnitID.GHOST: 42.0,
     UnitID.HIGHTEMPLAR: 40.0,
     UnitID.ZERGLING: 36.0,
     UnitID.ADEPT: 34.0,
@@ -46,6 +52,7 @@ class OracleSkill(UnitSkill):
     def __init__(self) -> None:
         self._recent_revs: list[tuple[Point2, float]] = []
         self._rev_cd: dict[int, float] = {}
+        self._dmg_tracker = DamageTracker()
 
     def execute(self, ctx: SkillContext) -> None:
         units = list(ctx.units)
@@ -54,7 +61,9 @@ class OracleSkill(UnitSkill):
 
         bot = ctx.bot
         now = float(getattr(bot, "time", 0.0))
+        self._dmg_tracker.update(units, now, min_delta=2.0)
         self._recent_revs = [(pt, ts) for pt, ts in self._recent_revs if now - ts <= 13.0]
+        danger_zones = collect_danger_effects(bot)
 
         hidden_enemies = [
             e
@@ -70,34 +79,32 @@ class OracleSkill(UnitSkill):
         ]
         if not visible_ground and not hidden_enemies:
             for u in units:
-                if u.has_buff(BuffId.ORACLEWEAPON):
+                dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+                if dodge_pt is not None:
+                    u.move(dodge_pt)
+                elif u.has_buff(BuffId.ORACLEWEAPON):
                     u(AbilityId.BEHAVIOR_PULSARBEAMOFF)
                 elif u.distance_to(ctx.target) > 5.0:
                     u.move(ctx.target)
             return
+
+        game_step = float(getattr(getattr(bot, "client", None), "game_step", 4))
+        ready_cd = game_step + 1.5
+        ledger = get_tick_damage_ledger(bot)
 
         healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.30)
         cx = sum(u.position.x for u in units) / len(units)
         cy = sum(u.position.y for u in units) / len(units)
         squad_center = Point2((cx, cy))
 
-        # Shared squad focus target (lowest-HP AA/Light ground threat near flock) so Oracles
-        # delete Marines/Hydras sequentially and rapidly cut incoming anti-air DPS.
-        squad_ground = [e for e in visible_ground if e.distance_to(squad_center) <= 12.0]
-        focus_ground = None
-        if squad_ground:
-            focus_ground = max(
-                squad_ground,
-                key=lambda e: (
-                    ORACLE_GROUND_PRIORITY.get(e.type_id, 10.0)
-                    + (26.0 if e.can_attack_air else 0.0)
-                    + (18.0 if e.is_light else 0.0)
-                    + 55.0 * (1.0 - (e.health + e.shield) / max(1.0, e.health_max + e.shield_max))
-                    - 4.0 * e.distance_to(squad_center)
-                ),
-            )
-
-        for u in units:
+        for u in sorted(
+            units,
+            key=lambda t: (
+                float(getattr(t, "weapon_cooldown", 0.0)) > ready_cd,
+                float(getattr(t, "weapon_cooldown", 0.0)),
+                t.tag,
+            ),
+        ):
             energy = float(getattr(u, "energy", 0.0))
             beam_on = u.has_buff(BuffId.ORACLEWEAPON)
 
@@ -116,47 +123,60 @@ class OracleSkill(UnitSkill):
                     self._rev_cd[u.tag] = now + 1.0
                     continue
 
+            # 0b. Dodge AoE effects (Biles, Psi Storms, Nukes)
+            dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+            if dodge_pt is not None:
+                u.move(dodge_pt)
+                continue
+
             aa_threats = [
                 e
                 for e in ctx.enemies
                 if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 1.6
             ]
 
-            # 1. Pull focused Oracle out of AA fire immediately when shields break (keep beam ON
-            #    so we don't waste a tick or 25 energy re-activating when re-engaging).
+            # 1. Pull actively focused Oracle out of AA fire when shields break; as soon as
+            #    enemy aggro switches off (not recently_hit), fly right back in for high DPS uptime.
+            recently_hit = self._dmg_tracker.recently_hit(u.tag, now, window=0.60)
             if (
                 healthy_allies >= 1
-                and u.shield_percentage < 0.25
+                and u.shield_percentage < 0.24
                 and u.health_percentage < 0.95
                 and aa_threats
+                and (recently_hit or u.shield_percentage < 0.12)
             ):
-                u.move(step_away_point(u, aa_threats, distance=6.5, fallback=ctx.retreat_point))
+                u.move(safe_retreat_point(bot, u, aa_threats, distance=4.0, fallback=ctx.retreat_point))
                 continue
 
-            # 2. Engage ground targets with Pulsar Beam (36 DPS vs Light)
+            # 2. Engage ground targets with Pulsar Beam (36 DPS vs Light) + overkill prevention
             nearby_ground = [e for e in visible_ground if u.distance_to(e) <= 13.0]
             if nearby_ground:
-                if focus_ground is not None and u.distance_to(focus_ground) <= 6.2:
-                    target = focus_ground
-                else:
-                    target = pick_best_target(
-                        u,
-                        nearby_ground,
-                        priority_bonus=ORACLE_GROUND_PRIORITY,
-                        prefer_light=True,
-                        max_extra_range=8.0,
-                    )
+                target = pick_best_target(
+                    u,
+                    nearby_ground,
+                    priority_bonus=ORACLE_GROUND_PRIORITY,
+                    prefer_light=True,
+                    max_extra_range=8.0,
+                    assigned_damage=ledger,
+                    shot_dmg_fn=estimate_unit_damage,
+                    threat_weight=2.0,
+                    squad_center=squad_center,
+                )
                 if target is not None:
                     dist = u.distance_to(target)
+                    rng = effective_range(u, target)
                     if not beam_on:
                         if energy >= 26.0 and dist <= 6.2:
                             u(AbilityId.BEHAVIOR_PULSARBEAMON)
-                            continue
-                        if energy < 26.0:
-                            # Out of Pulsar Beam energy: stay safe away from AA
+                        elif energy < 26.0:
                             if aa_threats:
-                                u.move(step_away_point(u, aa_threats, distance=6.0, fallback=ctx.retreat_point))
-                            continue
+                                u.move(safe_retreat_point(bot, u, aa_threats, distance=5.5, fallback=ctx.retreat_point))
+                        else:
+                            u.move(target.position)
+                        continue
+
+                    if beam_on and dist <= rng + 0.35 and float(getattr(u, "weapon_cooldown", 0.0)) <= ready_cd:
+                        record_assigned_damage(ledger, target.tag, estimate_unit_damage(u, target))
                     u.attack(target)
                     continue
 
@@ -164,7 +184,7 @@ class OracleSkill(UnitSkill):
             if beam_on:
                 u(AbilityId.BEHAVIOR_PULSARBEAMOFF)
             elif aa_threats:
-                u.move(step_away_point(u, aa_threats, distance=5.5, fallback=ctx.retreat_point))
+                u.move(safe_retreat_point(bot, u, aa_threats, distance=5.0, fallback=ctx.retreat_point))
             elif visible_ground:
                 closest_g = min(visible_ground, key=lambda e: u.distance_to(e))
                 u.move(closest_g.position)

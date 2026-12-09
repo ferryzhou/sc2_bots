@@ -76,3 +76,35 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: pvt_colossus_stalker_disruptor_ht_vs_bio_viking_extreme
+    # Extreme PvT late-game outnumbered test (~1.4x Terran bio+viking army)
+    our_units: { ZEALOT: 4, STALKER: 6, COLOSSUS: 2, DISRUPTOR: 2, HIGHTEMPLAR: 2 }
+    enemy_units: { MARINE: 22, MARAUDER: 8, MEDIVAC: 4, VIKINGFIGHTER: 6 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 55
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart
+
+  - name: pvz_cia_storm_disruptor_vs_hydra_ling_bane_extreme
+    # Extreme PvZ swarm outnumbered test (~1.4x Hydra/Ling/Bane wave)
+    our_units: { ZEALOT: 6, IMMORTAL: 2, ARCHON: 3, HIGHTEMPLAR: 2, DISRUPTOR: 2 }
+    enemy_units: { HYDRALISK: 14, ZERGLING: 34, BANELING: 11 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 55
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart
+
+  - name: skytoss_mothership_carrier_tempest_ht_vs_corruptor_hydra_extreme
+    # Extreme Skytoss outnumbered test (~1.4x Corruptor/Hydra army)
+    our_units: { MOTHERSHIP: 1, CARRIER: 3, TEMPEST: 2, HIGHTEMPLAR: 2, ARCHON: 2 }
+    enemy_units: { OVERSEER: 2, CORRUPTOR: 13, HYDRALISK: 11 }
+    spawn_distance: 16
+    rounds: 3
+    max_seconds: 55
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

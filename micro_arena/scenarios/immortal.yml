@@ -41,3 +41,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: immortals_vs_siege_marauder_extreme
+    # Extreme outnumbered armored-siege test (~1.4x Tanks + Marauders)
+    our_units: { IMMORTAL: 4, ZEALOT: 4 }
+    enemy_units: { SIEGETANK: 4, MARAUDER: 11, MEDIVAC: 2 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

@@ -17,10 +17,11 @@ from sc2.unit import Unit
 
 from bot.skills.base import (
     UnitSkill,
+    VelocityTracker,
     collect_danger_effects,
     dodge_effect_point,
     effective_range,
-    step_away_point,
+    safe_retreat_point,
 )
 from bot.types import SkillContext
 
@@ -47,9 +48,9 @@ SUPPORT_FEEDBACK_TYPES: dict[UnitID, float] = {
 # Per-unit weights for Psi Storm cluster scoring (favors fragile clumped bio/air)
 STORM_TARGET_WEIGHT: dict[UnitID, float] = {
     UnitID.MARINE: 1.35,
-    UnitID.HYDRALISK: 1.75,
+    UnitID.HYDRALISK: 2.60,
     UnitID.MUTALISK: 1.90,
-    UnitID.BANELING: 1.50,
+    UnitID.BANELING: 2.40,
     UnitID.ZERGLING: 0.75,
     UnitID.ZEALOT: 1.15,
     UnitID.ADEPT: 1.25,
@@ -66,13 +67,17 @@ STORM_TARGET_WEIGHT: dict[UnitID, float] = {
 }
 
 STORM_RADIUS = 1.65
-STORM_OVERLAP_DIST = 1.85
+STORM_OVERLAP_DIST = 2.35
 STORM_CAST_RANGE = 9.0
 FEEDBACK_CAST_RANGE = 10.0
 
 
-def _is_already_stormed(pos: Point2, active_storms: list[Point2]) -> bool:
-    return any(pos.distance_to(s) <= STORM_OVERLAP_DIST for s in active_storms)
+def _is_already_stormed(
+    pos: Point2,
+    active_storms: list[Point2],
+    overlap_dist: float = STORM_OVERLAP_DIST,
+) -> bool:
+    return any(pos.distance_to(s) <= overlap_dist for s in active_storms)
 
 
 def _pick_storm_point(
@@ -80,46 +85,79 @@ def _pick_storm_point(
     enemies: list[Unit],
     active_storms: list[Point2],
     min_value: float = 2.2,
+    vel: dict[int, tuple[float, float]] | None = None,
+    friendly_ground: list[Unit] | None = None,
+    max_extra_range: float = 2.5,
 ) -> Point2 | None:
     """Find the highest-value non-overlapping Psi Storm center within cast reach."""
+    vel_map = vel or {}
+    melee_allies = [
+        a for a in (friendly_ground or []) if float(getattr(a, "ground_range", 6.0) or 0.0) <= 2.5
+    ]
+    has_flying_combat = any(e.is_flying and getattr(e, "can_attack", False) for e in enemies)
+    overlap_dist = STORM_OVERLAP_DIST if has_flying_combat else 1.85
+
+    def _lead_pos(e: Unit) -> Point2:
+        # Lead flying combat units (Mutas) and fast ground units clear of charging Zealots
+        spd = float(getattr(e, "real_speed", 0.0) or 0.0)
+        is_fast_air = e.is_flying and getattr(e, "can_attack", False)
+        clear_of_melee = all(e.distance_to(a) > 4.0 for a in melee_allies)
+        is_fast_ground = (not e.is_flying) and clear_of_melee and (
+            e.type_id in (UnitID.ZERGLING, UnitID.BANELING) or spd >= 4.2
+        )
+        if not (is_fast_air or is_fast_ground):
+            return e.position
+        vx, vy = vel_map.get(e.tag, (0.0, 0.0))
+        if vx == 0.0 and vy == 0.0:
+            return e.position
+        lead_s = 0.40 if is_fast_air else 0.25
+        return Point2((e.position.x + vx * lead_s, e.position.y + vy * lead_s))
+
+    all_non_struct = [(e, _lead_pos(e)) for e in enemies if not e.is_structure]
+    max_reach = STORM_CAST_RANGE + max_extra_range
     candidates = [
-        e
-        for e in enemies
-        if not e.is_structure
-        and unit.distance_to(e) <= STORM_CAST_RANGE + 2.5
-        and not _is_already_stormed(e.position, active_storms)
+        (e, pos)
+        for e, pos in all_non_struct
+        if unit.distance_to(pos) <= max_reach
+        and not _is_already_stormed(pos, active_storms, overlap_dist)
     ]
     if not candidates:
         return None
 
     best_pt: Point2 | None = None
     best_score = -1e9
-    all_non_struct = [e for e in enemies if not e.is_structure]
 
-    for anchor in candidates:
-        cluster = [o for o in all_non_struct if o.position.distance_to(anchor.position) <= STORM_RADIUS + 0.35]
+    for _anchor, anchor_pos in candidates:
+        cluster = [
+            (o, o_pos)
+            for o, o_pos in all_non_struct
+            if o_pos.distance_to(anchor_pos) <= STORM_RADIUS + 0.35
+        ]
         if not cluster:
             continue
         wx = 0.0
         wy = 0.0
         w_sum = 0.0
-        for o in cluster:
+        for o, o_pos in cluster:
             w = STORM_TARGET_WEIGHT.get(o.type_id, 1.0 if o.is_biological else 0.8)
-            wx += o.position.x * w
-            wy += o.position.y * w
+            wx += o_pos.x * w
+            wy += o_pos.y * w
             w_sum += w
         if w_sum < min_value:
             continue
 
         center = Point2((wx / w_sum, wy / w_sum))
-        if _is_already_stormed(center, active_storms):
+        if _is_already_stormed(center, active_storms, overlap_dist):
             continue
         dist = unit.distance_to(center)
-        if dist > STORM_CAST_RANGE + 2.5:
+        if dist > max_reach:
             continue
 
         in_range_bonus = 1.5 if dist <= STORM_CAST_RANGE + 0.2 else -0.4 * (dist - STORM_CAST_RANGE)
-        score = w_sum + in_range_bonus
+        melee_hits = sum(
+            1 for a in melee_allies if a.position.distance_to(center) <= 2.45
+        )
+        score = w_sum + in_range_bonus - 1.1 * melee_hits
         if score > best_score:
             best_score = score
             best_pt = center
@@ -169,39 +207,52 @@ class HighTemplarSkill(UnitSkill):
     def __init__(self) -> None:
         self._recent_storms: list[tuple[Point2, float]] = []
         self._cast_cd: dict[int, float] = {}
+        self._last_storm_at: float = -10.0
+        self._vel_tracker = VelocityTracker()
 
     def execute(self, ctx: SkillContext) -> None:
         units = list(ctx.units)
         if not units:
             return
         enemies = [e for e in ctx.enemies if not (e.is_cloaked and not e.is_revealed)]
+        bot = ctx.bot
+        danger_zones = collect_danger_effects(bot, ctx.enemies, include_novas=True)
         if not enemies:
             for u in units:
+                if danger_zones:
+                    dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+                    if dodge_pt is not None:
+                        u.move(dodge_pt)
+                        continue
                 if u.distance_to(ctx.target) > 5.0:
                     u.move(ctx.target)
             return
 
-        bot = ctx.bot
         now = float(getattr(bot, "time", 0.0))
 
         # Prune expired storm records (Psi Storm lasts ~2.86s)
-        self._recent_storms = [(pt, ts) for pt, ts in self._recent_storms if now - ts <= 3.1]
+        self._recent_storms = [(pt, ts) for pt, ts in self._recent_storms if now - ts <= 2.9]
 
         # Combine active engine storm effects with recently issued storm orders
         active_storms: list[Point2] = [pt for pt, _ in self._recent_storms]
         state = getattr(bot, "state", None)
-        for eff in getattr(state, "effects", ()):
+        for eff in (getattr(state, "effects", None) or ()):
             if eff.id == EffectId.PSISTORMPERSISTENT:
                 for pos in eff.positions:
                     active_storms.append(pos)
 
-        danger_zones = collect_danger_effects(bot)
+        vel = self._vel_tracker.update(enemies, now)
+        has_flying_combat = any(e.is_flying and getattr(e, "can_attack", False) for e in enemies)
+        has_feedback_target = any(
+            not e.is_structure and float(getattr(e, "energy", 0.0)) >= 45.0 for e in enemies
+        )
 
         frontline = [
             a
             for a in ctx.allies
             if a.type_id not in (UnitID.HIGHTEMPLAR, UnitID.PROBE, UnitID.OBSERVER)
         ]
+        friendly_ground = [a for a in frontline if not a.is_flying]
         enemy_cx = sum(e.position.x for e in enemies) / len(enemies)
         enemy_cy = sum(e.position.y for e in enemies) / len(enemies)
         enemy_center = Point2((enemy_cx, enemy_cy))
@@ -224,24 +275,30 @@ class HighTemplarSkill(UnitSkill):
             ):
                 continue
 
-            # 0b. Step out of active AoE danger zones (Corrosive Bile / enemy Psi Storm / Nuke)
+            # 0b. Step out of active AoE danger zones (Corrosive Bile / Psi Storm / Nuke / Nova)
             if danger_zones:
                 dodge_pt = dodge_effect_point(bot, u, danger_zones, shelter_pt)
                 if dodge_pt is not None:
                     u.move(dodge_pt)
                     continue
 
+            energy = float(getattr(u, "energy", 0.0))
+            ready_to_cast = now >= self._cast_cd.get(u.tag, 0.0)
+            out_of_casts = energy < 50.0 or (energy < 75.0 and not has_feedback_target)
             threats = [
                 e
                 for e in enemies
-                if e.can_attack and u.distance_to(e) <= effective_range(e, u) + 1.8
+                if (e.can_attack and u.distance_to(e) <= effective_range(e, u) + 1.8)
+                or (
+                    e.type_id == UnitID.BANELING
+                    and u.distance_to(e) <= 3.2
+                    and (out_of_casts or u.health_percentage < 0.45)
+                )
             ]
-            energy = float(getattr(u, "energy", 0.0))
-            ready_to_cast = now >= self._cast_cd.get(u.tag, 0.0)
 
-            # 1. Retreat immediately if out of spell energy or critically wounded
-            if threats and (energy < 50.0 or not ready_to_cast or u.health_percentage < 0.45):
-                u.move(step_away_point(u, threats, distance=4.5, fallback=shelter_pt))
+            # 1. Retreat immediately if out of usable spell casts or critically wounded
+            if threats and (out_of_casts or not ready_to_cast or u.health_percentage < 0.45):
+                u.move(safe_retreat_point(bot, u, threats, distance=4.5, fallback=shelter_pt))
                 continue
 
             # 2. Priority Feedback on lethal enemy spellcasters (Ghost, HT, Infestor, Viper, Raven)
@@ -255,13 +312,22 @@ class HighTemplarSkill(UnitSkill):
                     self._cast_cd[u.tag] = now + 0.35
                     continue
 
-            # 3. Non-stacking Psi Storm on highest-value enemy cluster
+            # 3. Non-stacking Psi Storm on highest-value enemy cluster (with fast-unit velocity lead)
             if energy >= 75.0 and ready_to_cast:
-                storm_pt = _pick_storm_point(u, enemies, active_storms, min_value=min_storm_val)
+                storm_pt = _pick_storm_point(
+                    u,
+                    enemies,
+                    active_storms,
+                    min_value=min_storm_val,
+                    vel=vel,
+                    friendly_ground=friendly_ground,
+                    max_extra_range=2.2,
+                )
                 if storm_pt is not None:
                     u(AbilityId.PSISTORM_PSISTORM, storm_pt)
                     active_storms.append(storm_pt)
                     self._recent_storms.append((storm_pt, now))
+                    self._last_storm_at = now
                     self._cast_cd[u.tag] = now + 0.4
                     continue
 
@@ -281,10 +347,21 @@ class HighTemplarSkill(UnitSkill):
                     self._cast_cd[u.tag] = now + 0.35
                     continue
 
-            # 5. Safe positioning: never dive for weak Psi Blast auto-attack; stay behind frontline
+            # 5. Safe positioning: never dive for weak Psi Blast auto-attack while frontline holds;
+            #    only step in to finish near-dead stragglers when frontline has fallen and HT is healthy.
+            if (
+                not frontline
+                and not has_flying_combat
+                and (u.health + u.shield) >= 40.0
+                and len(enemies) <= 3
+            ):
+                weakest_e = min(enemies, key=lambda e: e.health + e.shield)
+                if (weakest_e.health + weakest_e.shield) <= 24.0:
+                    u.attack(weakest_e)
+                    continue
             if threats:
-                u.move(step_away_point(u, threats, distance=4.5, fallback=shelter_pt))
-            elif energy < 50.0:
+                u.move(safe_retreat_point(bot, u, threats, distance=4.5, fallback=shelter_pt))
+            elif out_of_casts:
                 if u.distance_to(shelter_pt) > 2.0:
                     u.move(shelter_pt)
             else:

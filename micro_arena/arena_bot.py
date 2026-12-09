@@ -295,10 +295,14 @@ class MicroArenaBot(BotAI):
             ours = self._all_non_base_our_units()
             e_units, e_structs = self._all_non_base_enemy_units()
             tags = [u.tag for u in ours] + [e.tag for e in e_units] + [s.tag for s in e_structs]
-            if tags:
-                await self.client.debug_kill_unit(tags)
-                self._wait_until_iter = iteration + 6
+            p2_remaining = sc.enemy_ai != "computer" and self.shared.p2_unit_count > 0
+            if tags or p2_remaining:
+                self.shared.cleanup_needed = True
+                if tags:
+                    await self.client.debug_kill_unit(tags)
+                self._wait_until_iter = iteration + 4
                 return
+            self.shared.cleanup_needed = False
             if sc.upgrades and not self._upgrades_applied:
                 await self.client.debug_upgrade()
                 self._upgrades_applied = True

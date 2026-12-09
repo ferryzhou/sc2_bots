@@ -73,3 +73,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: blink_stalkers_vs_roach_ravager_extreme
+    # Extreme outnumbered Blink test (~1.4x Roach/Ravager): blink-back & bile dodging trade ratio
+    our_units: { STALKER: 10 }
+    enemy_units: { ROACH: 13, RAVAGER: 6 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

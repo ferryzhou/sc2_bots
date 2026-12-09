@@ -43,3 +43,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: oracle_vs_hydra_ling_extreme
+    # Extreme outnumbered Oracle test (~1.4x Hydra/Ling): Pulsar Beam burst & stasis trade
+    our_units: { ORACLE: 4, ADEPT: 4 }
+    enemy_units: { HYDRALISK: 8, ZERGLING: 22 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

@@ -43,3 +43,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: dt_vs_overseer_hydra_roach_extreme
+    # Extreme outnumbered DT test (~1.4x Zerg volume): shadow-stride trade maximization
+    our_units: { DARKTEMPLAR: 6 }
+    enemy_units: { OVERSEER: 2, HYDRALISK: 8, ROACH: 6 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 50
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart

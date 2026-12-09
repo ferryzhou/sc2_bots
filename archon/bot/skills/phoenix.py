@@ -7,11 +7,26 @@ Core behaviors:
   (Siege Tanks, Immortals, Ghosts, Ravagers) with Graviton Beam while allies shoot them down.
 """
 
+import math
+
 from sc2.ids.ability_id import AbilityId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.position import Point2
 
-from bot.skills.base import UnitSkill, can_shoot_target, effective_range, pick_best_target, step_away_point
+from bot.skills.base import (
+    DamageTracker,
+    UnitSkill,
+    can_shoot_target,
+    collect_danger_effects,
+    dodge_effect_point,
+    effective_range,
+    estimate_unit_damage,
+    get_tick_damage_ledger,
+    is_pathable_or_flyable,
+    pick_best_target,
+    record_assigned_damage,
+    safe_retreat_point,
+)
 from bot.types import SkillContext
 
 PHOENIX_AIR_PRIORITY: dict[UnitID, float] = {
@@ -26,6 +41,7 @@ PHOENIX_AIR_PRIORITY: dict[UnitID, float] = {
     UnitID.LIBERATORAG: 32.0,
     UnitID.VIKINGFIGHTER: 28.0,
     UnitID.VOIDRAY: 26.0,
+    UnitID.CORRUPTOR: 26.0,
     UnitID.OVERSEER: 24.0,
     UnitID.OVERLORD: 14.0,
 }
@@ -40,44 +56,56 @@ GRAVITON_TARGETS: dict[UnitID, float] = {
 }
 
 
+def _orbital_kite_point(bot, unit, target, aa_threats, desired_range: float, fallback: Point2) -> Point2:
+    """Move tangentially around target while staying inside desired_range and away from threats."""
+    dx = unit.position.x - target.position.x
+    dy = unit.position.y - target.position.y
+    base_ang = math.atan2(dy, dx)
+    cands: list[Point2] = []
+    for delta in (0.45, -0.45, 0.85, -0.85):
+        ang = base_ang + delta
+        pt = Point2(
+            (
+                target.position.x + desired_range * math.cos(ang),
+                target.position.y + desired_range * math.sin(ang),
+            )
+        )
+        if is_pathable_or_flyable(bot, unit, pt):
+            cands.append(pt)
+    if not cands:
+        return safe_retreat_point(bot, unit, aa_threats, distance=2.8, fallback=fallback, tangent_bias=True)
+    return max(cands, key=lambda c: min(c.distance_to(t.position) for t in aa_threats))
+
+
 class PhoenixSkill(UnitSkill):
     name = "phoenix"
     unit_types = (UnitID.PHOENIX,)
 
     def __init__(self) -> None:
         self._lift_cd: dict[int, float] = {}
+        self._dmg_tracker = DamageTracker()
 
     def execute(self, ctx: SkillContext) -> None:
         units = list(ctx.units)
         if not units:
             return
 
-        now = ctx.bot.time
+        bot = ctx.bot
+        now = float(getattr(bot, "time", 0.0))
+        self._dmg_tracker.update(units, now, min_delta=2.0)
+        danger_zones = collect_danger_effects(bot)
+
         air_enemies = [e for e in ctx.enemies if e.is_flying and can_shoot_target(units[0], e)]
         cx = sum(u.position.x for u in units) / len(units)
         cy = sum(u.position.y for u in units) / len(units)
         squad_center = Point2((cx, cy))
 
-        # Shared squad focus target on light/high-priority air so Phoenixes delete threats sequentially
-        focus_air = None
-        if air_enemies:
-            squad_air = [e for e in air_enemies if e.distance_to(squad_center) <= 15.0]
-            if squad_air:
-                focus_air = max(
-                    squad_air,
-                    key=lambda e: (
-                        PHOENIX_AIR_PRIORITY.get(e.type_id, 10.0)
-                        + (24.0 if e.is_light else 0.0)
-                        + 50.0 * (1.0 - (e.health + e.shield) / max(1.0, e.health_max + e.shield_max))
-                        - 2.5 * e.distance_to(squad_center)
-                    ),
-                )
-
         enemy_by_tag = {e.tag: e for e in ctx.enemies}
         channeling_tags: set[int] = set()
         for u in units:
-            if u.orders and u.orders[0].ability.id == AbilityId.GRAVITONBEAM_GRAVITONBEAM:
-                tgt = enemy_by_tag.get(u.orders[0].target)
+            orders = getattr(u, "orders", ()) or ()
+            if orders and getattr(getattr(orders[0], "ability", None), "id", None) == AbilityId.GRAVITONBEAM_GRAVITONBEAM:
+                tgt = enemy_by_tag.get(getattr(orders[0], "target", None))
                 if tgt is not None and (tgt.is_flying or u.distance_to(tgt) <= 5.2):
                     channeling_tags.add(u.tag)
 
@@ -85,68 +113,98 @@ class PhoenixSkill(UnitSkill):
         max_lifters = max(1, len(units) // 2)
         healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.20 or u.health_percentage >= 0.70)
 
-        game_step = float(getattr(getattr(ctx.bot, "client", None), "game_step", 4))
+        game_step = float(getattr(getattr(bot, "client", None), "game_step", 4))
         ready_cd = game_step + 1.5
+        ledger = get_tick_damage_ledger(bot)
 
-        for u in units:
+        for u in sorted(
+            units,
+            key=lambda t: (
+                float(getattr(t, "weapon_cooldown", 0.0)) > ready_cd,
+                float(getattr(t, "weapon_cooldown", 0.0)),
+                t.tag,
+            ),
+        ):
             # 0. Never interrupt a Phoenix actively channeling Graviton Beam on a lifted target
             if u.tag in channeling_tags:
                 continue
 
-            # 1. Pull wounded Phoenix out of enemy AA fire if other Phoenixes can keep fighting.
-            #    Use a tight margin when Phoenix outranges the threat so wounded Phoenixes can keep
-            #    shooting at max range instead of disengaging completely.
+            # 0b. Dodge AoE effects (Biles, Psi Storms, Nukes)
+            dodge_pt = dodge_effect_point(bot, u, danger_zones, ctx.retreat_point)
+            if dodge_pt is not None:
+                u.move(dodge_pt)
+                continue
+
+            # 1. Pull actively focused wounded Phoenix out of enemy AA fire if others can hold.
             aa_threats = [
                 e
                 for e in ctx.enemies
                 if e.can_attack_air
-                and u.distance_to(e) <= effective_range(e, u) + (0.6 if effective_range(u, e) > effective_range(e, u) + 0.4 else 1.8)
+                and u.distance_to(e) <= effective_range(e, u) + (0.8 if effective_range(u, e) > effective_range(e, u) + 0.4 else 1.8)
             ]
+            recently_hit = self._dmg_tracker.recently_hit(u.tag, now, window=0.65)
             if (
                 healthy_allies >= 1
-                and u.shield_percentage < 0.22
-                and u.health_percentage < 0.75
+                and u.shield_percentage < 0.25
+                and u.health_percentage < 0.80
                 and aa_threats
+                and (recently_hit or u.shield_percentage < 0.12)
             ):
                 outranges_all = all(effective_range(u, e) > effective_range(e, u) + 0.4 for e in aa_threats)
-                retreat_dist = 2.6 if outranges_all else 6.0
-                u.move(step_away_point(u, aa_threats, distance=retreat_dist, fallback=ctx.retreat_point))
+                retreat_dist = 3.0 if outranges_all else 5.5
+                u.move(safe_retreat_point(bot, u, aa_threats, distance=retreat_dist, fallback=ctx.retreat_point))
                 continue
 
             # 2. Engage air threats (including enemy units currently lifted by Graviton Beam)
             nearby_air = [e for e in air_enemies if u.distance_to(e) <= 15.0]
             if nearby_air:
-                if focus_air is not None and u.distance_to(focus_air) <= effective_range(u, focus_air) + 4.5:
-                    target = focus_air
-                else:
-                    target = pick_best_target(
-                        u,
-                        nearby_air,
-                        priority_bonus=PHOENIX_AIR_PRIORITY,
-                        prefer_light=True,
-                        max_extra_range=6.0,
-                    )
+                target = pick_best_target(
+                    u,
+                    nearby_air,
+                    priority_bonus=PHOENIX_AIR_PRIORITY,
+                    prefer_light=True,
+                    max_extra_range=6.0,
+                    assigned_damage=ledger,
+                    shot_dmg_fn=estimate_unit_damage,
+                    threat_weight=2.0,
+                    squad_center=squad_center,
+                )
                 if target is not None:
                     t_dist = u.distance_to(target)
                     t_rng = effective_range(u, target)
-                    # Pro Phoenix move-shoot kiting: keep firing on cooldown while stepping just outside
-                    # shorter-range enemy AA (Mutalisks, Corruptors with Anion Pulse-Crystals, Marines)
-                    # without flying past our own weapon range and losing DPS uptime.
+                    if float(getattr(u, "weapon_cooldown", 0.0)) <= ready_cd and t_dist <= t_rng + 0.35:
+                        record_assigned_damage(ledger, target.tag, estimate_unit_damage(u, target))
+
+                    # True move-shoot range-holding kite against shorter-range AA (Mutalisk 3,
+                    # Corruptor 6 vs 7 with upgrade, Marine 5, Hydra 5-6). Never kite away from
+                    # longer-range AA (e.g. 9-range Vikings) when healthy.
                     kite_threats = [
                         e
                         for e in ctx.enemies
                         if e.can_attack_air
+                        and effective_range(u, e) >= effective_range(e, u) - 0.1
                         and (
                             (not e.is_flying and u.distance_to(e) <= effective_range(e, u) + 1.4)
                             or (
                                 e.is_flying
                                 and e.type_id != UnitID.PHOENIX
-                                and u.distance_to(e) <= effective_range(e, u) + 0.6
+                                and u.distance_to(e) <= effective_range(e, u) + 1.5
                             )
                         )
                     ]
-                    if kite_threats and u.weapon_cooldown > ready_cd and t_dist <= t_rng - 0.15:
-                        u.move(step_away_point(u, kite_threats, distance=2.2, fallback=ctx.retreat_point))
+                    if kite_threats and t_dist <= t_rng - 0.35:
+                        u.move(
+                            safe_retreat_point(
+                                bot,
+                                u,
+                                kite_threats,
+                                distance=3.2,
+                                fallback=ctx.retreat_point,
+                                tangent_bias=True,
+                            )
+                        )
+                    elif kite_threats and t_dist <= t_rng - 0.05:
+                        u.move(_orbital_kite_point(bot, u, target, kite_threats, max(1.5, t_rng - 0.3), ctx.retreat_point))
                     else:
                         u.attack(target)
                     continue
@@ -193,6 +251,6 @@ class PhoenixSkill(UnitSkill):
                 closest_air = min(air_enemies, key=lambda e: u.distance_to(e))
                 u.attack(closest_air)
             elif aa_threats:
-                u.move(step_away_point(u, aa_threats, distance=5.5, fallback=ctx.retreat_point))
+                u.move(safe_retreat_point(bot, u, aa_threats, distance=5.0, fallback=ctx.retreat_point))
             elif u.distance_to(ctx.target) > 5.0:
                 u.move(ctx.target)

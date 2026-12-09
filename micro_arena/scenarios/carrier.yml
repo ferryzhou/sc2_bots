@@ -43,3 +43,13 @@ scenarios:
     upgrades: true
     tier: elite
     enemy_ai: smart
+  - name: carrier_vs_corruptor_swarm_extreme
+    # Extreme outnumbered air test (~1.45x Corruptor swarm): kite & interceptor leash trade ratio
+    our_units: { CARRIER: 4 }
+    enemy_units: { CORRUPTOR: 13 }
+    spawn_distance: 15
+    rounds: 3
+    max_seconds: 55
+    upgrades: true
+    tier: extreme
+    enemy_ai: smart
