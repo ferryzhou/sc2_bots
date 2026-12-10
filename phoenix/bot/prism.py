@@ -7,6 +7,7 @@ from ares.behaviors.combat.individual import KeepUnitSafe, PathUnitToTarget
 from sc2.ids.ability_id import AbilityId
 from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
+from sc2.ids.upgrade_id import UpgradeId
 from sc2.position import Point2
 from sc2.unit import Unit
 from sc2.units import Units
@@ -89,6 +90,47 @@ class PrismMixin:
             return prism.position
         return anchor
 
+    def _prism_harass_target(
+        self, enemy_combat: Units, aa_threats: list[Unit], anchor: Point2
+    ) -> Optional[Point2]:
+        """Pick an undefended enemy expansion for backline Warp Prism Chargelot warp-ins."""
+        if (
+            UpgradeId.CHARGE not in self.state.upgrades
+            or len(self.townhalls) < 3
+            or self.structures(UnitID.WARPGATE).ready.amount < 4
+            or self._serious_home_threat()
+            or (enemy_combat and enemy_combat.closest_distance_to(anchor) < 16.0)
+        ):
+            return None
+        enemy_ths = self.enemy_structures.of_type(
+            {
+                UnitID.COMMANDCENTER,
+                UnitID.ORBITALCOMMAND,
+                UnitID.NEXUS,
+                UnitID.HATCHERY,
+                UnitID.LAIR,
+                UnitID.HIVE,
+            }
+        )
+        if not enemy_ths:
+            return None
+        safe_ths = [
+            th
+            for th in enemy_ths
+            if not any(e.distance_to(th) < 14.0 for e in aa_threats)
+        ]
+        if not safe_ths:
+            return None
+        best = min(
+            safe_ths,
+            key=lambda th: (
+                sum(1 for e in enemy_combat if e.distance_to(th) < 14.0),
+                0 if th.distance_to(self.enemy_start_locations[0]) > 10.0 else 1,
+                -th.distance_to(anchor),
+            ),
+        )
+        return self._clamp_to_map(best.position.towards(self.game_info.map_center, -4.5))
+
     def _step_single_prism(
         self,
         prism: Unit,
@@ -97,7 +139,7 @@ class PrismMixin:
         aa_threats: list[Unit],
         anchor: Point2,
     ) -> None:
-        """Execute pickup/drop juggle, AA safety, or forward Phasing Mode for one Prism."""
+        """Execute pickup/drop juggle, AA safety, or forward/harass Phasing Mode."""
         air_grid = self.mediator.get_air_grid
         passengers = getattr(prism, "passengers", set())
         cargo_used = getattr(prism, "cargo_used", len(passengers))
@@ -106,12 +148,19 @@ class PrismMixin:
             for e in aa_threats
             if e.distance_to(prism) < max(e.air_range, 7.0) + 2.2
         ]
+        harass_pos = self._prism_harass_target(enemy_combat, aa_threats, anchor)
         if prism.type_id == UnitID.WARPPRISMPHASING:
+            in_harass_phase = (
+                harass_pos is not None and prism.distance_to(harass_pos) < 8.0
+            )
             need_unphase = (
                 bool(near_aa)
-                or not self._commenced_attack
+                or prism.has_buff(BuffId.LOCKON)
                 or prism.shield_percentage < 0.75
-                or prism.distance_to(anchor) > 16.0
+                or (
+                    not in_harass_phase
+                    and (not self._commenced_attack or prism.distance_to(anchor) > 16.0)
+                )
                 or self._prism_pickup_candidate(prism, ground_allies, enemy_combat)
                 is not None
             )
@@ -147,9 +196,20 @@ class PrismMixin:
             self.register_behavior(maneuver)
             return
 
-        if prism.has_buff(BuffId.LOCKON) or (
-            bool(near_aa) and prism.shield_percentage < 0.35
-        ):
+        if prism.has_buff(BuffId.LOCKON):
+            cyclones = [e for e in aa_threats if e.type_id == UnitID.CYCLONE]
+            src = (
+                min(cyclones, key=lambda c: prism.distance_to(c)).position
+                if cyclones
+                else (near_aa[0].position if near_aa else self.enemy_start_locations[0])
+            )
+            flee_pos = self._clamp_to_map(prism.position.towards(src, -10.0))
+            maneuver = CombatManeuver()
+            maneuver.add(PathUnitToTarget(unit=prism, grid=air_grid, target=flee_pos))
+            self.register_behavior(maneuver)
+            return
+
+        if bool(near_aa) and prism.shield_percentage < 0.35:
             maneuver = CombatManeuver()
             maneuver.add(KeepUnitSafe(unit=prism, grid=air_grid))
             self.register_behavior(maneuver)
@@ -157,6 +217,19 @@ class PrismMixin:
 
         if target := self._prism_pickup_candidate(prism, ground_allies, enemy_combat):
             prism(AbilityId.LOAD_WARPPRISM, target)
+            return
+
+        if (
+            harass_pos is not None
+            and not near_aa
+            and prism.shield_percentage >= 0.80
+        ):
+            if prism.distance_to(harass_pos) < 5.5 and self.in_pathing_grid(prism.position):
+                prism(AbilityId.MORPH_WARPPRISMPHASINGMODE)
+                return
+            maneuver = CombatManeuver()
+            maneuver.add(PathUnitToTarget(unit=prism, grid=air_grid, target=harass_pos))
+            self.register_behavior(maneuver)
             return
 
         if (

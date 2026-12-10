@@ -185,15 +185,22 @@ class ProductionMixin:
         heavy_armored: bool = False,
     ) -> bool:
         """True when a ready RoboticsBay should train Colossi vs ground Bio/Terran."""
+        enemy_dict = self.mediator.get_enemy_army_dict
         if (
             not self.structures(UnitID.ROBOTICSBAY).ready
             or heavy_armored
             or self._enemy_air_supply() >= 24.0
+            or (
+                self.enemy_race == Race.Terran
+                and (
+                    len(enemy_dict[UnitID.VIKINGFIGHTER]) >= 3
+                    or (self._seen_capital_air and colossi >= 2)
+                )
+            )
         ):
             return False
         if light_sup >= 8.0 and colossi < col_cap:
             return True
-        enemy_dict = self.mediator.get_enemy_army_dict
         has_swarmhost = (
             len(enemy_dict[UnitID.SWARMHOSTMP])
             + len(enemy_dict[UnitID.SWARMHOSTBURROWEDMP])
@@ -225,7 +232,11 @@ class ProductionMixin:
             enemy_dict[UnitID.SIEGETANKSIEGED]
         )
         thors = len(enemy_dict[UnitID.THOR]) + len(enemy_dict[UnitID.THORAP])
-        if tanks >= 3 or (tanks >= 2 and thors >= 2):
+        if (
+            tanks >= 2
+            or thors >= 2
+            or (tanks >= 1 and bool(self.structures(UnitID.STARGATE).ready))
+        ):
             self._seen_mass_siege = True
         return (
             len(self.townhalls) >= 3
@@ -578,7 +589,19 @@ class ProductionMixin:
             and self._unit_total(UnitID.PHOENIX) < min(6, enemy_banshees + 2)
             and bool(self.structures(UnitID.STARGATE).ready.idle)
         )
-        if saving_for_expand and not urgent_anti_banshee_phx:
+        urgent_pvt_imm = (
+            self.enemy_race == Race.Terran
+            and len(self.townhalls) <= 2
+            and self._unit_total(UnitID.IMMORTAL) + self._unit_total(UnitID.COLOSSUS)
+            < (1 if len(self.townhalls) == 1 else 3)
+            and (len(self.townhalls) == 1 or self.vespene >= 350)
+            and bool(self.structures(UnitID.ROBOTICSFACILITY).ready.idle)
+        )
+        if (
+            saving_for_expand
+            and not urgent_anti_banshee_phx
+            and not urgent_pvt_imm
+        ):
             return obs_m, obs_g, 0, 0, 0, 0
         if UnitID.VOIDRAY in comp:
             sg_count = self._unit_total(UnitID.VOIDRAY) + self._unit_total(
@@ -639,11 +662,15 @@ class ProductionMixin:
                 and phx_now < phx_cap
                 and bool(self.structures(UnitID.STARGATE).ready.idle)
             )
+            enemy_dict = self.mediator.get_enemy_army_dict
+            enemy_tanks = len(enemy_dict[UnitID.SIEGETANK]) + len(
+                enemy_dict[UnitID.SIEGETANKSIEGED]
+            )
             want_siege_tp = (
                 self._want_anti_siege_tempests()
                 and bool(self.structures(UnitID.FLEETBEACON).ready)
                 and bool(self.structures(UnitID.STARGATE).ready.idle)
-                and self._unit_total(UnitID.TEMPEST) < 4
+                and self._unit_total(UnitID.TEMPEST) < (6 if enemy_tanks >= 4 else 4)
             )
             want_oracle = self._want_opening_oracle()
             if (want_phx and phx_now < min(4, max(2, enemy_banshees))) or want_siege_tp or want_oracle:
@@ -665,7 +692,7 @@ class ProductionMixin:
         if not (obs_m or robo_u_m or sg_u_m):
             self._train_warp_prism()
             self._train_observers(urgent_only=False)
-        elif self.vespene < 100 and not obs_m:
+        elif not obs_m and not self._emergency:
             self._train_warp_prism()
         return obs_m, obs_g, robo_u_m, robo_u_g, sg_u_m, sg_u_g
 

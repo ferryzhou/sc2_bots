@@ -314,11 +314,7 @@ class MacroMixin:
             return False
         if self._won_the_hold():
             return True
-        if self.time < 360.0 or emerg_army_supply < 14.0:
-            return False
         home_threat_pos = self._home_threat()
-        if home_threat_pos is None and static_contain == 0.0:
-            return True
         near_sup = (
             sum(
                 self.calculate_supply_cost(u.type_id)
@@ -329,6 +325,19 @@ class MacroMixin:
             if home_threat_pos is not None
             else 0.0
         ) + static_contain
+        if (
+            self.enemy_race == Race.Terran
+            and self.time >= 240.0
+            and bool(self.structures(UnitID.ROBOTICSFACILITY))
+            and (self._unit_total(UnitID.IMMORTAL) >= 1 or emerg_army_supply >= 10.0)
+            and static_contain == 0.0
+            and (home_threat_pos is None or near_sup < 0.75 * emerg_army_supply)
+        ):
+            return True
+        if self.time < 360.0 or emerg_army_supply < 14.0:
+            return False
+        if home_threat_pos is None and static_contain == 0.0:
+            return True
         return emerg_army_supply >= 16.0 and near_sup < 0.35 * emerg_army_supply
 
     def _plan_emergency_tech_and_spawns(
@@ -553,8 +562,9 @@ class MacroMixin:
                 self._queue_structure(
                     macro_plan, prod_base, UnitID.GATEWAY, production=has_prod_3x3
                 )
+        bat_time = 135.0 if self.enemy_race == Race.Terran else 165.0
         if (
-            (len(self.townhalls.ready) >= 2 or (self.time >= 165.0 and self.structures(UnitID.CYBERNETICSCORE).ready))
+            (len(self.townhalls.ready) >= 2 or (self.time >= bat_time and self.structures(UnitID.CYBERNETICSCORE).ready))
             and free_m >= 100
             and not early_gate_priority
             and (not self._home_threat() or self.structures(UnitID.SHIELDBATTERY).amount < 2)
@@ -592,9 +602,10 @@ class MacroMixin:
     ) -> tuple[int, bool]:
         """Queue Probes and natural/3rd/4th expansions, returning `(desired_bases, need_expand)`."""
         saving_for_tech_unit = (
-            reserve_m >= 150
+            reserve_m >= 400
+            and self.minerals >= 300
             and self.minerals < reserve_m
-            and self.workers.amount >= 20
+            and self.workers.amount >= 22
         )
         if not (
             (self._serious_home_threat() and self.supply_workers >= 36)
@@ -1203,8 +1214,14 @@ class MacroMixin:
             len(enemy_dict[UnitID.COLOSSUS]) >= 2
             or len(enemy_dict[UnitID.ARCHON]) >= 2
         )
+        phasing_prisms = self.units(UnitID.WARPPRISMPHASING).ready
+        spawn_target = (
+            phasing_prisms.first.position
+            if (phasing_prisms and not self._serious_home_threat())
+            else None
+        )
         if (reserve_m == 0 and reserve_g == 0) or (free_m >= 125 and free_g >= 50):
-            macro_plan.add(SpawnController(spawn_comp))
+            macro_plan.add(SpawnController(spawn_comp, spawn_target=spawn_target))
         elif (
             free_m >= 100
             and UnitID.ZEALOT in spawn_comp
@@ -1221,7 +1238,9 @@ class MacroMixin:
             and self.units(UnitID.STALKER).amount < 10
             and self.units.of_type({UnitID.IMMORTAL, UnitID.COLOSSUS}).amount >= 2
         ):
-            macro_plan.add(SpawnController(ZEALOT_DUMP_COMP))
+            macro_plan.add(
+                SpawnController(ZEALOT_DUMP_COMP, spawn_target=spawn_target)
+            )
 
         if reserve_m == 0 or free_m >= 150:
             macro_plan.add(ProductionController(comp, base_location=prod_base))
@@ -1257,6 +1276,13 @@ class MacroMixin:
             and free_m >= 100
         ):
             self._queue_front_shield_battery(macro_plan, 2)
+        elif (
+            self.enemy_race == Race.Terran
+            and 145.0 <= self.time < 300.0
+            and bool(self.structures(UnitID.CYBERNETICSCORE).ready)
+            and free_m >= 100
+        ):
+            self._queue_front_shield_battery(macro_plan, 1)
 
         early_gate_priority = (
             bool(self.structures(UnitID.GATEWAY).ready.idle)
@@ -1542,6 +1568,7 @@ class MacroMixin:
             macro_plan, prod_base, need_urgent_3x3, has_prod_3x3, has_any_3x3
         )
         saving_for_expand, nat_expand_ready = self._expand_save_flags(army_supply)
+        posthold_expand = self._should_posthold_expand(army_supply)
         saving_for_fleet_beacon = (
             (self._seen_capital_air or self._want_anti_siege_tempests())
             and bool(self.structures(UnitID.STARGATE).ready)
@@ -1554,15 +1581,20 @@ class MacroMixin:
         obs_m, obs_g, robo_u_m, robo_u_g, sg_u_m, sg_u_g = (
             self._train_priority_units(
                 comp,
-                saving_for_expand=saving_for_expand or saving_for_fleet_beacon,
+                saving_for_expand=saving_for_expand
+                or saving_for_fleet_beacon
+                or posthold_expand,
             )
         )
         reserve_m, reserve_g = max(obs_m, robo_u_m, sg_u_m), max(
             obs_g, robo_u_g, sg_u_g
         )
-        if saving_for_expand and (
-            nat_expand_ready
-            or (len(self.townhalls) == 2 and not self._home_threat())
+        if posthold_expand or (
+            saving_for_expand
+            and (
+                nat_expand_ready
+                or (len(self.townhalls) == 2 and not self._home_threat())
+            )
         ):
             reserve_m = max(reserve_m, 400)
         hold_cyber_m, reserve_m, reserve_g = self._plan_urgent_core_structures(
@@ -1575,7 +1607,7 @@ class MacroMixin:
             reserve_g,
         )
 
-        if self._should_posthold_expand(army_supply):
+        if posthold_expand:
             if not self._posthold_logged:
                 self._posthold_logged = True
                 logger.warning(

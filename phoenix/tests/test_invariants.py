@@ -2203,6 +2203,159 @@ def test_phoenix_flees_viking_instead_of_engaging():
     assert added[0].target.x < phx.position.x
 
 
+def test_midgame_probes_not_paused_for_tech_unit_reserve():
+    """Midgame Probe production must not pause when saving <400m for Robo/Stargate units."""
+    from ares.behaviors.macro import BuildWorkers
+
+    probes = [make_unit(UnitID.PROBE, pos=Point2((30, 30))) for _ in range(26)]
+    nexuses = [
+        make_unit(UnitID.NEXUS, pos=Point2((30, 30))),
+        make_unit(UnitID.NEXUS, pos=Point2((45, 30))),
+    ]
+    bot = make_bot(
+        time=380.0,
+        minerals=100,
+        vespene=200,
+        enemy_race=Race.Terran,
+        units=probes,
+        structures=nexuses,
+    )
+    bot.townhalls = FakeUnits(nexuses)
+    bot.workers = FakeUnits(probes)
+    bot._serious_home_threat = MagicMock(return_value=False)
+    bot._desired_bases = MagicMock(return_value=2)
+    plan = MagicMock()
+    added = []
+    plan.add = added.append
+    bot._plan_workers_and_expansions(plan, army_supply=18.0, two_base_hold=False, reserve_m=275)
+    assert any(isinstance(b, BuildWorkers) for b in added)
+
+
+def test_warp_prism_phases_at_undefended_expansion_for_harass():
+    """Healthy Warp Prism with Charge and 4+ WarpGates phases at undefended enemy CC."""
+    from sc2.ids.ability_id import AbilityId
+    from sc2.ids.upgrade_id import UpgradeId
+
+    prism = make_unit(UnitID.WARPPRISM, pos=Point2((120, 120)), is_flying=True)
+    prism.cargo_left = 8
+    prism.cargo_used = 0
+    prism.passengers = set()
+    prism.shield_percentage = 1.0
+    prism.has_buff = MagicMock(return_value=False)
+    cc = make_unit(UnitID.ORBITALCOMMAND, pos=Point2((118, 118)), is_flying=False)
+    cc.can_attack_air = False
+    cc.build_progress = 1.0
+    imm = make_unit(UnitID.IMMORTAL, pos=Point2((40, 40)), is_flying=False)
+    imm.cargo_size = 4
+    wgs = [make_unit(UnitID.WARPGATE, pos=Point2((30, 30))) for _ in range(4)]
+    nexuses = [make_unit(UnitID.NEXUS, pos=Point2((30, 30))) for _ in range(3)]
+    bot = make_bot(
+        time=500.0,
+        enemy_race=Race.Terran,
+        units=[prism, imm],
+        structures=wgs + nexuses,
+        enemy_structures=[cc],
+    )
+    bot.townhalls = FakeUnits(nexuses)
+    bot.state.upgrades = {UpgradeId.CHARGE}
+    bot.game_info = SimpleNamespace(
+        start_locations=[Point2((140, 140))],
+        map_center=Point2((80, 80)),
+        map_size=SimpleNamespace(width=160, height=160),
+    )
+    bot._serious_home_threat = MagicMock(return_value=False)
+    bot.in_pathing_grid = MagicMock(return_value=True)
+    bot.mediator.get_air_grid = None
+    bot._micro_warp_prisms(FakeUnits([imm]))
+    prism.assert_called_once_with(AbilityId.MORPH_WARPPRISMPHASINGMODE)
+
+
+def test_value_lead_push_does_not_oscillate_off_next_frame():
+    """Once value_lead_push sets _commenced_attack=True at 18 supply, next frame must keep it True."""
+    from ares.consts import EngagementResult
+
+    stalkers = [make_unit(UnitID.STALKER, pos=Point2((50, 50))) for _ in range(5)]
+    imms = [make_unit(UnitID.IMMORTAL, pos=Point2((50, 50))) for _ in range(2)]
+    enemy = [make_unit(UnitID.MARAUDER, pos=Point2((80, 80))) for _ in range(2)]
+    bot = make_bot(
+        time=320.0,
+        enemy_race=Race.Terran,
+        units=stalkers + imms,
+        enemy_units=enemy,
+    )
+    bot.mediator.get_all_enemy = FakeUnits(enemy)
+    bot.mediator.can_win_fight = MagicMock(return_value=EngagementResult.VICTORY_OVERWHELMING)
+    bot._evaluate_push_hazards = MagicMock(return_value=(False, False, False, False, False))
+    bot._effective_attack_thresholds = MagicMock(return_value=(30.0, 24.0))
+    bot._army_resource_value = MagicMock(side_effect=[1425.0, 250.0, 1425.0, 250.0])
+    bot._pressure_valve_supply = 70.0
+    forces = FakeUnits(stalkers + imms)
+    bot._commenced_attack = False
+    bot._update_attack_decision(forces, 18.0, FakeUnits(enemy), Point2((120, 120)))
+    assert bot._commenced_attack is True
+    # Next frame: must NOT oscillate back to False when 18.0 < eff_reg_sup (24.0)
+    bot._update_attack_decision(forces, 18.0, FakeUnits(enemy), Point2((120, 120)))
+    assert bot._commenced_attack is True
+
+
+def test_ground_army_screens_under_tempests_vs_mass_siege_tanks():
+    """Ground units hold at 14.8 range under 2+ Tempests instead of charging 3+ Sieged Tanks."""
+    from ares.behaviors.combat.individual import PathUnitToTarget
+
+    stalker = make_unit(UnitID.STALKER, pos=Point2((50, 50)), is_flying=False)
+    tps = [
+        make_unit(UnitID.TEMPEST, pos=Point2((48, 50)), is_flying=True),
+        make_unit(UnitID.TEMPEST, pos=Point2((48, 52)), is_flying=True),
+    ]
+    tanks = [
+        make_unit(UnitID.SIEGETANKSIEGED, pos=Point2((62, 50)), is_flying=False),
+        make_unit(UnitID.SIEGETANKSIEGED, pos=Point2((63, 52)), is_flying=False),
+        make_unit(UnitID.SIEGETANKSIEGED, pos=Point2((64, 48)), is_flying=False),
+    ]
+    bot = make_bot(
+        time=800.0,
+        enemy_race=Race.Terran,
+        units=[stalker] + tps,
+        enemy_units=tanks,
+    )
+    added = []
+    maneuver = MagicMock()
+    maneuver.add = added.append
+    handled = bot._screen_tempests_vs_siege(
+        stalker, FakeUnits(tanks), FakeUnits([stalker] + tps), None, maneuver
+    )
+    assert handled is True
+    paths = [a for a in added if isinstance(a, PathUnitToTarget)]
+    assert len(paths) == 1
+    assert paths[0].target.x < stalker.position.x
+
+
+def test_phoenix_attacks_banshee_instead_of_stuttering_back():
+    """Phoenix must AttackTarget a revealed Banshee (even near 1 Marine) using moving shot."""
+    from ares.behaviors.combat.individual import AttackTarget
+
+    phx = make_unit(UnitID.PHOENIX, pos=Point2((50, 50)), is_flying=True)
+    phx.energy = 20
+    phx.shield_percentage = 1.0
+    ban = make_unit(UnitID.BANSHEE, pos=Point2((54, 50)), is_flying=True)
+    ban.is_cloaked = False
+    ban.is_revealed = True
+    mar = make_unit(UnitID.MARINE, pos=Point2((56, 50)), is_flying=False)
+    bot = make_bot(
+        time=600.0,
+        enemy_race=Race.Terran,
+        units=[phx],
+        enemy_units=[ban, mar],
+    )
+    added = []
+    maneuver = MagicMock()
+    maneuver.add = added.append
+    bot._maneuver_phoenix(phx, ban, FakeUnits([ban, mar]), False, None, maneuver)
+    assert len(added) == 1
+    assert isinstance(added[0], AttackTarget)
+    assert added[0].target == ban
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

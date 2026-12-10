@@ -195,6 +195,7 @@ class PhoenixBot(
             lambda u: u.type_id
             not in (UnitID.ORACLE, UnitID.WARPPRISM, UnitID.WARPPRISMPHASING)
         )
+        forces = self._dispatch_home_phoenix_interceptors(forces)
         forces = self._dispatch_chargelot_runby(forces)
         forces_supply = self.get_total_supply(forces)
         if threat := self._home_threat():

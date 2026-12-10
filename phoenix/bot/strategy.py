@@ -609,11 +609,13 @@ class StrategyMixin:
         sim_enemy_val = self._army_resource_value(sim_enemy_army, sim_enemy_sup)
         has_det = not self._need_detection or bool(self.units(UnitID.OBSERVER))
         lead_floor = 28.0 if known_heavy_siege >= 2 else (
-            16.0 if (self.enemy_race == Race.Terran and known_heavy_siege == 0 and has_det) else 22.0
+            38.0 if (self.enemy_race == Race.Terran and self.time >= 390.0) else (
+                16.0 if (self.enemy_race == Race.Terran and known_heavy_siege == 0 and has_det) else 22.0
+            )
         )
         pvt_early = self.time < 390.0 and not self._emergency and not self._all_in_read and forces_supply >= 14.0 and own_val >= 1.5 * max(sim_enemy_val, 300.0)
         pvt_imm_push = (
-            self.enemy_race == Race.Terran and known_heavy_siege == 0 and has_det
+            self.enemy_race == Race.Terran and self.time < 300.0 and known_heavy_siege == 0 and has_det
             and ((self._unit_total(UnitID.IMMORTAL) >= 2 and forces_supply >= 22.0) or pvt_early)
             and (fight is None or fight in VICTORY_CLOSE_OR_BETTER)
         )
@@ -647,7 +649,7 @@ class StrategyMixin:
 
         if self._commenced_attack:
             if (
-                (forces_supply < eff_reg_sup and not dominant_push)
+                (forces_supply < eff_reg_sup and not dominant_push and not value_lead_push)
                 or (
                     fight is not None
                     and fight in LOSS_CLOSE_OR_WORSE

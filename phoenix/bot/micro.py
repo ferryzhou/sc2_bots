@@ -6,6 +6,7 @@ import numpy as np
 from ares.behaviors.combat import CombatManeuver
 from ares.behaviors.combat.individual import (
     AMove,
+    AttackTarget,
     KeepUnitSafe,
     PathUnitToTarget,
     ShootTargetInRange,
@@ -912,13 +913,25 @@ class MicroMixin:
                 UnitID.ORACLE,
                 UnitID.MUTALISK,
             )
-            and e.distance_to(unit) < 14.0
+            and (not e.is_cloaked or e.is_revealed)
+            and e.distance_to(unit) < 16.0
         ]
+        heavy_ground_aa = [
+            e
+            for e in ground_aa
+            if e.type_id in (UnitID.CYCLONE, UnitID.THOR, UnitID.WIDOWMINE)
+        ]
+        too_much_aa = (
+            bool(heavy_ground_aa)
+            or bool(aa_structs)
+            or len(ground_aa) >= 4
+            or (bool(ground_aa) and (unit.shield_percentage < 0.35 or not prey))
+        )
         if vikings or (
-            (ground_aa or aa_structs)
+            too_much_aa
             and not any(p.distance_to(unit) <= 6.2 and p.health_percentage < 0.6 for p in prey)
         ):
-            threats = vikings or ground_aa or aa_structs
+            threats = vikings or heavy_ground_aa or ground_aa or aa_structs
             closest = min(threats, key=lambda e: e.distance_to(unit))
             away = self._clamp_to_map(unit.position.towards(closest.position, -6.5))
             maneuver.add(PathUnitToTarget(unit=unit, grid=air_grid, target=away))
@@ -936,11 +949,12 @@ class MicroMixin:
                 return
         if prey:
             best_prey = min(prey, key=lambda p: (p.health + p.shield, p.distance_to(unit)))
-            maneuver.add(
-                StutterUnitBack(unit=unit, target=best_prey, grid=air_grid)
-                if unit.distance_to(best_prey) <= 5.5
-                else PathUnitToTarget(unit=unit, grid=air_grid, target=best_prey.position)
-            )
+            if best_prey.type_id == UnitID.MUTALISK and unit.distance_to(best_prey) <= 5.5:
+                maneuver.add(StutterUnitBack(unit=unit, target=best_prey, grid=air_grid))
+            elif unit.distance_to(best_prey) <= 7.0:
+                maneuver.add(AttackTarget(unit=unit, target=best_prey))
+            else:
+                maneuver.add(PathUnitToTarget(unit=unit, grid=air_grid, target=best_prey.position))
             return
         maneuver.add(KeepUnitSafe(unit=unit, grid=air_grid))
 
@@ -1140,6 +1154,25 @@ class MicroMixin:
                     )
                 )
                 return
+        if enemy_target.type_id == UnitID.CYCLONE and unit.distance_to(enemy_target) > 4.5:
+            other_ground = [
+                e
+                for e in only_enemy_units
+                if not e.is_flying
+                and e.type_id != UnitID.CYCLONE
+                and e.distance_to(unit) < 8.5
+            ]
+            if other_ground:
+                maneuver.add(
+                    AMove(
+                        unit=unit,
+                        target=min(other_ground, key=lambda e: e.distance_to(unit)).position,
+                    )
+                )
+                return
+            if UpgradeId.CHARGE not in self.state.upgrades and unit.distance_to(enemy_target) > 6.5:
+                maneuver.add(KeepUnitSafe(unit=unit, grid=grid))
+                return
         maneuver.add(AMove(unit=unit, target=enemy_target.position))
 
     def _retreat_to_battery(
@@ -1199,6 +1232,45 @@ class MicroMixin:
             )
             return True
         return False
+
+    def _screen_tempests_vs_siege(
+        self,
+        unit: Unit,
+        only_enemy_units: Units,
+        forces: Units,
+        grid: np.ndarray,
+        maneuver: CombatManeuver,
+    ) -> bool:
+        """Hold ground army under our Tempests at 14.8 range vs >=3 Sieged Tanks."""
+        if unit.is_flying:
+            return False
+        sieged = [e for e in only_enemy_units if e.type_id == UnitID.SIEGETANKSIEGED]
+        if len(sieged) < 3:
+            return False
+        near_tempests = [
+            f
+            for f in forces
+            if f.type_id == UnitID.TEMPEST and f.distance_to(unit) < 22.0
+        ]
+        if len(near_tempests) < 2:
+            return False
+        non_tank_close = any(
+            e.type_id != UnitID.SIEGETANKSIEGED
+            and e.type_id not in WORKER_TYPES
+            and e.distance_to(unit) < 9.5
+            for e in only_enemy_units
+        )
+        if non_tank_close:
+            return False
+        closest_tank = min(sieged, key=lambda e: e.distance_to(unit))
+        if closest_tank.distance_to(unit) > 15.5:
+            return False
+        maneuver.add(ShootTargetInRange(unit=unit, targets=only_enemy_units))
+        screen_pos = self._clamp_to_map(
+            closest_tank.position.towards(unit.position, 14.8)
+        )
+        maneuver.add(PathUnitToTarget(unit=unit, grid=grid, target=screen_pos))
+        return True
 
     def _maneuver_engaged_unit(
         self,
@@ -1283,7 +1355,8 @@ class MicroMixin:
             e.type_id == UnitID.SIEGETANKSIEGED and e.distance_to(unit) <= 13.5
             for e in only_enemy_units
         )
-        if not unit.is_flying and unit.shield_percentage < 0.35 and not under_siege_tank and self._retreat_to_battery(unit, grid, maneuver):
+        bat_thresh = 0.65 if (not self._commenced_attack and self.time < 300.0) else 0.35
+        if not unit.is_flying and unit.shield_percentage < bat_thresh and not under_siege_tank and self._retreat_to_battery(unit, grid, maneuver):
             return
         if (
             unit.shield_percentage < 0.1
@@ -1291,6 +1364,10 @@ class MicroMixin:
             and (not under_siege_tank or uid == UnitID.COLOSSUS)
         ) or (is_shredded and unit.shield_percentage < 0.7):
             maneuver.add(KeepUnitSafe(unit=unit, grid=grid))
+            return
+        if self._screen_tempests_vs_siege(
+            unit, only_enemy_units, forces, grid, maneuver
+        ):
             return
 
         self._maneuver_ranged_combat(
@@ -1668,6 +1745,27 @@ class MicroMixin:
                 air_grid,
             )
 
+    def _dispatch_home_phoenix_interceptors(self, forces: Units) -> Units:
+        """Peel Phoenixes to intercept visible Banshees raiding our bases."""
+        phxs = forces(UnitID.PHOENIX)
+        if not phxs or not self.townhalls:
+            return forces
+        home_banshees = [
+            e
+            for e in self.enemy_units(UnitID.BANSHEE)
+            if not e.is_memory
+            and any(e.distance_to(th) < 32.0 for th in self.townhalls)
+        ]
+        if not home_banshees:
+            return forces
+        target_b = min(
+            home_banshees,
+            key=lambda b: min(b.distance_to(th) for th in self.townhalls),
+        )
+        self._micro(phxs, target=target_b.position)
+        phx_tags = {p.tag for p in phxs}
+        return forces.filter(lambda u: u.tag not in phx_tags)
+
     def _dispatch_chargelot_runby(self, forces: Units) -> Units:
         """Peel a 4-Chargelot harass squad to raid undefended enemy expansions."""
         if (
@@ -1707,8 +1805,18 @@ class MicroMixin:
             and u.type_id not in COMMON_UNIT_IGNORE_TYPES
         ]
         if enemy_ths:
+            soft_ths = [
+                th
+                for th in enemy_ths
+                if not any(
+                    e.type_id in (UnitID.SIEGETANK, UnitID.SIEGETANKSIEGED)
+                    and e.distance_to(th) < 14.0
+                    for e in enemy_combat
+                )
+            ]
+            pool = soft_ths or list(enemy_ths)
             runby_target = min(
-                enemy_ths,
+                pool,
                 key=lambda th: (
                     sum(1 for e in enemy_combat if e.distance_to(th) < 14.0),
                     0 if th.distance_to(self.enemy_start_locations[0]) > 10.0 else 1,
@@ -1717,6 +1825,7 @@ class MicroMixin:
             ).position
         else:
             runby_target = self.enemy_start_locations[0]
+        grid = self.mediator.get_ground_grid
         for z in zealots:
             if z.tag in self._runby_tags:
                 near_workers = [
@@ -1724,10 +1833,15 @@ class MicroMixin:
                     for w in self.enemy_units
                     if not w.is_memory
                     and w.type_id in WORKER_TYPES
-                    and w.distance_to(z) < 8.0
+                    and w.distance_to(z) < 10.0
                 ]
                 if near_workers:
                     z.attack(min(near_workers, key=lambda w: z.distance_to(w)))
+                elif z.distance_to(runby_target) > 10.0:
+                    maneuver = CombatManeuver()
+                    maneuver.add(PathUnitToTarget(unit=z, grid=grid, target=runby_target))
+                    maneuver.add(AMove(unit=z, target=runby_target))
+                    self.register_behavior(maneuver)
                 else:
                     z.attack(runby_target)
         return forces.filter(lambda u: u.tag not in self._runby_tags)
