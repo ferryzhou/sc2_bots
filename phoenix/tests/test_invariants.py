@@ -2356,6 +2356,26 @@ def test_phoenix_attacks_banshee_instead_of_stuttering_back():
     assert added[0].target == ban
 
 
+def test_saving_for_expand_releases_robo_above_450m():
+    """Once minerals >= 450, _expand_save_flags must not freeze Robo if expand is blocked."""
+    nexuses = [
+        make_unit(UnitID.NEXUS, pos=Point2((30, 30))),
+        make_unit(UnitID.NEXUS, pos=Point2((45, 30))),
+    ]
+    bot = make_bot(
+        time=400.0,
+        minerals=460,
+        vespene=200,
+        enemy_race=Race.Protoss,
+        structures=nexuses,
+    )
+    bot.townhalls = FakeUnits(nexuses)
+    bot._serious_home_threat = MagicMock(return_value=False)
+    bot._desired_bases = MagicMock(return_value=3)
+    saving, _ = bot._expand_save_flags(army_supply=20.0)
+    assert saving is False
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

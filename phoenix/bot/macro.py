@@ -1532,7 +1532,7 @@ class MacroMixin:
             and army_supply >= floor
             and len(self.townhalls) < min(5, self._desired_bases(army_supply))
             and not self.already_pending(UnitID.NEXUS)
-            and min_floor <= self.minerals < 675
+            and min_floor <= self.minerals < 450
         )
         return saving, nat_ready
 
@@ -1591,10 +1591,7 @@ class MacroMixin:
         )
         if posthold_expand or (
             saving_for_expand
-            and (
-                nat_expand_ready
-                or (len(self.townhalls) == 2 and not self._home_threat())
-            )
+            and (nat_expand_ready or len(self.townhalls) == 2)
         ):
             reserve_m = max(reserve_m, 400)
         hold_cyber_m, reserve_m, reserve_g = self._plan_urgent_core_structures(
