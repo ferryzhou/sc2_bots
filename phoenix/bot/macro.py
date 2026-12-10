@@ -684,7 +684,7 @@ class MacroMixin:
         elif (
             UnitID.VOIDRAY in comp
             or anti_siege_tp
-            or (banshees >= 1 and len(self.townhalls) >= 2)
+            or (banshees >= 2 and len(self.townhalls) >= 2)
         ) and self._can_queue_unique(UnitID.STARGATE):
             self._queue_structure(
                 macro_plan,

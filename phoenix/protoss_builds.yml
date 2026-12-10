@@ -43,7 +43,7 @@ BuildChoices:
     Terran:
         BotName: TerranRace
         Cycle:
-            - TwoGateRoboTerran
+            - SafeExpandTerran
 
     Zerg:
         BotName: ZergRace
