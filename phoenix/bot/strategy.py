@@ -6,7 +6,6 @@ from ares.consts import (
     ALL_STRUCTURES,
     LOSS_CLOSE_OR_WORSE,
     TIE_OR_BETTER,
-    VICTORY_CLOSE_OR_BETTER,
     WORKER_TYPES,
 )
 from cython_extensions import cy_closest_to
@@ -104,11 +103,7 @@ class StrategyMixin:
                 return cy_closest_to(self.start_location, near_home).position
             enemy_ths = self.enemy_structures.of_type(TOWNHALL_TYPES)
             if enemy_ths:
-                non_pf = enemy_ths.filter(
-                    lambda s: s.type_id != UnitID.PLANETARYFORTRESS
-                )
-                pool = non_pf if non_pf else enemy_ths
-                return cy_closest_to(self.start_location, pool).position
+                return cy_closest_to(self.start_location, enemy_ths).position
             return cy_closest_to(
                 self.enemy_start_locations[0], self.enemy_structures
             ).position
@@ -120,38 +115,22 @@ class StrategyMixin:
 
     def _desired_bases(self, army_supply: float) -> int:
         """Healthy target Nexus count based on clock, workers, enemy expansion, and army."""
-        if self.enemy_race == Race.Terran and len(self.townhalls) == 1:
-            target = (
-                2
-                if (
-                    self._enemy_has_expanded
-                    or (bool(self.structures(UnitID.ROBOTICSFACILITY)) and army_supply >= 4.0)
-                    or army_supply >= 8.0
-                    or self.time >= 165.0
-                )
-                else 1
-            )
-        else:
-            target = 2 if (self.time >= 160.0 or self.supply_workers >= 18) else 1
+        target = 2 if (self.time >= 160.0 or self.supply_workers >= 18) else 1
         safe_for_third = (
             self._enemy_has_expanded or self.time >= 285.0 or army_supply >= 20.0
         )
         w = self.supply_workers
-        has_tech_prod = bool(
-            self.structures(UnitID.STARGATE)
-            or self.structures(UnitID.ROBOTICSFACILITY)
-        )
         if (
             safe_for_third
-            and self._gate_total() >= (2 if has_tech_prod else 3)
+            and self._gate_total() >= 3
             and (
-                (self.time >= 240.0 and w >= 28 and army_supply >= 10.0)
-                or (self.time >= 285.0 and w >= 32 and army_supply >= 6.0)
+                (self.time >= 270.0 and w >= 32 and army_supply >= 12.0)
+                or (self.time >= 315.0 and w >= 36 and army_supply >= 8.0)
             )
         ):
             target = 3
-        if (self.time >= 450.0 and w >= 46 and army_supply >= 28.0) or (
-            self.time >= 540.0 and w >= 40 and army_supply >= 20.0
+        if (self.time >= 450.0 and w >= 54 and army_supply >= 52.0) or (
+            self.time >= 540.0 and w >= 58 and army_supply >= 36.0
         ):
             target = 4
         if self.time >= 600.0 and w >= 66 and army_supply >= 28.0:
@@ -183,7 +162,7 @@ class StrategyMixin:
             for u in units
             if u.type_id == UnitID.VOIDRAY and not u.is_hallucination
         )
-        has_charge = UpgradeId.CHARGE in self.state.upgrades or self.already_pending_upgrade(UpgradeId.CHARGE) >= 0.6
+        has_charge = UpgradeId.CHARGE in self.state.upgrades
         ground = armored + light
         if self._needs_capital_air_transition(enemy_dict, capital_air, ground):
             self._seen_capital_air = True
@@ -205,18 +184,16 @@ class StrategyMixin:
             + 6.0 * self._unit_total(UnitID.CARRIER)
             + 4.0 * self.units(UnitID.ARCHON).amount
         )
-        air_raiders = sum(
-            len(enemy_dict[uid])
-            for uid in (UnitID.BANSHEE, UnitID.ORACLE, UnitID.MUTALISK)
+        air_raiders = (
+            len(enemy_dict[UnitID.BANSHEE])
+            + len(enemy_dict[UnitID.ORACLE])
+            + len(enemy_dict[UnitID.MUTALISK])
         )
-        terran_support_air = (
-            self.enemy_race == Race.Terran and ground >= 8.0 and air < 16.0 and own_aa >= 1.2 * air
-        )
-        need_aa = not terran_support_air and (ground < 8.0 or own_aa < 2.2 * air)
-        if not terran_support_air and (
-            (air >= AIR_TRIGGER and air > max(armored, light) and need_aa)
-            or (air >= 9.0 and air >= 0.75 * max(armored, light) and need_aa)
-            or (air >= 16.0 and air >= 0.5 * ground and need_aa)
+        need_more_aa = ground < 8.0 or own_aa < 2.2 * air
+        if (
+            (air >= AIR_TRIGGER and air > max(armored, light) and need_more_aa)
+            or (air >= 9.0 and air >= 0.75 * max(armored, light) and need_more_aa)
+            or (air >= 16.0 and air >= 0.5 * ground and need_more_aa)
             or (air >= 6.0 and own_aa < 1.5 * air)
             or (air_raiders >= 2 and own_aa < 1.8 * max(air, 6.0))
         ):
@@ -275,13 +252,19 @@ class StrategyMixin:
             if want_splash_colossus:
                 return CHARGELOT_MIXED_COMP if has_charge else MIXED_ROBO_COMP
             return CHARGELOT_IMMORTAL_COMP if has_charge else IMMORTAL_COMP
-        if self.time > 300.0 and len(self.townhalls) >= 2 and self.supply_workers >= 32 and self.vespene > 275:
-            if self.time >= 450.0 and len(self.townhalls) >= 3 and self.units(UnitID.IMMORTAL).amount >= 3 and self.vespene > 400:
+        if (
+            self.time > 300.0
+            and len(self.townhalls) >= 2
+            and self.supply_workers >= 32
+            and self.vespene > 275
+        ):
+            if (
+                self.time >= 450.0
+                and len(self.townhalls) >= 3
+                and self.units(UnitID.IMMORTAL).amount >= 3
+                and self.vespene > 400
+            ):
                 return CHARGELOT_LATE_COMP if has_charge else LATE_COMP
-            return CHARGELOT_IMMORTAL_COMP if has_charge else IMMORTAL_COMP
-        if self.enemy_race == Race.Terran and bool(self.structures(UnitID.ROBOTICSFACILITY).ready):
-            if bool(self.structures(UnitID.ROBOTICSBAY)) or len(self.townhalls) >= 3:
-                return CHARGELOT_MIXED_COMP if has_charge else MIXED_ROBO_COMP
             return CHARGELOT_IMMORTAL_COMP if has_charge else IMMORTAL_COMP
         return ARMY_COMP
 
@@ -448,7 +431,7 @@ class StrategyMixin:
         atk_sup, reg_sup = self._attack_at_supply, self._regroup_below_supply
         if self._unexpanded_two_base_hold and self.supply_used < 180:
             atk_sup = max(atk_sup, 38.0)
-        elif (self._enemy_has_expanded or len(self.townhalls) >= 3) and self.supply_used < 180:
+        elif self._enemy_has_expanded and self.supply_used < 180:
             if self.time >= 570.0 and len(self.townhalls) >= 4:
                 atk_sup, reg_sup = max(atk_sup, 68.0), max(reg_sup, 34.0)
             elif self.time >= 480.0 and len(self.townhalls) >= 3:
@@ -493,8 +476,7 @@ class StrategyMixin:
         shredded_retreat = (
             army_shredded
             and bool(enemy_army)
-            and forces_supply < 65.0
-            and forces_supply < 1.5 * max(vis_sup, 1.0)
+            and forces_supply < 1.8 * max(vis_sup, 1.0)
             and forces.closest_distance_to(enemy_army.center) > 10.0
         )
         heavy_siege = sum(
@@ -536,30 +518,19 @@ class StrategyMixin:
         bypass_static = (
             forces_supply >= self._pressure_valve_supply
             or self.supply_used >= 180
-            or (forces_supply >= 42.0 and forces_supply >= 1.45 * max(sim_sup, vis_sup, 1.0))
             or forces.of_type({UnitID.TEMPEST, UnitID.CARRIER}).amount >= 2
         )
         fort_hold = (
-            static_sup >= (8.0 if self.enemy_race == Race.Terran else 5.0)
+            static_sup >= 5.0
             and not bypass_static
             and forces_supply < 1.35 * (max(sim_sup, vis_sup) + static_sup)
         )
         fort_abort = (
-            static_sup >= (9.0 if self.enemy_race == Race.Terran else 6.0)
+            static_sup >= 6.0
             and not bypass_static
             and forces_supply < 0.95 * (vis_sup + static_sup)
         )
         return shredded_retreat, blind_to_cloak, siege_hold, fort_hold, fort_abort
-
-    def _army_resource_value(self, units: Units, fallback_supply: float) -> float:
-        """Total minerals + gas of `units`, falling back to supply estimate in mocks."""
-        if hasattr(self, "game_data") and self.game_data is not None:
-            return sum(
-                self.calculate_unit_value(u.type_id).minerals
-                + self.calculate_unit_value(u.type_id).vespene
-                for u in units
-            )
-        return fallback_supply * 85.0
 
     def _update_attack_decision(
         self,
@@ -605,61 +576,24 @@ class StrategyMixin:
             and forces_supply >= 2.2 * sim_enemy_sup
             and (fight is None or fight in TIE_OR_BETTER)
         )
-        own_val = self._army_resource_value(forces, forces_supply)
-        sim_enemy_val = self._army_resource_value(sim_enemy_army, sim_enemy_sup)
-        has_det = not self._need_detection or bool(self.units(UnitID.OBSERVER))
-        lead_floor = 28.0 if known_heavy_siege >= 2 else (
-            38.0 if (self.enemy_race == Race.Terran and self.time >= 390.0) else (
-                16.0 if (self.enemy_race == Race.Terran and known_heavy_siege == 0 and has_det) else 22.0
-            )
-        )
-        pvt_early = self.time < 390.0 and not self._emergency and not self._all_in_read and forces_supply >= 14.0 and own_val >= 1.5 * max(sim_enemy_val, 300.0)
-        pvt_imm_push = (
-            self.enemy_race == Race.Terran and self.time < 300.0 and known_heavy_siege == 0 and has_det
-            and ((self._unit_total(UnitID.IMMORTAL) >= 2 and forces_supply >= 22.0) or pvt_early)
-            and (fight is None or fight in VICTORY_CLOSE_OR_BETTER)
-        )
-        value_lead_push = pvt_imm_push or (
-            sim_enemy_sup >= 4.0 and forces_supply >= lead_floor
-            and (own_val >= 1.45 * max(sim_enemy_val, 500.0) or forces_supply >= 1.45 * max(sim_enemy_sup, 10.0))
-            and ((fight is not None and fight in VICTORY_CLOSE_OR_BETTER) or (fight in TIE_OR_BETTER and own_val >= 1.75 * max(sim_enemy_val, 500.0)))
-        )
         dominant_push = (
             known_heavy_siege == 0
             and forces_supply >= 22.0
             and forces_supply >= 2.0 * max(sim_enemy_sup, 2.0)
         )
-        vis_fight = (
-            self.mediator.can_win_fight(
-                own_units=forces,
-                enemy_units=enemy_army,
-                workers_do_no_damage=True,
-            )
-            if (self._commenced_attack and forces and enemy_army)
-            else None
-        )
-        losing_vis_fight = (
-            self._commenced_attack
-            and bool(enemy_army)
-            and forces_supply < self._pressure_valve_supply
-            and self.supply_used < 180
-            and vis_fight is not None
-            and vis_fight in LOSS_CLOSE_OR_WORSE
-        )
 
         if self._commenced_attack:
             if (
-                (forces_supply < eff_reg_sup and not dominant_push and not value_lead_push)
+                (forces_supply < eff_reg_sup and not dominant_push)
                 or (
                     fight is not None
                     and fight in LOSS_CLOSE_OR_WORSE
                     and forces_supply < self._pressure_valve_supply
                     and self.supply_used < 180
                 )
-                or losing_vis_fight
                 or shredded_retreat
                 or (blind_to_cloak and forces_supply < self._pressure_valve_supply)
-                or (siege_hold and bool(enemy_army) and own_val < 1.65 * max(sim_enemy_val, 500.0))
+                or (siege_hold and bool(enemy_army))
                 or fort_abort
             ):
                 self._commenced_attack = False
@@ -668,7 +602,6 @@ class StrategyMixin:
             and (
                 forces_supply >= eff_atk_sup
                 or overwhelming_lead
-                or value_lead_push
                 or self.supply_used >= 180
                 or (
                     forces_supply >= 18.0
