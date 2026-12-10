@@ -17,7 +17,10 @@ Get the API token from https://aiarena.net/profile/token/.
 
 import argparse
 import base64
+import json
+import subprocess
 import sys
+from datetime import datetime, timezone
 from os import environ
 from pathlib import Path
 
@@ -104,6 +107,63 @@ def enroll_in_competition(token: str, bot_id: str, competition_id: int) -> None:
     print(f"Enroll OK (bot {bot_id} -> competition {competition_id})")
 
 
+def _git_meta(bot: str) -> tuple[str, str, bool]:
+    """Return `(short_sha, subject, dirty)` for the current repo."""
+    try:
+        sha = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, text=True
+        ).strip()
+        subj = subprocess.check_output(
+            ["git", "log", "-1", "--pretty=%s"], cwd=REPO_ROOT, text=True
+        ).strip()
+        st = subprocess.check_output(
+            ["git", "status", "--porcelain", f"{bot}/bot/", f"{bot}/protoss_builds.yml"],
+            cwd=REPO_ROOT,
+            text=True,
+        ).strip()
+        return sha, subj, bool(st)
+    except Exception:
+        return "unknown", "", False
+
+
+def _fetch_live_elo(token: str, bot_id: str) -> int | None:
+    """Best-effort fetch of the bot's latest competition Elo before upload."""
+    try:
+        r = requests.get(
+            f"https://aiarena.net/api/competition-participations/?bot={bot_id}&ordering=-id&limit=1",
+            headers={"Authorization": f"Token {token}"},
+            timeout=15,
+        )
+        if r.status_code == 200:
+            rows = r.json().get("results") or []
+            if rows:
+                return rows[0].get("elo")
+    except Exception:
+        pass
+    return None
+
+
+def record_upload(token: str, bot: str, bot_id: str, note: str = "") -> None:
+    """Append an upload record to `<bot>/results/uploads.jsonl` for Elo tracking."""
+    sha, subj, dirty = _git_meta(bot)
+    elo = _fetch_live_elo(token, bot_id)
+    entry = {
+        "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "bot": bot,
+        "bot_id": str(bot_id),
+        "git_sha": sha,
+        "git_subject": subj,
+        "dirty": dirty,
+        "elo_before": elo,
+        "note": note,
+    }
+    log_path = REPO_ROOT / bot / "results" / "uploads.jsonl"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(log_path, "a") as f:
+        f.write(json.dumps(entry) + "\n")
+    print(f"Recorded upload in {log_path} (sha={sha}, elo_before={elo})")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bot", default="phoenix", choices=sorted(BOT_REGISTRY),
@@ -112,6 +172,8 @@ def main() -> None:
     parser.add_argument("--zip", default=None,
                         help="default: <BotName>.zip in the repo root")
     parser.add_argument("--wiki", default=None)
+    parser.add_argument("--note", default="",
+                        help="optional note stored in <bot>/results/uploads.jsonl")
     parser.add_argument("--competition-id", type=int, default=None,
                         help="also enroll/activate the bot in this competition ID (e.g. 38 for 2026 Season 2)")
     parser.add_argument("--enroll-only", action="store_true",
@@ -131,6 +193,7 @@ def main() -> None:
 
     if not args.enroll_only:
         upload_zip(token, args.bot_id, Path(args.zip), args.wiki)
+        record_upload(token, args.bot, args.bot_id, note=args.note)
 
     if args.competition_id is not None:
         enroll_in_competition(token, args.bot_id, args.competition_id)
