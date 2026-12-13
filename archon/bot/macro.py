@@ -59,6 +59,18 @@ class MacroExecutor:
         for unit_id, sg in zip(decision.train_stargate, idle_sgs):
             sg.train(unit_id)
 
+        # L086: Directly train on idle powered non-Warpgate Gateways (just like Robo/Stargate) so
+        # early-game rush defense (12-Pool, proxy Zealot/Rax) can never stall behind SpawnController.
+        remaining_gw_trains = list(decision.train_gateway)
+        idle_plain_gates = [g for g in bot.structures(UnitID.GATEWAY).ready.idle if g.is_powered]
+        while remaining_gw_trains and idle_plain_gates:
+            u = remaining_gw_trains[0]
+            if bot.can_afford(u):
+                idle_plain_gates.pop(0).train(u)
+                remaining_gw_trains.pop(0)
+            else:
+                break
+
         macro = MacroPlan()
         base_loc = bot.start_location
 
@@ -73,7 +85,7 @@ class MacroExecutor:
 
         def _add_gateway_spawns() -> None:
             ordered_counts: dict[UnitID, int] = {}
-            for u in decision.train_gateway:
+            for u in remaining_gw_trains:
                 ordered_counts[u] = ordered_counts.get(u, 0) + 1
             for u, cnt in ordered_counts.items():
                 macro.add(
