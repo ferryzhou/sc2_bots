@@ -45,11 +45,45 @@ TECH_PROD_BUILDINGS: dict[str, set[str]] = {
     "Starport": {"VikingFighter", "Medivac", "Liberator", "Banshee", "Raven", "Battlecruiser"},
 }
 
+PROD_STRUCTURES = {
+    "Gateway", "WarpGate", "RoboticsFacility", "Stargate",
+    "Barracks", "Factory", "Starport",
+    "Hatchery", "Lair", "Hive",
+}
+
+AIR_UNITS = {
+    "Phoenix", "VoidRay", "Oracle", "Carrier", "Tempest", "Mothership",
+    "Mutalisk", "Corruptor", "BroodLord", "Viper",
+    "VikingFighter", "Medivac", "Liberator", "LiberatorAG", "Banshee", "Raven", "Battlecruiser",
+}
+
+SPLASH_UNITS = {
+    "Colossus", "HighTemplar", "Disruptor", "Archon",
+    "Baneling", "LurkerMP", "Infestor", "Ultralisk",
+    "SiegeTank", "SiegeTankSieged", "WidowMine", "Hellion", "Hellbat",
+    "Liberator", "LiberatorAG", "Ghost",
+}
+
+ANTI_AIR_UNITS = {
+    "Stalker", "Archon", "Phoenix", "VoidRay", "Carrier", "Tempest", "Sentry", "HighTemplar", "Mothership",
+    "Queen", "Hydralisk", "Mutalisk", "Corruptor", "Infestor", "Viper",
+    "Marine", "Ghost", "Cyclone", "Thor", "VikingFighter", "WidowMine", "Battlecruiser", "Liberator",
+}
+
+COMBAT_UPGRADE_TOKENS = (
+    "weaponslevel", "armorlevel", "shieldslevel",
+    "infantryweapons", "infantryarmors", "vehicleweapons", "shipweapons", "vehicleandshiparmors",
+    "meleeweapons", "missileweapons", "groundarmors", "flyerweapons", "flyerarmors",
+)
+
 # Per-player scalar features (strictly computed from events <= cutoff).
 PLAYER_FEATURE_KEYS = [
     "workers",
     "bases",
+    "bases_lost",
+    "prod_buildings",
     "food_used",
+    "army_supply_frac",
     "income",
     "mined",
     "bank",
@@ -63,8 +97,13 @@ PLAYER_FEATURE_KEYS = [
     "army_val",
     "army_made",
     "army_share",
+    "air_army_val",
+    "splash_val",
+    "anti_air_val",
+    "air_uncontested",
     "tech_val",
     "upgrades",
+    "combat_upgrades",
     "supply_block_frac",
     "supply_overbuild_frac",
     "workers_lost",
@@ -78,6 +117,8 @@ PLAYER_FEATURE_KEYS = [
     "total_trade_eff",
     "eco_trade_eff",
     "delta_army_60s",
+    "delta_army_120s",
+    "delta_net_worth_60s",
     "delta_workers_60s",
     "delta_supply_60s",
     "delta_income_60s",
@@ -85,6 +126,9 @@ PLAYER_FEATURE_KEYS = [
     "recent_trade_60s",
     "prod_idle_sec",
     "third_base_delay",
+    "is_protoss",
+    "is_terran",
+    "is_zerg",
 ]
 
 # Scale-invariant, exact-antisymmetric P1 vs P2 log-ratio features.
@@ -98,6 +142,9 @@ RATIO_FEATURE_KEYS = [
     "log_mined_ratio",
     "log_res_lost_ratio",
     "log_eco_lost_ratio",
+    "log_prod_ratio",
+    "log_splash_ratio",
+    "log_air_ratio",
 ]
 
 FEATURE_KEYS = PLAYER_FEATURE_KEYS + RATIO_FEATURE_KEYS
@@ -209,7 +256,7 @@ def load_replay_events(path: str | Path) -> dict[str, Any] | None:
                 "race": _infer_race_from_units(units, pid),
                 "result": None,
             }
-        elif pinfo[pid]["race"] == "?":
+        elif pinfo[pid]["race"] not in ("P", "T", "Z"):
             pinfo[pid]["race"] = _infer_race_from_units(units, pid)
 
     return {
@@ -309,9 +356,15 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
     total_trade_eff = math.log((res_killed + 250.0) / (res_lost + 250.0))
     eco_trade_eff = math.log((killed_eco + 150.0) / (lost_eco + 150.0))
 
-    # 60-second momentum trajectories (state at cutoff minus state at cutoff - 60).
+    # 60s & 120s momentum trajectories.
     t_prev = max(0, cutoff - 60)
+    t_prev120 = max(0, cutoff - 120)
     prev_army = _sum_fields(stats, pid, t_prev, "minerals_used_active_forces", "vespene_used_active_forces")
+    prev_army120 = _sum_fields(stats, pid, t_prev120, "minerals_used_active_forces", "vespene_used_active_forces")
+    prev_net_worth = float(
+        stat_at(stats, pid, t_prev, "resources_used_current", 0)
+        + stat_at(stats, pid, t_prev, "resources_used_in_progress", 0)
+    )
     prev_workers = float(stat_at(stats, pid, t_prev, "workers_active_count", 0))
     prev_supply = float(stat_at(stats, pid, t_prev, "food_used", 0))
     prev_income = _sum_fields(stats, pid, t_prev, "minerals_collection_rate", "vespene_collection_rate")
@@ -319,6 +372,8 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
     prev_killed = float(stat_at(stats, pid, t_prev, "resources_killed", 0))
 
     delta_army_60s = active_army - prev_army
+    delta_army_120s = active_army - prev_army120
+    delta_net_worth_60s = net_worth - prev_net_worth
     delta_workers_60s = workers - prev_workers
     delta_supply_60s = food_used - prev_supply
     delta_income_60s = income - prev_income
@@ -363,6 +418,42 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
     )
     army_share = army_made / max(1.0, mined)
     upg_count = float(sum(1 for s, _ in upgrades[pid] if s <= cutoff))
+    combat_upg = float(
+        sum(
+            1
+            for s, n in upgrades[pid]
+            if s <= cutoff and any(tok in n.lower() for tok in COMBAT_UPGRADE_TOKENS)
+        )
+    )
+
+    # Alive composition buckets, production capacity, and townhalls lost.
+    air_val = splash_val = aa_val = enemy_aa_val = 0.0
+    prod_buildings = 0.0
+    bases_lost = 0.0
+    for o, n, b, d in units.values():
+        if b > cutoff:
+            continue
+        alive = d is None or d > cutoff
+        if o == pid:
+            if alive:
+                if n in PROD_STRUCTURES:
+                    prod_buildings += 1.0
+                uv = float(val(n))
+                if uv > 0:
+                    if n in AIR_UNITS:
+                        air_val += uv
+                    if n in SPLASH_UNITS:
+                        splash_val += uv
+                    if n in ANTI_AIR_UNITS:
+                        aa_val += uv
+            elif n in TH_NAMES:
+                bases_lost += 1.0
+        elif o == enemy and alive and n in ANTI_AIR_UNITS:
+            enemy_aa_val += float(val(n))
+
+    air_uncontested = max(0.0, air_val - enemy_aa_val)
+    army_supply_frac = max(0.0, food_used - workers) / max(1.0, food_used)
+    race = (parsed["players"].get(pid) or {}).get("race", "?")
 
     workers_lost = float(
         sum(
@@ -388,7 +479,10 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
     return {
         "workers": workers,
         "bases": bases,
+        "bases_lost": bases_lost,
+        "prod_buildings": prod_buildings,
         "food_used": food_used,
+        "army_supply_frac": army_supply_frac,
         "income": income,
         "mined": mined,
         "bank": bank,
@@ -402,8 +496,13 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
         "army_val": float(army_v),
         "army_made": army_made,
         "army_share": army_share,
+        "air_army_val": air_val,
+        "splash_val": splash_val,
+        "anti_air_val": aa_val,
+        "air_uncontested": air_uncontested,
         "tech_val": tech_val,
         "upgrades": upg_count,
+        "combat_upgrades": combat_upg,
         "supply_block_frac": supply_block_frac,
         "supply_overbuild_frac": supply_overbuild_frac,
         "workers_lost": workers_lost,
@@ -417,6 +516,8 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
         "total_trade_eff": total_trade_eff,
         "eco_trade_eff": eco_trade_eff,
         "delta_army_60s": delta_army_60s,
+        "delta_army_120s": delta_army_120s,
+        "delta_net_worth_60s": delta_net_worth_60s,
         "delta_workers_60s": delta_workers_60s,
         "delta_supply_60s": delta_supply_60s,
         "delta_income_60s": delta_income_60s,
@@ -424,6 +525,9 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
         "recent_trade_60s": recent_trade_60s,
         "prod_idle_sec": prod_idle,
         "third_base_delay": third_base_delay,
+        "is_protoss": 1.0 if race == "P" else 0.0,
+        "is_terran": 1.0 if race == "T" else 0.0,
+        "is_zerg": 1.0 if race == "Z" else 0.0,
     }
 
 
@@ -504,6 +608,9 @@ def extract_pair_at(parsed: dict[str, Any], cutoff: int) -> dict[str, Any]:
     diff["log_mined_ratio"] = _log_ratio(s1["mined"], s2["mined"], 500.0)
     diff["log_res_lost_ratio"] = _log_ratio(s1["res_lost"], s2["res_lost"], 200.0)
     diff["log_eco_lost_ratio"] = _log_ratio(s1["lost_eco"], s2["lost_eco"], 150.0)
+    diff["log_prod_ratio"] = _log_ratio(s1["prod_buildings"], s2["prod_buildings"], 2.0)
+    diff["log_splash_ratio"] = _log_ratio(s1["splash_val"], s2["splash_val"], 250.0)
+    diff["log_air_ratio"] = _log_ratio(s1["air_army_val"], s2["air_army_val"], 250.0)
 
     return {
         "cutoff": cutoff,
