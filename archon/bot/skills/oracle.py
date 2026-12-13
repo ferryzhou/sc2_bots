@@ -28,12 +28,12 @@ from bot.skills.base import (
 from bot.types import SkillContext
 
 ORACLE_GROUND_PRIORITY: dict[UnitID, float] = {
-    UnitID.MARINE: 46.0,
-    UnitID.HYDRALISK: 46.0,
+    UnitID.MARINE: 56.0,
+    UnitID.HYDRALISK: 58.0,
     UnitID.BANELING: 42.0,
-    UnitID.GHOST: 42.0,
+    UnitID.GHOST: 48.0,
     UnitID.HIGHTEMPLAR: 40.0,
-    UnitID.ZERGLING: 36.0,
+    UnitID.ZERGLING: 34.0,
     UnitID.ADEPT: 34.0,
     UnitID.ZEALOT: 32.0,
     UnitID.SCV: 36.0,
@@ -92,7 +92,7 @@ class OracleSkill(UnitSkill):
         ready_cd = game_step + 1.5
         ledger = get_tick_damage_ledger(bot)
 
-        healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.30)
+        healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.35)
         cx = sum(u.position.x for u in units) / len(units)
         cy = sum(u.position.y for u in units) / len(units)
         squad_center = Point2((cx, cy))
@@ -135,17 +135,18 @@ class OracleSkill(UnitSkill):
                 if e.can_attack_air and u.distance_to(e) <= effective_range(e, u) + 1.6
             ]
 
-            # 1. Pull actively focused Oracle out of AA fire when shields break; as soon as
-            #    enemy aggro switches off (not recently_hit), fly right back in for high DPS uptime.
-            recently_hit = self._dmg_tracker.recently_hit(u.tag, now, window=0.60)
+            # 1. Pull actively focused Oracle out of AA fire BEFORE HP is shredded; its 5.6 speed
+            #    breaks enemy focus-fire cleanly so it re-enters once aggro switches off.
+            recently_hit = self._dmg_tracker.recently_hit(u.tag, now, window=0.55)
             if (
                 healthy_allies >= 1
-                and u.shield_percentage < 0.24
-                and u.health_percentage < 0.95
                 and aa_threats
-                and (recently_hit or u.shield_percentage < 0.12)
+                and (
+                    (recently_hit and u.shield_percentage < 0.48)
+                    or (u.shield_percentage < 0.14 and u.health_percentage < 0.90)
+                )
             ):
-                u.move(safe_retreat_point(bot, u, aa_threats, distance=4.0, fallback=ctx.retreat_point))
+                u.move(safe_retreat_point(bot, u, aa_threats, distance=4.5, fallback=ctx.retreat_point))
                 continue
 
             # 2. Engage ground targets with Pulsar Beam (36 DPS vs Light) + overkill prevention
@@ -166,7 +167,7 @@ class OracleSkill(UnitSkill):
                     dist = u.distance_to(target)
                     rng = effective_range(u, target)
                     if not beam_on:
-                        if energy >= 26.0 and dist <= 6.2:
+                        if energy >= 26.0 and dist <= 7.0:
                             u(AbilityId.BEHAVIOR_PULSARBEAMON)
                         elif energy < 26.0:
                             if aa_threats:
