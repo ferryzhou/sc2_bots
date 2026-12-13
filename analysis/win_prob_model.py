@@ -273,7 +273,10 @@ def explain_game_reasons(
     worst_drop = None
     best_gain = None
 
-    for t in range(120, length + 1, step):
+    sample_times = list(range(120, length + 1, step))
+    if not sample_times or sample_times[-1] < length:
+        sample_times.append(length)
+    for t in sample_times:
         pair = extract_pair_at(parsed, t)
         z, pz, fz = decompose_log_odds(pair["diff"], our_pid=our_pid, weights=w)
         p = predict_win_prob(pair["diff"], our_pid=our_pid, weights=w, context=pair["context"])
@@ -569,7 +572,10 @@ def analyze_replay_trajectory(
     worst_drop = (0.0, 0, 0.5, 0.5)  # (delta, t, p_before, p_after)
     best_gain = (0.0, 0, 0.5, 0.5)
 
-    for t in range(120, length + 1, step):
+    sample_times = list(range(120, length + 1, step))
+    if not sample_times or sample_times[-1] < length:
+        sample_times.append(length)
+    for t in sample_times:
         pair = extract_pair_at(parsed, t)
         p = predict_win_prob(pair["diff"], our_pid=our_pid, weights=w, context=pair["context"])
         flags = pair["f1"] if our_pid == 1 else pair["f2"]
