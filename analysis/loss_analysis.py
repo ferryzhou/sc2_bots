@@ -578,6 +578,50 @@ def _print_why_chain_and_fixes(
         print(f"  {i}. {fix}")
 
 
+def _resolve_player_names(r, ours, theirs, replay_path=None, wp_exp=None):
+    """Resolve readable player names from replay metadata, wp_exp, or filename."""
+    names = {}
+    for p in getattr(r, "players", ()) or ():
+        pid = getattr(p, "pid", None)
+        pname = getattr(p, "name", None)
+        if pid in (1, 2) and pname:
+            names[pid] = pname
+    if wp_exp:
+        if ours not in names and wp_exp.get("our_name") not in (None, f"P{ours}"):
+            names[ours] = wp_exp["our_name"]
+        if theirs not in names and wp_exp.get("enemy_name") not in (None, f"P{theirs}"):
+            names[theirs] = wp_exp["enemy_name"]
+
+    # Fallback for headless bot replays (`aa_<id>_<B1>_vs_<B2>.SC2Replay` or `<B1>_vs_<B2>_<Map>_...`)
+    if (ours not in names or theirs not in names) and replay_path:
+        stem = os.path.splitext(os.path.basename(replay_path))[0]
+        if "_vs_" in stem:
+            left, right = stem.split("_vs_", 1)
+            if left.startswith("aa_"):
+                parts = left.split("_", 2)
+                p1_fn = parts[2] if len(parts) >= 3 else left
+                p2_fn = right
+            else:
+                p1_fn = left
+                for marker in ("_Victory_", "_Defeat_", "_Tie_"):
+                    if marker in right:
+                        before = right.split(marker, 1)[0]
+                        rparts = before.split("_")
+                        if len(rparts) >= 3 and rparts[-1].startswith("v") and rparts[-2].endswith("AIE"):
+                            p2_fn = "_".join(rparts[:-2])
+                        elif len(rparts) >= 2:
+                            p2_fn = "_".join(rparts[:-1])
+                        else:
+                            p2_fn = before
+                        break
+                else:
+                    p2_fn = right
+            names.setdefault(1, p1_fn)
+            names.setdefault(2, p2_fn)
+
+    return names.get(ours, f"Player {ours}"), names.get(theirs, f"Player {theirs}")
+
+
 def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png, replay_path=None):
     import matplotlib
     matplotlib.use("Agg")
@@ -631,11 +675,13 @@ def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png, replay_pa
         ax.set_facecolor("#1e293b")
         ax.grid(True, alpha=0.2, color="#94a3b8")
 
+    our_name, enemy_name = _resolve_player_names(r, ours, theirs, replay_path=replay_path, wp_exp=wp_exp)
+
     # 0. Win Probability Curve (Full-width top banner)
     if ax_wp is not None and wp_exp is not None:
         wp_mins = [pt["t"] / 60.0 for pt in wp_exp["timeline"]]
         wp_pct = [pt["win_prob"] * 100.0 for pt in wp_exp["timeline"]]
-        ax_wp.plot(wp_mins, wp_pct, color="#e2e8f0", lw=2.4, label="Win Probability (v4 Log+GBDT Ensemble)")
+        ax_wp.plot(wp_mins, wp_pct, color="#e2e8f0", lw=2.4, label=f"{our_name} Win % (v4 Log+GBDT Ensemble)")
         ax_wp.axhline(50.0, color="#94a3b8", ls="--", lw=1.1, alpha=0.8)
         ax_wp.fill_between(wp_mins, wp_pct, 50.0, where=[v >= 50.0 for v in wp_pct], color="#22c55e", alpha=0.22)
         ax_wp.fill_between(wp_mins, wp_pct, 50.0, where=[v < 50.0 for v in wp_pct], color="#ef4444", alpha=0.22)
@@ -655,17 +701,17 @@ def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png, replay_pa
                 arrowprops={"arrowstyle": "->", "color": "#f87171", "lw": 1.2},
             )
         ax_wp.set_ylim(0, 100)
-        ax_wp.set_ylabel("Win %")
+        ax_wp.set_ylabel(f"{our_name} Win %")
         ax_wp.set_title(
-            f"Win Probability Over Time  |  pre-75%: {wp_exp['pre75_win_prob']:.0%}  |  "
+            f"{our_name} Win Probability vs {enemy_name}  |  pre-75%: {wp_exp['pre75_win_prob']:.0%}  |  "
             f"Flags: {', '.join(wp_exp['pre75_flags']) or 'NONE'}"
         )
         ax_wp.legend(loc="upper left", fontsize=8)
 
     # 1. Army Value
     ax = axes[0][0]
-    ax.plot(mins, our_army, color="#38bdf8", lw=2.2, label="Our Army")
-    ax.plot(mins, en_army, color="#f97316", lw=2.2, label="Opponent")
+    ax.plot(mins, our_army, color="#38bdf8", lw=2.2, label=our_name)
+    ax.plot(mins, en_army, color="#f97316", lw=2.2, label=enemy_name)
     ax.fill_between(mins, our_army, en_army, where=[a >= b for a, b in zip(our_army, en_army)], color="#38bdf8", alpha=0.15)
     ax.fill_between(mins, our_army, en_army, where=[a < b for a, b in zip(our_army, en_army)], color="#f97316", alpha=0.15)
     ax.set_title("Army Value (Minerals + Gas)")
@@ -673,35 +719,35 @@ def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png, replay_pa
 
     # 2. Workers & Bases
     ax = axes[0][1]
-    ax.plot(mins, our_wkrs, color="#38bdf8", lw=2.2, label="Our Workers")
-    ax.plot(mins, en_wkrs, color="#f97316", lw=2.2, label="Enemy Workers")
+    ax.plot(mins, our_wkrs, color="#38bdf8", lw=2.2, label=f"{our_name} Workers")
+    ax.plot(mins, en_wkrs, color="#f97316", lw=2.2, label=f"{enemy_name} Workers")
     ax2 = ax.twinx()
-    ax2.step(mins, our_bases, where="post", color="#7dd3fc", ls="--", lw=1.4, label="Our Bases")
-    ax2.step(mins, en_bases, where="post", color="#fdba74", ls="--", lw=1.4, label="Enemy Bases")
+    ax2.step(mins, our_bases, where="post", color="#7dd3fc", ls="--", lw=1.4, label=f"{our_name} Bases")
+    ax2.step(mins, en_bases, where="post", color="#fdba74", ls="--", lw=1.4, label=f"{enemy_name} Bases")
     ax2.set_ylabel("Bases", color="#cbd5e1", fontsize=8)
     ax.set_title("Workers & Base Count")
     ax.legend(loc="upper left", fontsize=8)
 
     # 3. Collection Rate
     ax = axes[1][0]
-    ax.plot(mins, our_inc, color="#38bdf8", lw=2.2, label="Our Income/min")
-    ax.plot(mins, en_inc, color="#f97316", lw=2.2, label="Enemy Income/min")
+    ax.plot(mins, our_inc, color="#38bdf8", lw=2.2, label=f"{our_name} Income/min")
+    ax.plot(mins, en_inc, color="#f97316", lw=2.2, label=f"{enemy_name} Income/min")
     ax.set_title("Total Collection Rate (Min + Gas / min)")
     ax.legend(loc="upper left", fontsize=8)
 
     # 4. Tech / Building Value
     ax = axes[1][1]
-    ax.plot(mins, our_tech, color="#a78bfa", lw=2.2, label="Our Tech/Buildings")
-    ax.plot(mins, en_tech, color="#fb923c", lw=2.2, label="Enemy Tech/Buildings")
+    ax.plot(mins, our_tech, color="#a78bfa", lw=2.2, label=f"{our_name} Tech/Buildings")
+    ax.plot(mins, en_tech, color="#fb923c", lw=2.2, label=f"{enemy_name} Tech/Buildings")
     ax.fill_between(mins, our_tech, en_tech, where=[a >= b + 500 for a, b in zip(our_tech, en_tech)], color="#ef4444", alpha=0.22, label="Tech Sprawl (+500)")
     ax.set_title("Tech & Building Investment (Tech Sprawl Check)")
     ax.legend(loc="upper left", fontsize=8)
 
     # 5. Supply Used vs Cap
     ax = axes[2][0]
-    ax.plot(mins, our_sup, color="#38bdf8", lw=2.2, label="Our Supply Used")
-    ax.plot(mins, our_cap, color="#94a3b8", ls="--", lw=1.6, label="Our Supply Cap")
-    ax.plot(mins, en_sup, color="#f97316", lw=1.8, alpha=0.85, label="Enemy Supply Used")
+    ax.plot(mins, our_sup, color="#38bdf8", lw=2.2, label=f"{our_name} Supply Used")
+    ax.plot(mins, our_cap, color="#94a3b8", ls="--", lw=1.6, label=f"{our_name} Supply Cap")
+    ax.plot(mins, en_sup, color="#f97316", lw=1.8, alpha=0.85, label=f"{enemy_name} Supply Used")
     ax.fill_between(mins, our_sup, our_cap, where=[(c - u) >= 20 and c < 200 for u, c in zip(our_sup, our_cap)], color="#eab308", alpha=0.2, label="Supply Overbuild (+20)")
     ax.set_title("Supply Used vs Supply Cap")
     ax.set_xlabel("Game Time (min)")
@@ -709,15 +755,15 @@ def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png, replay_pa
 
     # 6. Cumulative Trade Efficiency
     ax = axes[2][1]
-    ax.plot(mins, cum_killed, color="#4ade80", lw=2.2, label="Enemy Army Killed")
-    ax.plot(mins, cum_lost, color="#f87171", lw=2.2, label="Our Army Lost")
+    ax.plot(mins, cum_killed, color="#4ade80", lw=2.2, label=f"{enemy_name} Army Lost")
+    ax.plot(mins, cum_lost, color="#f87171", lw=2.2, label=f"{our_name} Army Lost")
     ax.fill_between(mins, cum_killed, cum_lost, where=[k >= l for k, l in zip(cum_killed, cum_lost)], color="#4ade80", alpha=0.15)
     ax.fill_between(mins, cum_killed, cum_lost, where=[k < l for k, l in zip(cum_killed, cum_lost)], color="#f87171", alpha=0.15)
-    ax.set_title("Cumulative Army Value Killed vs Lost")
+    ax.set_title(f"Cumulative Army Value Lost ({our_name} vs {enemy_name})")
     ax.set_xlabel("Game Time (min)")
     ax.legend(loc="upper left", fontsize=8)
 
-    fig.suptitle(f"SC2 Replay Metrics: {os.path.basename(r.filename)} ({r.map_name}, {r.game_length})", fontsize=12, color="#f8fafc", fontweight="bold")
+    fig.suptitle(f"SC2 Replay Metrics: {our_name} vs {enemy_name} — {os.path.basename(r.filename)} ({r.map_name}, {r.game_length})", fontsize=12, color="#f8fafc", fontweight="bold")
     plt.tight_layout(rect=[0, 0, 1, 0.96])
     plt.savefig(out_png, facecolor=fig.get_facecolor())
     plt.close(fig)
