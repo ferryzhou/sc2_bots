@@ -99,6 +99,18 @@ FEATURE_PILLARS: dict[str, str] = {
     "air_uncontested": "Tech & Composition",
     "log_splash_ratio": "Tech & Composition",
     "log_air_ratio": "Tech & Composition",
+    # 7) Map Control & Positioning (v4 spatial)
+    "home_deaths_60s": "Map Control & Positioning",
+    "enemy_base_pressure_60s": "Map Control & Positioning",
+    "frontline_pos_60s": "Map Control & Positioning",
+    "frontline_pos_all": "Map Control & Positioning",
+    "proxy_closeness": "Map Control & Positioning",
+    "exp_spread": "Map Control & Positioning",
+    # v4 peak-to-current drawdowns
+    "army_drawdown": "Army Strength",
+    "supply_drawdown": "Army Strength",
+    "worker_drawdown": "Economy & Bases",
+    "income_drawdown": "Economy & Bases",
     # Race baseline offset (excluded from blame/credit)
     "is_protoss": "_race_offset",
     "is_terran": "_race_offset",
@@ -112,6 +124,7 @@ CAUSAL_PILLARS = [
     "Combat & Trades",
     "Harass & Base Damage",
     "Tech & Composition",
+    "Map Control & Positioning",
 ]
 
 
