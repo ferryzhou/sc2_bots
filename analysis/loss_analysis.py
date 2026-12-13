@@ -319,25 +319,15 @@ TH_NAMES = {"Nexus", "CommandCenter", "OrbitalCommand", "PlanetaryFortress", "Ha
 
 
 def _print_v3_win_prob_section(path: str, ours: int) -> None:
-    """Print result-blind v3 win-probability curve, turning points, and calibrated leak flags."""
+    """Print result-blind v3 causal win/loss explanation (works on both wins & losses)."""
     try:
-        from win_prob_model import analyze_replay_trajectory
+        from win_prob_model import explain_game_reasons, format_causal_report
     except Exception:
         return
-    traj = analyze_replay_trajectory(path, our_pid=ours, step=60)
-    if not traj:
+    exp = explain_game_reasons(path, our_pid=ours, step=60)
+    if not exp:
         return
-    print("\n--- v3 win-probability curve & calibrated flags (result-blind; works on wins & losses) ---")
-    print(f"  pre-75% ({mmss(traj['pre75_t'])}): win_prob={traj['pre75_win_prob']:.1%} | "
-          f"calibrated flags={traj['pre75_flags'] or ['NONE']}")
-    wd = traj["worst_drop"]
-    bg = traj["best_gain"]
-    if wd["t"] > 0:
-        print(f"  biggest win% drop: {wd['from_p']:.1%} -> {wd['to_p']:.1%} ({wd['delta']:+.1%}) at {mmss(wd['t'])}")
-    if bg["t"] > 0:
-        print(f"  biggest win% gain: {bg['from_p']:.1%} -> {bg['to_p']:.1%} ({bg['delta']:+.1%}) at {mmss(bg['t'])}")
-    curve = "  ".join(f"{mmss(pt['t'])}:{pt['win_prob']:.0%}" for pt in traj["timeline"])
-    print(f"  curve: {curve}")
+    print("\n" + format_causal_report(exp))
 
 
 def _print_macro_forensics(r, units, stats, ours, theirs, length, eco_behind, behind_since):

@@ -26,9 +26,337 @@ if _ANALYSIS_DIR not in sys.path:
     sys.path.insert(0, _ANALYSIS_DIR)
 
 from replay_features import FEATURE_KEYS, FLAG_KEYS, extract_pair_at, load_replay_events
+from loss_analysis import alive_army, mmss
 
 WEIGHTS_PATH = Path(__file__).resolve().parent / "win_prob_weights.json"
 _CACHED_WEIGHTS: dict[str, Any] | None = None
+
+# Exact mutually-exclusive mapping of every feature in FEATURE_KEYS -> causal SC2 pillar.
+FEATURE_PILLARS: dict[str, str] = {
+    # 1) Economy & Bases
+    "workers": "Economy & Bases",
+    "bases": "Economy & Bases",
+    "income": "Economy & Bases",
+    "mined": "Economy & Bases",
+    "eco_val": "Economy & Bases",
+    "in_prog_eco": "Economy & Bases",
+    "third_base_delay": "Economy & Bases",
+    "delta_workers_60s": "Economy & Bases",
+    "delta_income_60s": "Economy & Bases",
+    "log_workers_ratio": "Economy & Bases",
+    "log_income_ratio": "Economy & Bases",
+    "log_mined_ratio": "Economy & Bases",
+    # 2) Macro & Production Hygiene
+    "bank": "Macro & Production",
+    "avg_bank": "Macro & Production",
+    "sq": "Macro & Production",
+    "prod_buildings": "Macro & Production",
+    "in_prog_army": "Macro & Production",
+    "supply_block_frac": "Macro & Production",
+    "supply_overbuild_frac": "Macro & Production",
+    "prod_idle_sec": "Macro & Production",
+    "food_used": "Macro & Production",
+    "log_supply_ratio": "Macro & Production",
+    "log_prod_ratio": "Macro & Production",
+    # 3) Army Strength & Net Worth
+    "active_army": "Army Strength",
+    "army_val": "Army Strength",
+    "army_made": "Army Strength",
+    "army_share": "Army Strength",
+    "army_supply_frac": "Army Strength",
+    "net_worth": "Army Strength",
+    "delta_army_60s": "Army Strength",
+    "delta_army_120s": "Army Strength",
+    "delta_net_worth_60s": "Army Strength",
+    "delta_supply_60s": "Army Strength",
+    "log_active_army_ratio": "Army Strength",
+    "log_total_army_ratio": "Army Strength",
+    "log_net_worth_ratio": "Army Strength",
+    # 4) Combat & Fight Trades
+    "army_lost": "Combat & Trades",
+    "res_lost": "Combat & Trades",
+    "res_killed": "Combat & Trades",
+    "trade_eff": "Combat & Trades",
+    "total_trade_eff": "Combat & Trades",
+    "recent_lost_60s": "Combat & Trades",
+    "recent_trade_60s": "Combat & Trades",
+    "log_res_lost_ratio": "Combat & Trades",
+    # 5) Harass & Base Damage
+    "workers_lost": "Harass & Base Damage",
+    "bases_lost": "Harass & Base Damage",
+    "lost_eco": "Harass & Base Damage",
+    "killed_eco": "Harass & Base Damage",
+    "lost_tech": "Harass & Base Damage",
+    "eco_trade_eff": "Harass & Base Damage",
+    "log_eco_lost_ratio": "Harass & Base Damage",
+    # 6) Tech, Composition & Upgrades
+    "tech_val": "Tech & Composition",
+    "upgrades": "Tech & Composition",
+    "combat_upgrades": "Tech & Composition",
+    "air_army_val": "Tech & Composition",
+    "splash_val": "Tech & Composition",
+    "anti_air_val": "Tech & Composition",
+    "air_uncontested": "Tech & Composition",
+    "log_splash_ratio": "Tech & Composition",
+    "log_air_ratio": "Tech & Composition",
+    # Race baseline offset (excluded from blame/credit)
+    "is_protoss": "_race_offset",
+    "is_terran": "_race_offset",
+    "is_zerg": "_race_offset",
+}
+
+CAUSAL_PILLARS = [
+    "Economy & Bases",
+    "Macro & Production",
+    "Army Strength",
+    "Combat & Trades",
+    "Harass & Base Damage",
+    "Tech & Composition",
+]
+
+
+def decompose_log_odds(
+    pair_diff: dict[str, float], our_pid: int = 1, weights: dict[str, Any] | None = None
+) -> tuple[float, dict[str, float], dict[str, float]]:
+    """Exact additive log-odds decomposition: total_z, per_pillar_z, per_feature_z."""
+    w = weights or load_weights()
+    if w is None:
+        return 0.0, {p: 0.0 for p in CAUSAL_PILLARS}, {}
+    sign = 1.0 if our_pid == 1 else -1.0
+    feat_z: dict[str, float] = {}
+    pillar_z: dict[str, float] = {p: 0.0 for p in CAUSAL_PILLARS}
+    total_z = 0.0
+    for key, scale, coef in zip(w["features"], w["scales"], w["coefs"]):
+        val = float(pair_diff.get(key, 0.0)) * sign
+        z_i = (val / scale) * coef if scale > 1e-12 else 0.0
+        feat_z[key] = z_i
+        total_z += z_i
+        pillar = FEATURE_PILLARS.get(key, "_other")
+        if pillar in pillar_z:
+            pillar_z[pillar] += z_i
+    return total_z, pillar_z, feat_z
+
+
+def _fmt_top_comp(comp) -> str:
+    if not comp:
+        return "none"
+    return ", ".join(f"{n}x {u}" for u, n in comp.most_common(4))
+
+
+def explain_game_reasons(
+    path: str | Path, our_pid: int = 1, step: int = 60
+) -> dict[str, Any] | None:
+    """Universal causal win/loss reason decomposer (race-, bot-, and outcome-agnostic).
+
+    Decomposes win-probability shifts at turning points and at pre-75% into exact
+    additive SC2 pillar contributions, separating root causes from downstream
+    symptoms and surfacing hidden mistakes even in wins.
+    """
+    parsed = load_replay_events(path)
+    if parsed is None:
+        return None
+    length = parsed["length"]
+    enemy_pid = 2 if our_pid == 1 else 1
+    w = load_weights()
+
+    timeline: list[dict[str, Any]] = []
+    prev_p = 0.5
+    prev_pz = {p: 0.0 for p in CAUSAL_PILLARS}
+    t_first_behind: int | None = None
+    first_behind_pillars: dict[str, float] = {}
+    worst_drop = None
+    best_gain = None
+
+    for t in range(120, length + 1, step):
+        pair = extract_pair_at(parsed, t)
+        z, pz, fz = decompose_log_odds(pair["diff"], our_pid=our_pid, weights=w)
+        z_c = max(-20.0, min(20.0, z))
+        p = 1.0 / (1.0 + math.exp(-z_c))
+        dp = p - prev_p
+        dpz = {k: pz[k] - prev_pz[k] for k in CAUSAL_PILLARS}
+        flags = pair["f1"] if our_pid == 1 else pair["f2"]
+        active_flags = [k for k in FLAG_KEYS if flags.get(k)]
+
+        if t_first_behind is None and p < 0.40:
+            t_first_behind = t
+            first_behind_pillars = dict(pz)
+
+        entry = {
+            "t": t,
+            "win_prob": p,
+            "delta_p": dp,
+            "pillar_z": pz,
+            "delta_pillar_z": dpz,
+            "flags": active_flags,
+        }
+        timeline.append(entry)
+
+        if worst_drop is None or dp < worst_drop["delta_p"]:
+            ov, _, oc = alive_army(parsed["units"], our_pid, max(0, t - step))
+            ev, _, ec = alive_army(parsed["units"], enemy_pid, max(0, t - step))
+            worst_drop = {
+                "t": t,
+                "from_p": prev_p,
+                "to_p": p,
+                "delta_p": dp,
+                "drivers": sorted(dpz.items(), key=lambda kv: kv[1])[:3],
+                "army_before": (ov, _fmt_top_comp(oc), ev, _fmt_top_comp(ec)),
+            }
+        if best_gain is None or dp > best_gain["delta_p"]:
+            ov, _, oc = alive_army(parsed["units"], our_pid, max(0, t - step))
+            ev, _, ec = alive_army(parsed["units"], enemy_pid, max(0, t - step))
+            best_gain = {
+                "t": t,
+                "from_p": prev_p,
+                "to_p": p,
+                "delta_p": dp,
+                "drivers": sorted(dpz.items(), key=lambda kv: -kv[1])[:3],
+                "army_before": (ov, _fmt_top_comp(oc), ev, _fmt_top_comp(ec)),
+            }
+        prev_p = p
+        prev_pz = pz
+
+    pre75 = max(120, min(int(length * 0.75), length - 60))
+    p75_pair = extract_pair_at(parsed, pre75)
+    p75_z, p75_pz, p75_fz = decompose_log_odds(p75_pair["diff"], our_pid=our_pid, weights=w)
+    p75_prob = 1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, p75_z))))
+    own_s = p75_pair["p1"] if our_pid == 1 else p75_pair["p2"]
+    en_s = p75_pair["p2"] if our_pid == 1 else p75_pair["p1"]
+    p75_flags = [k for k in FLAG_KEYS if (p75_pair["f1"] if our_pid == 1 else p75_pair["f2"]).get(k)]
+
+    # Determine primary causal archetype (root cause vs symptom)
+    neg_pillars = sorted([(k, v) for k, v in p75_pz.items() if v < -0.15], key=lambda kv: kv[1])
+    pos_pillars = sorted([(k, v) for k, v in p75_pz.items() if v > 0.15], key=lambda kv: -kv[1])
+
+    root_cause = "EVEN_GAME"
+    if t_first_behind is not None and t_first_behind <= 360:
+        fb_top = min(first_behind_pillars.items(), key=lambda kv: kv[1])[0]
+        if fb_top in ("Harass & Base Damage", "Army Strength", "Combat & Trades"):
+            root_cause = f"EARLY_PRESSURE_OR_HARASS (fell <40% by {mmss(t_first_behind)}, driven by {fb_top})"
+        else:
+            root_cause = f"EARLY_MACRO_DEFICIT (fell <40% by {mmss(t_first_behind)}, driven by {fb_top})"
+    elif worst_drop and worst_drop["from_p"] >= 0.50 and worst_drop["delta_p"] <= -0.15:
+        top_drop_pillar = worst_drop["drivers"][0][0]
+        if top_drop_pillar in ("Combat & Trades", "Army Strength", "Harass & Base Damage"):
+            root_cause = (
+                f"TURNING_POINT_THROW (held {worst_drop['from_p']:.0%} then dropped "
+                f"{worst_drop['delta_p']:+.0%} at {mmss(worst_drop['t'])} via {top_drop_pillar})"
+            )
+        else:
+            root_cause = (
+                f"MIDGAME_MACRO_SLIP (dropped {worst_drop['delta_p']:+.0%} at "
+                f"{mmss(worst_drop['t'])} via {top_drop_pillar})"
+            )
+    elif neg_pillars and p75_prob < 0.45:
+        if t_first_behind is not None:
+            fb_top = min(first_behind_pillars.items(), key=lambda kv: kv[1])[0]
+            root_cause = f"SUSTAINED_DEFICIT (first fell behind at {mmss(t_first_behind)} via {fb_top}; pre-75% worst: {neg_pillars[0][0]})"
+        else:
+            root_cause = f"SUSTAINED_DEFICIT (pre-75% worst: {neg_pillars[0][0]})"
+    elif pos_pillars and p75_prob >= 0.55:
+        if t_first_behind is not None:
+            root_cause = f"COMEBACK_ADVANTAGE (recovered from <40% at {mmss(t_first_behind)}; led via {pos_pillars[0][0]})"
+        else:
+            root_cause = f"CLEAN_ADVANTAGE (led via {pos_pillars[0][0]})"
+
+    # Concrete evidence numbers for top positive & negative features
+    top_neg_feats = sorted(
+        [(k, v) for k, v in p75_fz.items() if FEATURE_PILLARS.get(k) in CAUSAL_PILLARS and v < -0.08],
+        key=lambda kv: kv[1],
+    )[:4]
+    top_pos_feats = sorted(
+        [(k, v) for k, v in p75_fz.items() if FEATURE_PILLARS.get(k) in CAUSAL_PILLARS and v > 0.08],
+        key=lambda kv: -kv[1],
+    )[:4]
+
+    winner_pid = parsed["winner_pid"]
+    outcome = None
+    if winner_pid in (1, 2):
+        outcome = "WIN" if winner_pid == our_pid else "LOSS"
+
+    return {
+        "filename": parsed["filename"],
+        "map_name": parsed["map_name"],
+        "length": length,
+        "our_pid": our_pid,
+        "our_name": parsed["players"][our_pid]["name"],
+        "our_race": parsed["players"][our_pid]["race"],
+        "enemy_name": parsed["players"][enemy_pid]["name"],
+        "enemy_race": parsed["players"][enemy_pid]["race"],
+        "outcome": outcome,
+        "pre75_t": pre75,
+        "pre75_win_prob": p75_prob,
+        "pre75_flags": p75_flags,
+        "pillar_z": p75_pz,
+        "root_cause": root_cause,
+        "worst_drop": worst_drop,
+        "best_gain": best_gain,
+        "top_pos_feats": top_pos_feats,
+        "top_neg_feats": top_neg_feats,
+        "own_snap": own_s,
+        "enemy_snap": en_s,
+        "timeline": timeline,
+    }
+
+
+def format_causal_report(exp: dict[str, Any]) -> str:
+    """Render a crisp, human-readable causal win/loss explanation (works for wins & losses)."""
+    lines = []
+    oc = f" [{exp['outcome']}]" if exp.get("outcome") else ""
+    lines.append(
+        f"=== Causal Game Assessment: {exp['our_name']} ({exp['our_race']}) vs "
+        f"{exp['enemy_name']} ({exp['enemy_race']}){oc} | {exp['filename']} ({mmss(exp['length'])}) ==="
+    )
+    lines.append(f"  Primary diagnosis: {exp['root_cause']}")
+    lines.append(
+        f"  Pre-75% ({mmss(exp['pre75_t'])}): win_prob={exp['pre75_win_prob']:.1%} | "
+        f"calibrated flags={exp['pre75_flags'] or ['NONE']}"
+    )
+
+    # Pillar scorecard sorted by impact
+    lines.append("  Causal pillar contributions @ pre-75% (log-odds; + helps us, - hurts us):")
+    for pillar, z in sorted(exp["pillar_z"].items(), key=lambda kv: -kv[1]):
+        bar = "+" * min(12, int(abs(z) * 4)) if z >= 0 else "-" * min(12, int(abs(z) * 4))
+        lines.append(f"    {pillar:22s}: {z:+6.2f}  {bar}")
+
+    # Strengths & Weaknesses (shown for BOTH wins and losses!)
+    own_s, en_s = exp["own_snap"], exp["enemy_snap"]
+
+    def _fmt_feat(k: str, z: float) -> str:
+        if k in own_s and k in en_s:
+            a, b = own_s[k], en_s[k]
+            if max(abs(a), abs(b)) < 10.0:
+                return f"{k} ({z:+.2f}; us {a:.2f} vs enemy {b:.2f})"
+            return f"{k} ({z:+.2f}; us {a:.0f} vs enemy {b:.0f})"
+        return f"{k} ({z:+.2f})"
+
+    if exp["top_pos_feats"]:
+        lines.append("  What went RIGHT: " + "; ".join(_fmt_feat(k, z) for k, z in exp["top_pos_feats"][:3]))
+    if exp["top_neg_feats"]:
+        lines.append("  What went WRONG: " + "; ".join(_fmt_feat(k, z) for k, z in exp["top_neg_feats"][:3]))
+
+    # Turning points
+    wd = exp["worst_drop"]
+    if wd and wd["delta_p"] <= -0.08:
+        ov, oc_str, ev, ec_str = wd["army_before"]
+        drv = ", ".join(f"{p} ({dz:+.2f})" for p, dz in wd["drivers"] if dz < -0.05)
+        lines.append(
+            f"  Biggest mistake / drop @ {mmss(wd['t'])}: "
+            f"{wd['from_p']:.0%} -> {wd['to_p']:.0%} ({wd['delta_p']:+.0%}) | drivers: {drv or 'mixed'}"
+        )
+        lines.append(f"    army entering {mmss(wd['t'] - 60)}: us {ov}v [{oc_str}] vs enemy {ev}v [{ec_str}]")
+
+    bg = exp["best_gain"]
+    if bg and bg["delta_p"] >= 0.08:
+        drv = ", ".join(f"{p} ({dz:+.2f})" for p, dz in bg["drivers"] if dz > 0.05)
+        lines.append(
+            f"  Biggest swing / win driver @ {mmss(bg['t'])}: "
+            f"{bg['from_p']:.0%} -> {bg['to_p']:.0%} ({bg['delta_p']:+.0%}) | drivers: {drv or 'mixed'}"
+        )
+
+    curve = "  ".join(f"{mmss(pt['t'])}:{pt['win_prob']:.0%}" for pt in exp["timeline"])
+    lines.append(f"  Win% curve: {curve}")
+    return "\n".join(lines)
 
 
 def load_weights(path: Path = WEIGHTS_PATH) -> dict[str, Any] | None:
@@ -209,12 +537,18 @@ def main() -> None:
     p.add_argument("--pool", action="append", default=[], help="Replay dir (or label:dir)")
     p.add_argument("--workers", type=int, default=6)
     p.add_argument("--replay", type=str, default=None, help="Score a single replay")
+    p.add_argument("--explain", type=str, default=None, help="Print full causal win/loss explanation for a replay")
     p.add_argument("--pid", type=int, default=1)
     args = p.parse_args()
 
     if args.train:
         dirs = [Path(s.split(":", 1)[1] if ":" in s else s).expanduser() for s in args.pool]
         train_and_save(dirs, workers=args.workers)
+    elif args.explain:
+        exp = explain_game_reasons(args.explain, our_pid=args.pid)
+        if not exp:
+            sys.exit("Could not parse replay.")
+        print(format_causal_report(exp))
     elif args.replay:
         res = analyze_replay_trajectory(args.replay, our_pid=args.pid)
         if not res:
