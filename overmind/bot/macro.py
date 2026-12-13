@@ -151,6 +151,7 @@ class ZergMacroExecutor:
         # Static defense when defending rush
         if (
             action == MacroAction.DEFEND_RUSH
+            and bot.townhalls.exists
             and bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists
             and bot.structures(UnitTypeId.SPINECRAWLER).amount
             + bot.already_pending(UnitTypeId.SPINECRAWLER)
