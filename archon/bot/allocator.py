@@ -650,11 +650,11 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
 
 
 def compute_target_gas_buildings(workers: int, townhalls: int, vespene: int, freeze_gas: bool) -> int:
-    """Mineral-first Assimilator pacing (L033/v2.3): saturate mineral lines before 3rd/4th gas.
+    """Mineral-first Assimilator pacing (L033/v2.3/L090): saturate mineral lines before 3rd/4th gas.
 
-    Prevents floating 250-370 gas while starving minerals for 3rd Nexus, Probes, and Gateways.
+    Prevents floating 180-286 gas while starving minerals for 3rd Nexus, Probes, and Gateways.
     """
-    if freeze_gas or workers < 18 or townhalls <= 0 or vespene >= 400:
+    if freeze_gas or workers < 18 or townhalls <= 0 or vespene >= 340:
         return 0
     if workers < 36:
         cap = 2
@@ -663,21 +663,21 @@ def compute_target_gas_buildings(workers: int, townhalls: int, vespene: int, fre
     elif workers < 60:
         cap = 6 if vespene < 200 else 4
     else:
-        cap = 8 if (townhalls >= 4 and vespene < 250) else 6
+        cap = 8 if (townhalls >= 4 and vespene < 220) else 6
     return min(townhalls * 2, cap)
 
 
 def compute_workers_per_gas(minerals: int, vespene: int, freeze_gas: bool) -> int:
-    """Dynamic gas-probe rebalancing (v2.5/v2.8/L059): pull excess gas probes onto minerals when floating gas.
+    """Dynamic gas-probe rebalancing (v2.5/v2.8/L059/L090): pull excess gas probes onto minerals when floating gas.
 
-    Eliminates the universal 54-86m / 200-285g bank imbalance during 2-base macro and 1-base defense.
+    Eliminates the universal 60-114m / 180-286g bank imbalance across all matchups.
     """
     if freeze_gas and vespene >= 100 and minerals < 250:
         return 0
-    if vespene >= 360 and minerals < 200:
+    if vespene >= 340 and minerals < 250:
         return 1
-    if vespene >= 180 and minerals < 150:
+    if vespene >= 150 and minerals < 200:
         return 2
-    if vespene >= 800:
+    if vespene >= 700:
         return 2
     return 3

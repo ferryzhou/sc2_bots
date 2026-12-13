@@ -59,9 +59,24 @@ class MacroExecutor:
         for unit_id, sg in zip(decision.train_stargate, idle_sgs):
             sg.train(unit_id)
 
+        # L089: Ensure 1 Sentry once CyberCore is ready (t>=150s, not gas-frozen, >=2 bases or t>=200s)
+        # for Guardian Shield + unlimited free Hallucination Phoenix active scouting (P1 base_mae/army_vis).
+        sentries_total = bot.units(UnitID.SENTRY).amount + int(bot.already_pending(UnitID.SENTRY))
+        want_scout_sentry = (
+            bot.time >= 150.0
+            and not plan.freeze_gas_and_tech
+            and sentries_total == 0
+            and bool(bot.structures(UnitID.CYBERNETICSCORE).ready)
+            and (bot.townhalls.amount >= 2 or bot.time >= 200.0)
+            and bot.minerals >= 50
+            and bot.vespene >= 100
+            and bot.supply_left >= 2
+        )
         # L086: Directly train on idle powered non-Warpgate Gateways (just like Robo/Stargate) so
         # early-game rush defense (12-Pool, proxy Zealot/Rax) can never stall behind SpawnController.
         remaining_gw_trains = list(decision.train_gateway)
+        if want_scout_sentry and remaining_gw_trains and UnitID.SENTRY not in remaining_gw_trains:
+            remaining_gw_trains[0] = UnitID.SENTRY
         idle_plain_gates = [g for g in bot.structures(UnitID.GATEWAY).ready.idle if g.is_powered]
         while remaining_gw_trains and idle_plain_gates:
             u = remaining_gw_trains[0]

@@ -366,10 +366,14 @@ class CombatCoordinator:
         self._by_unit, self._by_name = build_skill_registry()
         self._attack_committed = False
         self._staging_for_siege = False
+        self._battle_retreat_until = 0.0
         self._search_idx = 0
 
     def step(self, bot, plan: Plan, intel: EnemyRead) -> None:
-        all_army = [u for u in bot.units if u.type_id not in ARMY_EXCLUDED]
+        all_army = [
+            u for u in bot.units
+            if u.type_id not in ARMY_EXCLUDED and not getattr(u, "is_hallucination", False)
+        ]
         if not all_army:
             return
 
@@ -425,11 +429,11 @@ class CombatCoordinator:
             UnitID.SPINECRAWLER,
             UnitID.SPORECRAWLER,
         }
-        battle_retreat = False
+        now = float(getattr(bot, "time", 0.0))
+        battle_retreat = now < self._battle_retreat_until and not enemies_inside_main
         if (
-            self._attack_committed
-            and not self._staging_for_siege
-            and not (plan.posture == Posture.DEFEND and enemies_inside_main)
+            not self._staging_for_siege
+            and not enemies_inside_main
             and getattr(bot, "supply_used", 0) < 190
             and (bot.enemy_units or bot.enemy_structures)
         ):
@@ -454,12 +458,24 @@ class CombatCoordinator:
                     cohesion=cohesion,
                 )
                 self.last_battle_estimate: BattleEstimate | None = est
-                retreat_cutoff = 0.38 if blocking_zones else 0.34
-                if est.win_prob < retreat_cutoff:
-                    self._attack_committed = False
-                    battle_retreat = True
-                elif est.action == BattleAction.STAGE and blocking_zones:
-                    self._staging_for_siege = True
+                if self._attack_committed:
+                    retreat_cutoff = 0.38 if blocking_zones else 0.34
+                    if est.win_prob < retreat_cutoff:
+                        self._attack_committed = False
+                        self._battle_retreat_until = now + 4.5
+                        battle_retreat = True
+                    elif est.action == BattleAction.STAGE and blocking_zones:
+                        self._staging_for_siege = True
+                else:
+                    # L088: In MACRO or outer-base DEFEND, pull back to high-ground ramp / Batteries
+                    # when facing an unwinnable push (p_win < 0.30) outside our main base.
+                    closest_e_main = min(
+                        (e.position.distance_to(bot.start_location) for e in bot.enemy_units),
+                        default=999.0,
+                    )
+                    if est.win_prob < 0.30 and closest_e_main > 18.0:
+                        self._battle_retreat_until = now + 4.0
+                        battle_retreat = True
 
         # L038 (MicroMachine): Defensive anti-trickle against entrenched Siege Tank / Cyclone contains.
         # Hold high-ground ramp until we have enough supply to break the contain together instead of
@@ -544,6 +560,14 @@ class CombatCoordinator:
                             )
                         )
                         continue
+
+            # L069/L088: When BattleEval triggers battle_retreat, actually disengage combat units
+            # to retreat_point instead of passing nearby enemies into UnitSkills that fight to the death.
+            if battle_retreat and unit_type not in NON_COMBAT_ARMY:
+                for u in group:
+                    if u.distance_to(retreat_point) > 4.0:
+                        u.move(retreat_point)
+                continue
 
             # While staging outside a siege line, pull back any combat unit currently inside siege fire
             if self._staging_for_siege and unit_type not in NON_COMBAT_ARMY:

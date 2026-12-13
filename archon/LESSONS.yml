@@ -974,6 +974,54 @@ lessons:
       - "archon/bot/scout.py (reverted L085 duplicate early Probe scout so ares 14 worker_scout reaches enemy Main uninterrupted)"
     status: codified
 
+  - id: L087
+    date: "2026-12-13"
+    source: "Full-Field Gauntlet v2.26 (Clicadinha 2-base Hatch-First Zerg triggered HOLD_LING_FLOOD from t=82s to t=260s)"
+    layer: intel
+    symptom: "2-base Hatch-First Zerg with a standard Pool at t=82s falsely latched HOLD_LING_FLOOD for 3 minutes, freezing Natural & tech (tech_branches=0)."
+    root_cause: "intel.py early_pool check fired on any Spawning Pool >=0.90 before 90s without checking seen_bases <= 1."
+    safeguards:
+      - "archon/bot/intel.py (require seen_bases <= 1 for <90s Spawning Pool early_pool latch)"
+      - "archon/tests/test_five_pillars.py::test_l087_l088_l089_l090_sprint13b_systematic_five_pillars"
+    status: codified
+
+  - id: L088
+    date: "2026-12-13"
+    source: "Full-Field Gauntlet v2.26 (bad_engage=1.00 in MicroMachine, VeTerran-revived, Clicadinha despite 100% BattleEval accuracy)"
+    layer: combat
+    symptom: "Army took unwinnable fights (p_win=0.01-0.34) to the death even when BattleEval accurately predicted defeat."
+    root_cause: "estimate_battle only ran when _attack_committed was True (never during MACRO/outer-base DEFEND), clearing _attack_committed turned off retreat on the next frame, and combat.py still passed nearby enemies to UnitSkills when battle_retreat was True."
+    safeguards:
+      - "archon/bot/combat.py (run local BattleEval across ATTACK/MACRO/outer-base DEFEND with 4.0-4.5s _battle_retreat_until hysteresis and direct u.move(retreat_point) disengagement)"
+      - "archon/tests/test_five_pillars.py::test_l087_l088_l089_l090_sprint13b_systematic_five_pillars"
+    status: codified
+
+  - id: L089
+    date: "2026-12-13"
+    source: "Full-Field Gauntlet v2.26 (P1 base_mae=1.01 [BAD], army_vis=0.41 [BAD]; 5.5m zero-intel blind window vs VeTerran)"
+    layer: intel
+    symptom: "Observer-only scouting missed enemy expansions and armies for 3-5.5 minutes, causing blind walk-ins into 3600-value Siege lines."
+    root_cause: "No Sentry / Hallucination Phoenix scouting existed."
+    safeguards:
+      - "archon/bot/macro.py (train 1 early-mid Sentry at 50m/100g once CyberCore is ready)"
+      - "archon/bot/scout.py::_step_hallucination_scout (cast HALLUCINATION_PHOENIX and sweep enemy bases/army at zero resource risk)"
+      - "archon/bot/combat.py (exclude is_hallucination units from combat all_army)"
+      - "archon/tests/test_five_pillars.py::test_l087_l088_l089_l090_sprint13b_systematic_five_pillars"
+    status: codified
+
+  - id: L090
+    date: "2026-12-13"
+    source: "Full-Field Gauntlet v2.26 (AvgG=180-286 vs AvgM=60-114 across all 8 games; SHIELDBATTERY inflated comp_l1 to 0.86)"
+    layer: macro
+    symptom: "Universal mineral starvation with 180-286 gas float, plus Shield Batteries counted as combat units in comp_l1."
+    root_cause: "compute_workers_per_gas waited until 180g/<150m & 360g/<200m, and evaluate_replays.py did not filter static defense from comp_l1 after L082."
+    safeguards:
+      - "archon/bot/allocator.py (step gas probes to 2 at 150g/<200m and 1 at 280g/<250m; cap Assimilators at 320g)"
+      - "archon/eval/evaluate_replays.py (exclude static defense structures from comp_l1)"
+      - "archon/tests/test_five_pillars.py::test_l087_l088_l089_l090_sprint13b_systematic_five_pillars"
+    status: codified
+
+
 
 
 
