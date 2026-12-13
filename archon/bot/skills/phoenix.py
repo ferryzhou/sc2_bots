@@ -192,7 +192,10 @@ class PhoenixSkill(UnitSkill):
                             )
                         )
                     ]
-                    if kite_threats and t_dist <= t_rng - 0.35:
+                    in_enemy_fire = any(
+                        u.distance_to(e) <= effective_range(e, u) + 0.65 for e in kite_threats
+                    )
+                    if kite_threats and (in_enemy_fire or t_dist <= t_rng - 0.35):
                         u.move(
                             safe_retreat_point(
                                 bot,

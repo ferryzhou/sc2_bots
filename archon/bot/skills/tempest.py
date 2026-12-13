@@ -51,6 +51,8 @@ def _pick_tempest_target(
     enemies: list[Unit],
     squad_center: Point2,
     assigned_damage: dict[int, float],
+    *,
+    pure_air_army: bool = False,
 ) -> Unit | None:
     best: Unit | None = None
     best_score = -1e9
@@ -70,12 +72,16 @@ def _pick_tempest_target(
         massive_air = 24.0 if (e.is_flying and getattr(e, "is_massive", False)) else 0.0
         type_bonus = TEMPEST_PRIORITY.get(e.type_id, 0.0)
 
-        # Delete fast-closing AA (Corruptors, Vikings, Mutalisks) before they reach Tempest range
+        # Delete fast-closing AA (Corruptors, Vikings, Mutalisks) before they reach Tempest range.
+        # When our army is pure air, any enemy AA unit in weapon range outranks ground-only units
+        # (e.g. Brood Lords) that cannot damage our fleet at all.
         threat_bonus = 0.0
         if getattr(e, "can_attack_air", False):
             e_rng = effective_range(e, unit)
+            if pure_air_army and dist <= rng + 1.0:
+                threat_bonus += 48.0
             if dist <= max(10.5, e_rng + 4.5):
-                threat_bonus = 18.0 + 3.5 * max(0.0, max(10.5, e_rng + 4.5) - dist)
+                threat_bonus += 18.0 + 3.5 * max(0.0, max(10.5, e_rng + 4.5) - dist)
 
         score = (
             overkill_pen
@@ -126,6 +132,9 @@ class TempestSkill(UnitSkill):
         cy = sum(u.position.y for u in units) / len(units)
         squad_center = Point2((cx, cy))
         healthy_allies = sum(1 for u in units if u.shield_percentage >= 0.25)
+        pure_air_army = all(
+            a.is_flying for a in ctx.allies if a.type_id not in (UnitID.PROBE, UnitID.OBSERVER)
+        )
         ledger = get_tick_damage_ledger(bot)
 
         for u in sorted(units, key=lambda t: (t.weapon_cooldown > ready_cd, t.weapon_cooldown, t.tag)):
@@ -158,7 +167,9 @@ class TempestSkill(UnitSkill):
                 u.move(safe_retreat_point(bot, u, aa_threats, distance=5.5, fallback=ctx.retreat_point))
                 continue
 
-            target = _pick_tempest_target(u, nearby, squad_center, ledger)
+            target = _pick_tempest_target(
+                u, nearby, squad_center, ledger, pure_air_army=pure_air_army
+            )
             if target is None:
                 closest = min(nearby, key=lambda e: u.distance_to(e))
                 u.attack(closest)
