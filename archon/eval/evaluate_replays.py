@@ -337,15 +337,21 @@ def evaluate_pair(replay_path: str, telemetry_path: str, my_pid: int = 1) -> dic
         if wk is not None:
             est_worker_errs.append(abs(float(a["est_workers"]) - wk[1]))
 
-        # Pillar 4 composition L1 error against active plan.comp
+        # Pillar 4 composition L1 error against active plan.comp (combat units only; exclude static defense)
+        _STATIC_DEF = {
+            "PHOTONCANNON", "SHIELDBATTERY", "BUNKER", "PLANETARYFORTRESS",
+            "SPINECRAWLER", "SPORECRAWLER", "MISSILETURRET",
+        }
         plan_comp = r["plan"].get("comp", {})
         if t >= 240.0 and plan_comp:
             my_val_by_u: dict[str, float] = {}
             total_my_val = 0.0
             for u, c in my_army.items():
+                k = u.upper()
+                if k in _STATIC_DEF:
+                    continue
                 v = _unit_val(u) * c
                 if v > 0:
-                    k = u.upper()
                     my_val_by_u[k] = my_val_by_u.get(k, 0.0) + v
                     total_my_val += v
             if total_my_val >= 500.0:

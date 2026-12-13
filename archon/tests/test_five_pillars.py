@@ -976,6 +976,64 @@ class FivePillarTests(unittest.TestCase):
         self.assertEqual(plan_pvz.target_stargates, 2)
         self.assertIn(UpgradeId.PSISTORMTECH, plan_pvz.upgrades)
 
+    def test_l087_l088_l089_l090_sprint13b_systematic_five_pillars(self) -> None:
+        """L087-L090: 2-base Zerg no false early_pool, Hallucination Phoenix scout, tighter gas balance."""
+        from types import SimpleNamespace
+        from sc2.ids.ability_id import AbilityId
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.allocator import compute_workers_per_gas, compute_target_gas_buildings
+        from bot.intel import IntelTracker
+        from bot.scout import ScoutController
+
+        # 1. L087: 2-base Hatch-First Zerg with Pool at t=82s must NOT trigger seen_ling_flood
+        intel = IntelTracker()
+        pool = SimpleNamespace(type_id=UnitID.SPAWNINGPOOL, build_progress=0.95, position=Point2((100, 100)))
+        bot_2b = SimpleNamespace(time=82.0)
+        intel._update_latches(
+            bot_2b, enemy_structs=[pool], enemy_gates=0, enemy_factories=0,
+            enemy_starports=0, enemy_barracks=0, enemy_army_val=0.0,
+            enemy_air_val=0.0, enemy_ground_val=0.0,
+            home_threat_val=0.0, mass_air_now=0, roach_now=0, ling_now=0, seen_bases=2,
+        )
+        self.assertFalse(intel._seen_ling_flood)
+        # While true 1-base 12-Pool (seen_bases=1) MUST still trigger seen_ling_flood
+        intel_1b = IntelTracker()
+        intel_1b._update_latches(
+            bot_2b, enemy_structs=[pool], enemy_gates=0, enemy_factories=0,
+            enemy_starports=0, enemy_barracks=0, enemy_army_val=0.0,
+            enemy_air_val=0.0, enemy_ground_val=0.0,
+            home_threat_val=0.0, mass_air_now=0, roach_now=0, ling_now=0, seen_bases=1,
+        )
+        self.assertTrue(intel_1b._seen_ling_flood)
+
+        # 2. L089: ScoutController casts HALLUCINATION_PHOENIX when Sentry has >=75 energy
+        calls = []
+        class _FakeUnits(list):
+            @property
+            def ready(self):
+                return self
+        class _FakeSentry:
+            energy = 80
+            def __call__(self, ab):
+                calls.append(ab)
+        fake_bot = SimpleNamespace(
+            time=200.0,
+            units=lambda uid: _FakeUnits([_FakeSentry()] if uid == UnitID.SENTRY else []),
+            enemy_start_locations=[Point2((120, 120))],
+            expansion_locations_list=[Point2((120, 120)), Point2((100, 100))],
+            game_info=SimpleNamespace(map_center=Point2((80, 80))),
+        )
+        sc = ScoutController()
+        sc._step_hallucination_scout(fake_bot)
+        self.assertEqual(calls, [AbilityId.HALLUCINATION_PHOENIX])
+
+        # 3. L090: Tighter gas probe rebalancing pulls probes to minerals at 150g/<200m and 340g/<250m
+        self.assertEqual(compute_workers_per_gas(minerals=160, vespene=160, freeze_gas=False), 2)
+        self.assertEqual(compute_workers_per_gas(minerals=200, vespene=350, freeze_gas=False), 1)
+        self.assertEqual(compute_target_gas_buildings(workers=44, townhalls=2, vespene=350, freeze_gas=False), 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

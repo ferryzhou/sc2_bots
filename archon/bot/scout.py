@@ -9,6 +9,7 @@ feasibility and cost constraints:
   - Pure decision helper `should_dispatch_observer_scout()` is Gate 1 unit-tested.
 """
 
+from sc2.ids.ability_id import AbilityId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.position import Point2
 
@@ -66,17 +67,47 @@ def should_dispatch_observer_scout(
 
 
 class ScoutController:
-    """Lightweight active scout dispatcher with cost/loss-cooldown budget (L041/L048)."""
+    """Lightweight active scout dispatcher with cost/loss-cooldown budget (L041/L048/L089)."""
 
     def __init__(self, loss_cooldown_s: float = 60.0) -> None:
         self._loss_cooldown_s: float = loss_cooldown_s
         self._last_scout_t: float = 0.0
         self._lost_scout_until: float = 0.0
         self._waypoint_idx: int = 0
+        self._halluc_wp_idx: int = 0
+        self._next_halluc_t: float = 0.0
         self._assigned_obs_tag: int | None = None
         self.scout_visits: int = 0
 
+    def _step_hallucination_scout(self, bot) -> None:
+        """L089: Cast free Hallucination Phoenix from a Sentry and sweep enemy bases + army."""
+        halluc_phoenixes = [
+            u for u in bot.units(UnitID.PHOENIX)
+            if getattr(u, "is_hallucination", False)
+        ]
+        if not halluc_phoenixes and bot.time >= self._next_halluc_t:
+            sentries = [s for s in bot.units(UnitID.SENTRY).ready if getattr(s, "energy", 0) >= 75]
+            if sentries:
+                sentries[0](AbilityId.HALLUCINATION_PHOENIX)
+                self._next_halluc_t = bot.time + 8.0
+                return
+        if not halluc_phoenixes:
+            return
+        waypoints = self._enemy_waypoints(bot)
+        if not waypoints:
+            return
+        target = waypoints[self._halluc_wp_idx % len(waypoints)]
+        lead = halluc_phoenixes[0]
+        if lead.distance_to(target) <= 9.0:
+            self._halluc_wp_idx = (self._halluc_wp_idx + 1) % len(waypoints)
+            self._last_scout_t = bot.time
+            self.scout_visits += 1
+            target = waypoints[self._halluc_wp_idx]
+        for hp in halluc_phoenixes:
+            hp.move(target)
+
     def step(self, bot, intel: EnemyRead, assessment: OpponentAssessment) -> None:
+        self._step_hallucination_scout(bot)
         observers = list(bot.units(UnitID.OBSERVER).ready)
         # Detect if our active scout Observer was killed -> pause scouting for loss_cooldown_s
         if self._assigned_obs_tag is not None and not any(o.tag == self._assigned_obs_tag for o in observers):

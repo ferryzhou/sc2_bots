@@ -445,7 +445,7 @@ class IntelTracker:
         early_pool = any(
             s.type_id == UnitID.SPAWNINGPOOL
             and (
-                (getattr(s, "build_progress", 1.0) >= 0.90 and bot.time < 90.0)
+                (seen_bases <= 1 and getattr(s, "build_progress", 1.0) >= 0.90 and bot.time < 90.0)
                 or (seen_bases >= 3 and getattr(s, "build_progress", 1.0) >= 0.85 and bot.time < 115.0)
             )
             for s in enemy_structs
