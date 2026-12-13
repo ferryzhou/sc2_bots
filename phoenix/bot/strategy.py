@@ -120,15 +120,8 @@ class StrategyMixin:
             self._enemy_has_expanded or self.time >= 285.0 or army_supply >= 20.0
         )
         w = self.supply_workers
-        pvp_third_safe = (
-            self.enemy_race != Race.Protoss
-            or self._unit_total(UnitID.IMMORTAL) >= 2
-            or army_supply >= 22.0
-            or self.time >= 330.0
-        )
         if (
             safe_for_third
-            and pvp_third_safe
             and self._gate_total() >= 3
             and (
                 (self.time >= 270.0 and w >= 32 and army_supply >= 12.0)
@@ -136,8 +129,8 @@ class StrategyMixin:
             )
         ):
             target = 3
-        if (self.time >= 450.0 and w >= 54 and army_supply >= 52.0) or (
-            self.time >= 540.0 and w >= 58 and army_supply >= 36.0
+        if (self.time >= 450.0 and w >= 52 and army_supply >= 22.0) or (
+            self.time >= 510.0 and w >= 58 and army_supply >= 16.0
         ):
             target = 4
         if self.time >= 600.0 and w >= 66 and army_supply >= 28.0:
@@ -173,13 +166,10 @@ class StrategyMixin:
         ground = armored + light
         if self._needs_capital_air_transition(enemy_dict, capital_air, ground):
             self._seen_capital_air = True
-        swarmhosts = len(enemy_dict[UnitID.SWARMHOSTMP]) + len(
-            enemy_dict[UnitID.SWARMHOSTBURROWEDMP]
-        )
         if self._seen_capital_air or voidray_supply >= 12.0:
             return (
                 CHARGELOT_CAPITAL_AIR_COMP
-                if (has_charge and ground >= 8.0 and swarmhosts < 2)
+                if (has_charge and ground >= 8.0)
                 else CAPITAL_AIR_COMP
             )
 
@@ -224,12 +214,6 @@ class StrategyMixin:
             and self._unit_total(UnitID.IMMORTAL) >= 4
             and (enemy_colossi >= 1 or enemy_archons >= 2)
         )
-
-        if (
-            len(enemy_dict[UnitID.CYCLONE]) >= 4
-            and len(enemy_dict[UnitID.MARINE]) < 12
-        ):
-            return CHARGELOT_IMMORTAL_COMP if has_charge else IMMORTAL_COMP
 
         if armored >= ARMORED_TRIGGER and light >= LIGHT_TRIGGER:
             if not has_charge:
@@ -289,8 +273,8 @@ class StrategyMixin:
             and len(self.townhalls) >= 2
             and (
                 (self.time >= 270.0 and light >= 4.0)
-                or (self.time >= 300.0 and len(self.townhalls) >= 3 and air < 12.0)
-                or (self.time >= 330.0 and (armored >= 6.0 or air < 12.0))
+                or (self.time >= 330.0 and armored >= 6.0)
+                or (self.time >= 345.0 and self._enemy_air_supply() < 12.0)
             )
         ):
             return True
@@ -318,8 +302,9 @@ class StrategyMixin:
         locusts = len(enemy_dict[UnitID.LOCUSTMP]) + len(
             enemy_dict[UnitID.LOCUSTMPFLYING]
         )
+        cap_thresh = 12.0 if ground >= 24.0 else 6.0
         return (
-            capital_air >= 6.0
+            capital_air >= cap_thresh
             or swarmhosts >= 1
             or locusts >= 4
             or (
@@ -484,7 +469,6 @@ class StrategyMixin:
             army_shredded
             and bool(enemy_army)
             and forces_supply < 1.8 * max(vis_sup, 1.0)
-            and forces.closest_distance_to(enemy_army.center) > 10.0
         )
         heavy_siege = sum(
             1 for u in sim_enemy_army if u.type_id in HEAVY_SIEGE_TYPES
@@ -514,13 +498,12 @@ class StrategyMixin:
         swarmhost_hold = (
             swarmhosts >= 2
             and forces.of_type({UnitID.CARRIER, UnitID.TEMPEST}).amount < 2
-            and self.supply_used < 185
-        )
-        siege_hold = swarmhost_hold or (
-            heavy_siege >= 2
-            and not has_breakers
             and forces_supply < self._pressure_valve_supply
+            and self.supply_used < 180
         )
+        siege_hold = (
+            (heavy_siege >= 2 and not has_breakers) or swarmhost_hold
+        ) and forces_supply < self._pressure_valve_supply
         static_sup = self._fortified_static_supply(atk_pos, 18.0)
         bypass_static = (
             forces_supply >= self._pressure_valve_supply

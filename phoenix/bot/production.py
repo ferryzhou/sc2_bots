@@ -67,7 +67,7 @@ class ProductionMixin:
     """Priority Robo/Stargate/Observer/Archon training, research, and Chrono Boost."""
 
     def _morph_archons(self, safe_pos: Point2) -> None:
-        """Merge spent/excess High Templar pairs into Archons while keeping Storm casters."""
+        """Merge ready High Templar pairs into Archons and park any odd HT safely."""
         hts = [
             u
             for u in self.units(UnitID.HIGHTEMPLAR).ready
@@ -77,38 +77,11 @@ class ProductionMixin:
         ]
         if not hts:
             return
-        storm_ready = (
-            UpgradeId.PSISTORMTECH in self.state.upgrades
-            or self.already_pending_upgrade(UpgradeId.PSISTORMTECH) >= 0.5
-        )
-        if storm_ready:
-            max_casters = (
-                (0 if self.units(UnitID.ARCHON).amount < 4 else 2)
-                if self.enemy_race == Race.Protoss
-                else 4
-            )
-            casters = (
-                sorted(
-                    [u for u in hts if u.energy >= 50],
-                    key=lambda u: u.energy,
-                    reverse=True,
-                )[:max_casters]
-                if max_casters > 0
-                else []
-            )
-            caster_tags = {u.tag for u in casters}
-            morph_pool = [u for u in hts if u.tag not in caster_tags]
-        else:
-            morph_pool = hts
-        pair_count = (len(morph_pool) // 2) * 2
-        for ht in morph_pool[:pair_count]:
+        pair_count = (len(hts) // 2) * 2
+        for ht in hts[:pair_count]:
             ht(AbilityId.MORPH_ARCHON)
-        if (
-            (not storm_ready or self.enemy_race == Race.Protoss)
-            and len(morph_pool) > pair_count
-            and morph_pool[-1].distance_to(safe_pos) > 12.0
-        ):
-            morph_pool[-1].move(safe_pos)
+        if len(hts) > pair_count and hts[-1].distance_to(safe_pos) > 12.0:
+            hts[-1].move(safe_pos)
 
     def _train_observers(self, urgent_only: bool = False) -> tuple[int, int]:
         """Train Observers from idle Robos, capping non-detection Observers at 3."""
@@ -127,7 +100,7 @@ class ProductionMixin:
         imm_now = self._unit_total(UnitID.IMMORTAL)
         armored_now = self._enemy_armored_light_supply()[0]
         if urgent_only:
-            if self._need_detection and (imm_now >= 2 or armored_now < 8.0):
+            if self._need_detection and (imm_now >= 1 or armored_now < 8.0):
                 urgent_cap = 2
             elif self._need_detection or self._non_det_observers_made == 0:
                 urgent_cap = 1
@@ -174,54 +147,6 @@ class ProductionMixin:
             return (25, 75)
         return (0, 0)
 
-    def _bay_wants_colossus(
-        self,
-        armored_sup: float,
-        light_sup: float,
-        colossi: int,
-        col_cap: int = 3,
-        heavy_armored: bool = False,
-    ) -> bool:
-        """True when a ready RoboticsBay should train Colossi vs ground Bio/Terran."""
-        if (
-            not self.structures(UnitID.ROBOTICSBAY).ready
-            or heavy_armored
-            or self._enemy_air_supply() >= 24.0
-        ):
-            return False
-        if light_sup >= 8.0 and colossi < col_cap:
-            return True
-        enemy_dict = self.mediator.get_enemy_army_dict
-        has_swarmhost = (
-            len(enemy_dict[UnitID.SWARMHOSTMP])
-            + len(enemy_dict[UnitID.SWARMHOSTBURROWEDMP])
-            >= 1
-            or len(enemy_dict[UnitID.LOCUSTMP])
-            + len(enemy_dict[UnitID.LOCUSTMPFLYING])
-            >= 4
-        )
-        immortals = self._unit_total(UnitID.IMMORTAL)
-        return colossi < min(2, col_cap) and (
-            light_sup >= 8.0
-            or (light_sup >= 4.0 and immortals >= 2)
-            or has_swarmhost
-        )
-
-    def _want_anti_siege_tempests(self) -> bool:
-        """True when mass Siege Tanks/Thors justify adding Tempests without VoidRays."""
-        enemy_dict = self.mediator.get_enemy_army_dict
-        tanks = len(enemy_dict[UnitID.SIEGETANK]) + len(
-            enemy_dict[UnitID.SIEGETANKSIEGED]
-        )
-        thors = len(enemy_dict[UnitID.THOR]) + len(enemy_dict[UnitID.THORAP])
-        if tanks >= 4 or (tanks >= 2 and thors >= 2):
-            self._seen_mass_siege = True
-        return (
-            len(self.townhalls) >= 3
-            and self.time >= 360.0
-            and getattr(self, "_seen_mass_siege", False)
-        )
-
     def _train_fallback_immortal(
         self,
         idle_robos: Units,
@@ -233,7 +158,11 @@ class ProductionMixin:
         armored_ground, light_ground = self._enemy_armored_light_supply()
         air_sup = self._enemy_air_supply()
         colossi = self._unit_total(UnitID.COLOSSUS)
-        if self._bay_wants_colossus(armored_ground, light_ground, colossi):
+        if (
+            self.structures(UnitID.ROBOTICSBAY).ready
+            and light_ground >= 8.0
+            and colossi < 3
+        ):
             if self.can_afford(UnitID.COLOSSUS) and self.supply_left >= 6:
                 idle_robos.first.train(UnitID.COLOSSUS)
                 self._robo_save_since = 0.0
@@ -244,7 +173,7 @@ class ProductionMixin:
             )
             if (
                 colossi < 2
-                and self.vespene >= 50
+                and self.vespene >= 120
                 and col_supply_ok
                 and self.time >= self._robo_save_cooldown_until
             ):
@@ -282,12 +211,8 @@ class ProductionMixin:
             and bool(self.structures(UnitID.STARGATE).ready.idle)
             and not (sg_count >= 4 and (armored_ground + light_ground) >= 20.0)
         )
-        have_gateway_core = stalkers >= 6 or (
-            self.enemy_race == Race.Protoss
-            and stalkers + self._unit_total(UnitID.ZEALOT) >= 4
-        )
         if (
-            have_gateway_core
+            stalkers >= 6
             and immortals < max_imm
             and not sg_waiting
             and self.supply_left >= 4
@@ -297,12 +222,8 @@ class ProductionMixin:
                 self._robo_save_since = 0.0
                 return (0, 0)
             if (
-                (
-                    armored_ground >= 6.0
-                    or self.enemy_race == Race.Protoss
-                    or self.vespene >= 125
-                )
-                and self.vespene >= 50
+                (armored_ground >= 6.0 or self.vespene >= 125)
+                and self.vespene >= 100
                 and self.time >= self._robo_save_cooldown_until
             ):
                 if self._robo_save_since == 0.0:
@@ -334,22 +255,13 @@ class ProductionMixin:
         total = max(1, stalkers + zealots + immortals + colossi)
         armored_sup, light_sup = self._enemy_armored_light_supply()
         has_bay = bool(self.structures(UnitID.ROBOTICSBAY).ready)
-        heavy_armored = (
-            armored_sup >= 2.5 * max(light_sup, 1.0) and light_sup < 6.0
-        )
-        if heavy_armored:
-            col_cap = 1
-        else:
-            col_cap = 3 if self.enemy_race == Race.Terran else 4
-        bay_wants_col = self._bay_wants_colossus(
-            armored_sup, light_sup, colossi, col_cap, heavy_armored
-        )
+        col_cap = 3 if self.enemy_race == Race.Terran else 4
         need_col = (
             want_col
             and has_bay
             and colossi < col_cap
             and colossi / total < comp[UnitID.COLOSSUS]["proportion"]
-        ) or bay_wants_col
+        )
         imm_prop = comp.get(UnitID.IMMORTAL, {}).get("proportion", 0.25)
         need_imm = (
             (
@@ -357,36 +269,40 @@ class ProductionMixin:
                 or (want_col and not has_bay)
                 or (armored_sup >= 12.0 and self._enemy_air_supply() < 24.0)
             )
-            and immortals < (8 if (want_imm or heavy_armored) else 6)
-            and (immortals < (6 if heavy_armored else 4) or immortals / total < imm_prop)
+            and immortals < (8 if want_imm else 6)
+            and (immortals < 4 or immortals / total < imm_prop)
         )
 
         target_unit: Optional[UnitID] = None
         if need_col and need_imm:
-            if heavy_armored and immortals < max(4, colossi + 4):
-                target_unit = UnitID.IMMORTAL
-            elif (light_sup >= LIGHT_TRIGGER or bay_wants_col) and colossi < 2:
+            if light_sup >= LIGHT_TRIGGER and colossi < 2:
                 target_unit = UnitID.COLOSSUS
-            elif armored_sup >= 1.5 * max(light_sup, 1.0) and immortals < colossi + 2:
+            elif (
+                armored_sup >= 1.5 * max(light_sup, 1.0)
+                and immortals < colossi + 2
+            ):
                 target_unit = UnitID.IMMORTAL
             else:
-                col_def = comp.get(UnitID.COLOSSUS, {}).get("proportion", 0.16) - colossi / total
-                imm_def = imm_prop - immortals / total
+                col_def = comp[UnitID.COLOSSUS]["proportion"] - colossi / total
+                imm_def = comp[UnitID.IMMORTAL]["proportion"] - immortals / total
                 target_unit = (
                     UnitID.IMMORTAL
-                    if (imm_def > col_def or (imm_def == col_def and armored_sup >= light_sup))
+                    if (
+                        imm_def > col_def
+                        or (imm_def == col_def and armored_sup >= light_sup)
+                    )
                     else UnitID.COLOSSUS
                 )
         elif need_col or (
             has_bay
-            and colossi < col_cap
+            and colossi < 3
             and (immortals >= 3 or light_sup >= LIGHT_TRIGGER)
             and self._enemy_air_supply() < 24.0
         ) or (
             want_imm
             and has_bay
             and immortals >= 2
-            and colossi < min(2, col_cap)
+            and colossi < 2
             and light_sup >= LIGHT_TRIGGER
         ):
             target_unit = UnitID.COLOSSUS
@@ -411,17 +327,9 @@ class ProductionMixin:
             and self.supply_cap < 200
             and (self.already_pending(UnitID.PYLON) > 0 or self.supply_left >= 2)
         )
-        gas_float_splash = (
-            is_col
-            and len(self.townhalls) >= 3
-            and self.vespene >= 250
-            and self._army_supply() >= 8.0
-        )
         if not (
-            (
-                gas_float_splash
-                or (self._army_supply() >= 12.0 and (stalkers + zealots) >= 5)
-            )
+            self._army_supply() >= 12.0
+            and (stalkers + zealots) >= 5
             and self.vespene >= min_gas
             and supply_ok
             and self.time >= self._robo_save_cooldown_until
@@ -450,19 +358,14 @@ class ProductionMixin:
         if (
             enemy_banshees >= 2
             and not self._seen_capital_air
-            and phx_now < min(4, enemy_banshees + 1)
+            and phx_now < min(6, enemy_banshees + 1)
         ):
             if self.can_afford(UnitID.PHOENIX) and self.supply_left >= 2:
                 idle_sgs.first.train(UnitID.PHOENIX)
                 return (0, 0)
             if phx_now < 4 and self.vespene >= 50 and self.supply_left >= 2:
                 return (150, 100)
-        anti_siege_tp = (
-            self._want_anti_siege_tempests()
-            and bool(self.structures(UnitID.FLEETBEACON).ready)
-            and self._unit_total(UnitID.TEMPEST) < 5
-        )
-        if UnitID.VOIDRAY not in comp and not anti_siege_tp:
+        if UnitID.VOIDRAY not in comp:
             self._stargate_save_since = 0.0
             return (0, 0)
         if (
@@ -473,9 +376,8 @@ class ProductionMixin:
         ):
             self._stargate_save_since = 0.0
             return (0, 0)
-        want_tempest = anti_siege_tp or (
-            self._seen_capital_air
-            and bool(self.structures(UnitID.FLEETBEACON).ready)
+        want_tempest = self._seen_capital_air and bool(
+            self.structures(UnitID.FLEETBEACON).ready
         )
         enemy_dict = self.mediator.get_enemy_army_dict
         skip_voidray_for_tempest = self._seen_capital_air and not want_tempest and (
@@ -552,21 +454,7 @@ class ProductionMixin:
                 UnitID.TEMPEST
             )
             armored_g, light_g = self._enemy_armored_light_supply()
-            enemy_dict = self.mediator.get_enemy_army_dict
-            swarmhost_colossus = (
-                bool(self.structures(UnitID.ROBOTICSFACILITY).ready.idle)
-                and bool(self.structures(UnitID.ROBOTICSBAY).ready)
-                and self._unit_total(UnitID.COLOSSUS) < 2
-                and (
-                    len(enemy_dict[UnitID.SWARMHOSTMP])
-                    + len(enemy_dict[UnitID.SWARMHOSTBURROWEDMP])
-                    >= 1
-                    or len(enemy_dict[UnitID.LOCUSTMP])
-                    + len(enemy_dict[UnitID.LOCUSTMPFLYING])
-                    >= 4
-                )
-            )
-            need_ground_robo = swarmhost_colossus or (
+            need_ground_robo = (
                 sg_count >= 4
                 and (armored_g + light_g) >= 20.0
                 and bool(self.structures(UnitID.ROBOTICSFACILITY).ready.idle)
@@ -602,19 +490,12 @@ class ProductionMixin:
             enemy_banshees = len(
                 self.mediator.get_enemy_army_dict[UnitID.BANSHEE]
             )
-            phx_now = self._unit_total(UnitID.PHOENIX)
-            want_phx = (
+            if (
                 enemy_banshees >= 2
-                and phx_now < min(4, enemy_banshees + 1)
+                and self._unit_total(UnitID.PHOENIX)
+                < min(6, enemy_banshees + 1)
                 and bool(self.structures(UnitID.STARGATE).ready.idle)
-            )
-            want_siege_tp = (
-                self._want_anti_siege_tempests()
-                and bool(self.structures(UnitID.FLEETBEACON).ready)
-                and bool(self.structures(UnitID.STARGATE).ready.idle)
-                and self._unit_total(UnitID.TEMPEST) < 4
-            )
-            if (want_phx and phx_now < 2) or want_siege_tp:
+            ):
                 sg_u_m, sg_u_g = (
                     (0, 0) if obs_m else self._train_stargate_units(comp)
                 )
@@ -625,11 +506,7 @@ class ProductionMixin:
                 robo_u_m, robo_u_g = (
                     (0, 0) if obs_m else self._train_robo_units(comp)
                 )
-                sg_u_m, sg_u_g = (
-                    (0, 0)
-                    if (obs_m or robo_u_m or not want_phx)
-                    else self._train_stargate_units(comp)
-                )
+                sg_u_m, sg_u_g = (0, 0)
         if not (obs_m or robo_u_m or sg_u_m):
             self._train_observers(urgent_only=False)
         return obs_m, obs_g, robo_u_m, robo_u_g, sg_u_m, sg_u_g
@@ -754,22 +631,6 @@ class ProductionMixin:
         if idle_bays:
             idle_bays.first.research(UpgradeId.EXTENDEDTHERMALLANCE)
 
-    def _research_psistorm(self) -> None:
-        """Research Psionic Storm as soon as Templar Archives completes."""
-        if (
-            self.enemy_race == Race.Protoss
-            and self.units(UnitID.ARCHON).amount < 3
-            and self.vespene < 450
-        ):
-            return
-        if not self._upgrade_needed(
-            UpgradeId.PSISTORMTECH
-        ) or not self.can_afford(UpgradeId.PSISTORMTECH):
-            return
-        idle_archives = self.structures(UnitID.TEMPLARARCHIVE).ready.idle
-        if idle_archives:
-            idle_archives.first.research(UpgradeId.PSISTORMTECH)
-
     def _next_twilight_upgrade(self) -> Optional[UpgradeId]:
         """Choose next Twilight Council upgrade, prioritizing Charge vs Bio/Mech/PvP ground."""
         need_blink = self._upgrade_needed(UpgradeId.BLINKTECH)
@@ -798,19 +659,14 @@ class ProductionMixin:
             or len(enemy_army[UnitID.ZEALOT]) >= 4
         )
         air_sup = self._enemy_air_supply()
-        enemy_banshees = len(enemy_army[UnitID.BANSHEE])
-        enemy_cyclones = len(enemy_army[UnitID.CYCLONE])
         prefer_charge = (
             len(self.townhalls) >= 2
             and air_sup < 12.0
             and (
                 tank_cnt >= 1
                 or len(enemy_army[UnitID.MARAUDER]) >= 2
-                or (
-                    enemy_banshees == 0
-                    and enemy_cyclones == 0
-                    and (bio_cnt >= 10 or pvp_ground)
-                )
+                or bio_cnt >= 10
+                or pvp_ground
             )
         )
         if prefer_charge and need_charge:
@@ -852,11 +708,10 @@ class ProductionMixin:
         structures_dict = self.mediator.get_own_structures_dict
         priority_types: list[UnitID] = [
             UnitID.CYBERNETICSCORE,
-            UnitID.TWILIGHTCOUNCIL,
-            UnitID.ROBOTICSBAY,
-            UnitID.TEMPLARARCHIVE,
             UnitID.ROBOTICSFACILITY,
             UnitID.STARGATE,
+            UnitID.ROBOTICSBAY,
+            UnitID.TWILIGHTCOUNCIL,
             UnitID.FORGE,
             UnitID.GATEWAY,
         ]
