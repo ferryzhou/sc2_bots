@@ -12,8 +12,8 @@ from .rl_schema import CombatSnapshot, MacroAction
 class ZergCombatExecutor:
     """Controls army posture and unit micro using P(win_fight) from CombatEvaluator."""
 
-    ENGAGE_THRESHOLD = 0.52
-    RETREAT_THRESHOLD = 0.36
+    ENGAGE_THRESHOLD = 0.50
+    RETREAT_THRESHOLD = 0.34
 
     def execute(
         self,
@@ -35,27 +35,48 @@ class ZergCombatExecutor:
                 UnitTypeId.QUEEN,
             }
         )
-        if not army:
-            return CombatSnapshot()
 
-        rally = bot.townhalls.closest_to(bot.game_info.map_center).position.towards(
-            bot.game_info.map_center, 6.0
-        ) if bot.townhalls else bot.start_location
-        enemy_target = (
-            bot.enemy_structures.closest_to(army.center).position
-            if bot.enemy_structures
-            else bot.enemy_start_locations[0]
-        )
-
-        # Check for immediate threats near our bases
+        # Pull Queens to defend home threats too
         home_threats = bot.enemy_units.filter(
             lambda e: any(e.distance_to(th) < 26.0 for th in bot.townhalls)
         )
         if home_threats.exists:
+            focus_home = home_threats.closest_to(bot.start_location)
+            for q in bot.units(UnitTypeId.QUEEN):
+                if q.energy >= 50:
+                    injured = army.closer_than(7.0, q).filter(lambda u: u.health_percentage < 0.6)
+                    if injured.exists:
+                        q(AbilityId.TRANSFUSION_TRANSFUSION, injured.first)
+                        continue
+                if q.distance_to(focus_home) < 24.0:
+                    q.attack(focus_home)
+
+        if not army:
+            return CombatSnapshot()
+
+        rally = (
+            bot.townhalls.closest_to(bot.game_info.map_center).position.towards(
+                bot.game_info.map_center, 6.0
+            )
+            if bot.townhalls
+            else bot.start_location
+        )
+        if bot.enemy_structures.exists:
+            enemy_target = bot.enemy_structures.closest_to(army.center).position
+        else:
+            start_target = bot.enemy_start_locations[0]
+            if army.center.distance_to(start_target) < 15.0 and getattr(bot, "expansion_locations_list", None):
+                exps = list(bot.expansion_locations_list)
+                idx = int(bot.time // 15) % len(exps)
+                enemy_target = exps[idx]
+            else:
+                enemy_target = start_target
+
+        if home_threats.exists:
             combat_snap = intel.build_combat_snapshot(bot, army, home_threats)
             focus = home_threats.closest_to(army.center)
             for u in army:
-                self._micro_unit(u, focus, rally, engage=True, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
+                self._micro_unit(u, focus, rally, engage=True, UnitTypeId=UnitTypeId)
             return combat_snap
 
         # Local skirmish evaluation
@@ -64,16 +85,18 @@ class ZergCombatExecutor:
         win_prob = evaluator.predict_win_prob(combat_snap)
 
         attacking = action == MacroAction.ATTACK_TIMING or (
-            action != MacroAction.DEFEND_RUSH and win_prob >= self.ENGAGE_THRESHOLD and army.amount >= 14
+            action != MacroAction.DEFEND_RUSH
+            and win_prob >= self.ENGAGE_THRESHOLD
+            and (army.amount >= 14 or bot.supply_used >= 145)
         )
-        retreating = nearby_enemies.exists and win_prob < self.RETREAT_THRESHOLD
+        retreating = nearby_enemies.exists and win_prob < self.RETREAT_THRESHOLD and bot.supply_used < 165
 
         for u in army:
             if retreating:
                 u.move(rally)
             elif nearby_enemies.exists and (attacking or win_prob >= self.ENGAGE_THRESHOLD):
                 target = nearby_enemies.closest_to(u)
-                self._micro_unit(u, target, rally, engage=True, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
+                self._micro_unit(u, target, rally, engage=True, UnitTypeId=UnitTypeId)
             elif attacking:
                 u.attack(enemy_target)
             else:
@@ -88,19 +111,16 @@ class ZergCombatExecutor:
         target: Any,
         retreat_pos: Any,
         engage: bool,
-        AbilityId: Any,
         UnitTypeId: Any,
     ) -> None:
         if not engage:
             unit.move(retreat_pos)
             return
-        # Simple ranged stutter-step / kite when weapon is on cooldown
         if unit.type_id in (UnitTypeId.ROACH, UnitTypeId.HYDRALISK, UnitTypeId.RAVAGER):
-            if unit.weapon_cooldown > 0 and unit.distance_to(target) < max(2.5, unit.ground_range - 0.5):
-                unit.move(unit.position.towards(target.position, -2.0))
+            if unit.health_percentage < 0.25:
+                unit.move(retreat_pos)
                 return
-        # Low-HP Roach/Hydra pull-back
-        if unit.health_percentage < 0.25 and unit.type_id in (UnitTypeId.ROACH, UnitTypeId.HYDRALISK):
-            unit.move(retreat_pos)
-            return
+            if unit.weapon_cooldown > 0 and unit.distance_to(target) < max(2.5, unit.ground_range - 0.5):
+                unit.move(unit.position.towards(target.position, -1.8))
+                return
         unit.attack(target)

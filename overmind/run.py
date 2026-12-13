@@ -45,7 +45,8 @@ def main() -> None:
             bot_name = config.get("MyBotName", bot_name)
             race = Race[config.get("MyBotRace", "Zerg").title()]
 
-    bot = Bot(race, OvermindBot(), bot_name)
+    step_override = int(environ["OVERMIND_GAME_STEP"]) if "OVERMIND_GAME_STEP" in environ else None
+    bot = Bot(race, OvermindBot(game_step_override=step_override), bot_name)
 
     if "--LadderServer" in sys.argv:
         print("Starting ladder game...")

@@ -30,17 +30,22 @@ class OvermindBot(AresBot):
         self.combat = ZergCombatExecutor()
 
         model_dir = BOT_ROOT / "models"
+        macro_env = os.environ.get("OVERMIND_MACRO_MODEL", "")
+        combat_env = os.environ.get("OVERMIND_COMBAT_MODEL", "")
+        macro_path = None if macro_env == "none" else (Path(macro_env) if macro_env else model_dir / "macro_policy.npz")
+        combat_path = None if combat_env == "none" else (Path(combat_env) if combat_env else model_dir / "combat_eval.npz")
+
         persona = os.environ.get("OVERMIND_PERSONA", "macro_roach_hydra")
         temperature = float(os.environ.get("OVERMIND_TEMPERATURE", "0.0"))
         epsilon = float(os.environ.get("OVERMIND_EPSILON", "0.0"))
 
         self.macro_policy = MacroPolicy(
-            model_path=model_dir / "macro_policy.npz",
+            model_path=macro_path,
             persona=persona,
             temperature=temperature,
             epsilon=epsilon,
         )
-        self.combat_eval = CombatEvaluator(model_path=model_dir / "combat_eval.npz")
+        self.combat_eval = CombatEvaluator(model_path=combat_path)
 
         self.current_action: MacroAction = MacroAction.DRONE_SAFE
         self._last_decision_time: float = -999.0
@@ -71,7 +76,7 @@ class OvermindBot(AresBot):
             if self.recorder is not None:
                 self.recorder.record_decision(snap, action, value_est=value_est)
 
-        await self.macro.execute(self, self.current_action)
+        await self.macro.execute(self, self.current_action, iteration=iteration)
         combat_snap = self.combat.execute(self, self.current_action, self.intel, self.combat_eval)
         if self.recorder is not None:
             self.recorder.update_skirmish(float(self.time), combat_snap)
