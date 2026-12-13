@@ -49,6 +49,7 @@ if _ANALYSIS_DIR not in sys.path:
     sys.path.insert(0, _ANALYSIS_DIR)
 
 from replay_features import (
+    ACTION_FEATURE_KEYS,
     CONTEXT_KEYS,
     FEATURE_KEYS,
     FLAG_KEYS,
@@ -94,9 +95,9 @@ def _resolve_local_meta(filename: str, p1_name: str, p2_name: str) -> tuple[int 
     return winner_pid, p1_name, p2_name
 
 
-def _process_one_replay(args: tuple[str, str, dict[str, dict]]) -> dict[str, Any] | None:
-    pool_name, path_str, aa_meta = args
-    parsed = load_replay_events(path_str)
+def _process_one_replay(args: tuple[str, str, dict[str, dict], bool]) -> dict[str, Any] | None:
+    pool_name, path_str, aa_meta, include_actions = args
+    parsed = load_replay_events(path_str, include_actions=include_actions)
     if parsed is None:
         return None
 
@@ -123,6 +124,9 @@ def _process_one_replay(args: tuple[str, str, dict[str, dict]]) -> dict[str, Any
     if winner_pid is None:
         winner_pid, p1_name, p2_name = _resolve_local_meta(fname, p1_name, p2_name)
     if winner_pid not in (1, 2):
+        return None
+    # Exclude built-in Blizzard computer A.I. practice games from human pools.
+    if pool_name == "human" and (p1_name.startswith("A.I.") or p2_name.startswith("A.I.")):
         return None
 
     length = parsed["length"]
@@ -537,6 +541,7 @@ def main() -> None:
     )
     parser.add_argument("--workers", type=int, default=4, help="Parallel replay parsing workers")
     parser.add_argument("--max-per-pool", type=int, default=600, help="Max replays to load per pool")
+    parser.add_argument("--with-actions", action="store_true", help="Enable load_level=4 APM/EPM/macro-ability features")
     parser.add_argument("--plot", type=str, default=None, help="Save 4-panel benchmark chart PNG")
     parser.add_argument("--json-out", type=str, default=None, help="Optional JSON summary output")
     args = parser.parse_args()
@@ -554,12 +559,12 @@ def main() -> None:
 
     elo_map, aa_meta = _load_elo_map(pool_dirs)
 
-    tasks: list[tuple[str, str, dict[str, dict]]] = []
+    tasks: list[tuple[str, str, dict[str, dict], bool]] = []
     for label, d in pool_dirs:
         replays = sorted(d.glob("*.SC2Replay"))[: args.max_per_pool]
         print(f"Pool {label:10s}: {len(replays):3d} replays in {d}")
         for rp in replays:
-            tasks.append((label, str(rp), aa_meta))
+            tasks.append((label, str(rp), aa_meta, args.with_actions))
 
     if not tasks:
         sys.exit("No replays found.")
@@ -589,6 +594,8 @@ def main() -> None:
     pre75_coefs = np.zeros(len(FEATURE_KEYS))
     pre75_recs: list[dict[str, Any]] = []
 
+    active_feat_keys = FEATURE_KEYS + (ACTION_FEATURE_KEYS if args.with_actions else [])
+
     for h_key, h_label in [("240", "04:00"), ("360", "06:00"), ("480", "08:00"), ("600", "10:00"), ("pre75", "pre-75%"), ("pre60s", "T_end-60s")]:
         sub = [r for r in records if h_key in r["snaps"]]
         if len(sub) < 20:
@@ -596,7 +603,17 @@ def main() -> None:
         # Balance P1/P2 orientation deterministically (50/50 sign flip) so imbalanced
         # local pools where pid=1 loses 90% cannot bias StandardScaler means.
         signs = np.array([1.0 if i % 2 == 0 else -1.0 for i in range(len(sub))], dtype=float)
-        X_full = np.array([[r["snaps"][h_key]["diff"][k] for k in FEATURE_KEYS] for r in sub], dtype=float) * signs[:, None]
+        if args.with_actions:
+            X_full = np.array(
+                [
+                    [r["snaps"][h_key]["diff"][k] for k in FEATURE_KEYS]
+                    + [r["snaps"][h_key]["action_diff"][k] for k in ACTION_FEATURE_KEYS]
+                    for r in sub
+                ],
+                dtype=float,
+            ) * signs[:, None]
+        else:
+            X_full = np.array([[r["snaps"][h_key]["diff"][k] for k in FEATURE_KEYS] for r in sub], dtype=float) * signs[:, None]
         X_ctx = np.array([[r["snaps"][h_key]["context"][k] for k in CONTEXT_KEYS] for r in sub], dtype=float)
         X_flag = np.array([[r["snaps"][h_key]["flag_diff"][k] for k in FLAG_KEYS] for r in sub], dtype=float) * signs[:, None]
         y_raw = np.array([1 if r["winner_pid"] == 1 else 0 for r in sub], dtype=int)
@@ -620,7 +637,7 @@ def main() -> None:
             pre75_coefs = coefs
             pre75_recs = sub
 
-    coef_pairs = list(zip(FEATURE_KEYS, pre75_coefs.tolist()))
+    coef_pairs = list(zip(active_feat_keys, pre75_coefs.tolist()))
     print("\n  Top standardized logistic weights @ pre-75% (positive => favors P1 win):")
     for k, w in sorted(coef_pairs, key=lambda kv: abs(kv[1]), reverse=True)[:10]:
         print(f"    {k:24s}: {w:+.3f}")

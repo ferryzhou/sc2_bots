@@ -152,6 +152,36 @@ CONTEXT_KEYS = [
     "has_zerg",
 ]
 
+# Optional load_level=4 action/ability features (APM, EPM, camera, macro & combat abilities).
+ACTION_PLAYER_KEYS = [
+    "apm",
+    "epm",
+    "camera_rate",
+    "macro_ab_rate",
+    "spell_ab_rate",
+    "attack_cmd_rate",
+    "apm_recent_60s",
+]
+ACTION_RATIO_KEYS = [
+    "log_epm_ratio",
+]
+ACTION_FEATURE_KEYS = ACTION_PLAYER_KEYS + ACTION_RATIO_KEYS
+
+MACRO_ABILITIES = {
+    "SpawnLarva", "BuildCreepTumor", "CreepTumorQueen", "GenerateCreep",
+    "ChronoBoostEnergyCost", "ChronoBoost",
+    "CalldownMULE", "ScannerSweep", "SupplyDrop",
+}
+
+SPELL_ABILITIES = {
+    "Blink", "PsiStorm", "ForceField", "GuardianShield", "Revelation", "PulsarBeamOn",
+    "StasisWard", "Feedback", "PurificationNova", "GravitonBeam", "Recall", "MassRecall",
+    "Stim", "Stimpack", "MedivacSpeedBoost", "UnloadTargetMedivac", "EMP", "Snipe",
+    "Yamato", "SiegeMode", "Unsiege", "AntiArmorMissile", "InterferenceMatrix", "KD8Charge",
+    "RavagerCorrosiveBile", "Transfusion", "FungalGrowth", "NeuralParasite", "Abduct",
+    "BlindingCloud", "ParasiticBomb", "BurrowDown", "Explode",
+}
+
 # Scale-invariant, exact-antisymmetric P1 vs P2 log-ratio features.
 RATIO_FEATURE_KEYS = [
     "log_active_army_ratio",
@@ -197,18 +227,26 @@ def _infer_race_from_units(units: dict[int, list[Any]], pid: int) -> str:
     return "?"
 
 
-def load_replay_events(path: str | Path) -> dict[str, Any] | None:
-    """Parse a replay at load_level=3 into lightweight event tables.
+def load_replay_events(path: str | Path, include_actions: bool = False) -> dict[str, Any] | None:
+    """Parse a replay at load_level=3 (or 4 when `include_actions=True`) into event tables.
 
-    Works on both human replays (populated `r.players`) and headless bot replays
-    (AI Arena / versus.py, where `r.players` is often empty but tracker events
-    contain full pid 1 & 2 timelines). Tracks UnitTypeChangeEvent for morphs
-    (Baneling, Ravager, Lurker, BroodLord, Archon, etc.).
+    When `include_actions=True`, attempts `load_level=4` to extract APM, EPM,
+    camera rate, and race macro/combat abilities, falling back cleanly to
+    `load_level=3` on headless bot replays that raise ReadError at level 4.
     """
-    try:
-        r = sc2reader.load_replay(str(path), load_level=3)
-    except Exception:
-        return None
+    r = None
+    has_actions = False
+    if include_actions:
+        try:
+            r = sc2reader.load_replay(str(path), load_level=4)
+            has_actions = True
+        except Exception:
+            r = None
+    if r is None:
+        try:
+            r = sc2reader.load_replay(str(path), load_level=3)
+        except Exception:
+            return None
 
     players = getattr(r, "players", []) or []
     if players and len(players) != 2:
@@ -295,6 +333,24 @@ def load_replay_events(path: str | Path) -> dict[str, Any] | None:
         elif pinfo[pid]["race"] not in ("P", "T", "Z"):
             pinfo[pid]["race"] = _infer_race_from_units(units, pid)
 
+    # Optional load_level=4 action/ability timelines (keyed by player.pid in {1, 2}).
+    action_events: dict[int, list[tuple[int, str, str]]] = {1: [], 2: []}
+    if has_actions:
+        for ge in getattr(r, "game_events", ()) or ():
+            pl = getattr(ge, "player", None)
+            gpid = getattr(pl, "pid", None)
+            if gpid not in (1, 2):
+                continue
+            gname = ge.name
+            sec = int(getattr(ge, "second", 0) or 0)
+            if gname == "CameraEvent":
+                action_events[gpid].append((sec, "cam", ""))
+            elif "CommandEvent" in gname:
+                ab = getattr(ge, "ability_name", "") or ""
+                action_events[gpid].append((sec, "cmd", ab))
+            elif gname in ("SelectionEvent", "GetControlGroupEvent", "SetControlGroupEvent", "AddToControlGroupEvent"):
+                action_events[gpid].append((sec, "sel", ""))
+
     return {
         "path": str(path),
         "filename": os.path.basename(str(path)),
@@ -310,6 +366,8 @@ def load_replay_events(path: str | Path) -> dict[str, Any] | None:
         "main_loc": main_loc,
         "stats": stats,
         "upgrades": upgrades,
+        "has_actions": has_actions,
+        "action_events": action_events,
     }
 
 
@@ -597,6 +655,36 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
         proxy_closeness = max(0.0, 0.55 - min_en_ratio)
         exp_spread = max_exp_ratio
 
+    # Optional load_level=4 action/ability rates up to cutoff (zeros if level 3).
+    apm = epm = camera_rate = macro_ab_rate = spell_ab_rate = attack_cmd_rate = apm_recent_60s = 0.0
+    if parsed.get("has_actions"):
+        mins = max(1.0 / 60.0, cutoff / 60.0)
+        n_act = n_cmd = n_cam = n_mac = n_spl = n_atk = n_rec = 0
+        for asec, kind, ab in (parsed.get("action_events") or {}).get(pid, ()):
+            if asec > cutoff:
+                break
+            if kind == "cam":
+                n_cam += 1
+            else:
+                n_act += 1
+                if asec > cutoff - 60:
+                    n_rec += 1
+                if kind == "cmd":
+                    n_cmd += 1
+                    if ab in MACRO_ABILITIES:
+                        n_mac += 1
+                    elif ab in SPELL_ABILITIES:
+                        n_spl += 1
+                    elif ab == "Attack":
+                        n_atk += 1
+        apm = n_act / mins
+        epm = n_cmd / mins
+        camera_rate = n_cam / mins
+        macro_ab_rate = n_mac / mins
+        spell_ab_rate = n_spl / mins
+        attack_cmd_rate = n_atk / mins
+        apm_recent_60s = float(n_rec)
+
     return {
         "workers": workers,
         "bases": bases,
@@ -656,6 +744,13 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
         "worker_drawdown": worker_drawdown,
         "income_drawdown": income_drawdown,
         "supply_drawdown": supply_drawdown,
+        "apm": apm,
+        "epm": epm,
+        "camera_rate": camera_rate,
+        "macro_ab_rate": macro_ab_rate,
+        "spell_ab_rate": spell_ab_rate,
+        "attack_cmd_rate": attack_cmd_rate,
+        "apm_recent_60s": apm_recent_60s,
         "is_protoss": 1.0 if race == "P" else 0.0,
         "is_terran": 1.0 if race == "T" else 0.0,
         "is_zerg": 1.0 if race == "Z" else 0.0,
@@ -742,6 +837,13 @@ def extract_pair_at(parsed: dict[str, Any], cutoff: int) -> dict[str, Any]:
     diff["log_prod_ratio"] = _log_ratio(s1["prod_buildings"], s2["prod_buildings"], 2.0)
     diff["log_splash_ratio"] = _log_ratio(s1["splash_val"], s2["splash_val"], 250.0)
     diff["log_air_ratio"] = _log_ratio(s1["air_army_val"], s2["air_army_val"], 250.0)
+    # Only emit action_diff when BOTH players have recorded action streams
+    # (prevents zero-EPM computer AI opponents from creating a spurious shortcut).
+    if s1["epm"] > 0.0 and s2["epm"] > 0.0:
+        action_diff = {k: s1[k] - s2[k] for k in ACTION_PLAYER_KEYS}
+        action_diff["log_epm_ratio"] = _log_ratio(s1["epm"], s2["epm"], 10.0)
+    else:
+        action_diff = {k: 0.0 for k in ACTION_FEATURE_KEYS}
 
     r1 = (parsed["players"].get(1) or {}).get("race", "?")
     r2 = (parsed["players"].get(2) or {}).get("race", "?")
@@ -762,6 +864,7 @@ def extract_pair_at(parsed: dict[str, Any], cutoff: int) -> dict[str, Any]:
         "q1": q1,
         "q2": q2,
         "diff": diff,
+        "action_diff": action_diff,
         "context": context,
         "flag_diff": {k: float(f1[k] - f2[k]) for k in FLAG_KEYS},
     }

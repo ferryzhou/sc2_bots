@@ -25,8 +25,8 @@ _ANALYSIS_DIR = str(Path(__file__).resolve().parent)
 if _ANALYSIS_DIR not in sys.path:
     sys.path.insert(0, _ANALYSIS_DIR)
 
-from replay_features import FEATURE_KEYS, FLAG_KEYS, extract_pair_at, load_replay_events
-from loss_analysis import alive_army, mmss
+from replay_features import FEATURE_KEYS, FLAG_KEYS, extract_pair_at, extract_player_snapshot, load_replay_events
+from loss_analysis import TH_NAMES, WORKERS, alive_army, deaths_in, mmss
 
 WEIGHTS_PATH = Path(__file__).resolve().parent / "win_prob_weights.json"
 _CACHED_WEIGHTS: dict[str, Any] | None = None
@@ -156,6 +156,97 @@ def _fmt_top_comp(comp) -> str:
     return ", ".join(f"{n}x {u}" for u, n in comp.most_common(4))
 
 
+def analyze_engagement_window(
+    parsed: dict[str, Any], our_pid: int, t_end: int, window: int = 60
+) -> dict[str, Any]:
+    """Zoom into [t_end - window, t_end] to separate micro vs comp vs upgrades vs macro vs harass."""
+    enemy_pid = 2 if our_pid == 1 else 1
+    t0 = max(0, t_end - window)
+    units = parsed["units"]
+
+    ov, _, oc = alive_army(units, our_pid, t0)
+    ev, _, ec = alive_army(units, enemy_pid, t0)
+    army_ratio = ov / max(1.0, float(ev)) if ev > 0 else (2.0 if ov > 0 else 1.0)
+
+    our_lost, our_lc = deaths_in(units, our_pid, t0, t_end)
+    en_lost, en_lc = deaths_in(units, enemy_pid, t0, t_end)
+    trade = (en_lost / our_lost) if our_lost > 0 else (9.9 if en_lost > 0 else 1.0)
+
+    wkrs_lost = sum(
+        1 for o, n, _, d in units.values()
+        if o == our_pid and n in WORKERS and d is not None and t0 < d <= t_end
+    )
+    bases_lost = sum(
+        1 for o, n, _, d in units.values()
+        if o == our_pid and n in TH_NAMES and d is not None and t0 < d <= t_end
+    )
+
+    own_pre = extract_player_snapshot(parsed, our_pid, t0)
+    en_pre = extract_player_snapshot(parsed, enemy_pid, t0)
+    own_post = extract_player_snapshot(parsed, our_pid, t_end)
+
+    upg_diff = int(own_pre["combat_upgrades"] - en_pre["combat_upgrades"])
+    en_uncontested_air = max(0.0, en_pre["air_army_val"] - own_pre["anti_air_val"])
+    splash_deficit = max(0.0, en_pre["splash_val"] - own_pre["splash_val"])
+
+    fp = own_post["frontline_pos_60s"]
+    if fp < 0.36:
+        zone = "INSIDE OUR MAIN/NAT"
+    elif fp > 0.64:
+        zone = "INSIDE ENEMY BASE"
+    else:
+        zone = "MID-MAP"
+
+    # Classify battle / turning-point root cause cleanly
+    if bases_lost >= 1 or (wkrs_lost >= 5 and wkrs_lost * 50 >= 0.40 * max(1, our_lost + wkrs_lost * 50)):
+        verdict = (
+            f"UNDEFENDED_HARASS_OR_BASE_SNIPE "
+            f"(lost {wkrs_lost} workers, {bases_lost} base(s) in {zone})"
+        )
+    elif max(our_lost, en_lost) < 400:
+        verdict = "MACRO_DRIFT_NO_MAJOR_FIGHT (<400 army died — pure macro/production bleed)"
+    elif army_ratio < 0.75:
+        verdict = (
+            f"OUTNUMBERED_MACRO_DEFICIT "
+            f"(entered with {army_ratio:.2f}x army: {ov}v vs {ev}v; trade={trade:.2f})"
+        )
+    elif en_uncontested_air >= 400 and trade < 0.85:
+        verdict = (
+            f"COMPOSITION_UNCONTESTED_AIR "
+            f"(enemy air {int(en_pre['air_army_val'])}v vs our anti-air {int(own_pre['anti_air_val'])}v; trade={trade:.2f})"
+        )
+    elif splash_deficit >= 600 and trade < 0.85:
+        verdict = (
+            f"COMPOSITION_SPLASH_GAP "
+            f"(enemy splash {int(en_pre['splash_val'])}v vs ours {int(own_pre['splash_val'])}v; trade={trade:.2f})"
+        )
+    elif upg_diff <= -2 and trade < 0.85:
+        verdict = f"UPGRADE_DEFICIT (combat upgrades {upg_diff:+d} going in; trade={trade:.2f})"
+    elif army_ratio >= 0.85 and trade < 0.70:
+        verdict = (
+            f"BAD_ENGAGEMENT_OR_MICRO "
+            f"(entered even/ahead {army_ratio:.2f}x [{ov}v vs {ev}v] in {zone}, traded {trade:.2f})"
+        )
+    else:
+        verdict = f"EVEN_SKIRMISH_LOSS (ratio={army_ratio:.2f}x, trade={trade:.2f}, upg={upg_diff:+d}, {zone})"
+
+    return {
+        "t0": t0,
+        "t_end": t_end,
+        "army_before": (ov, _fmt_top_comp(oc), ev, _fmt_top_comp(ec)),
+        "our_lost": our_lost,
+        "en_lost": en_lost,
+        "our_lost_comp": _fmt_top_comp(our_lc),
+        "en_lost_comp": _fmt_top_comp(en_lc),
+        "trade": trade,
+        "wkrs_lost": wkrs_lost,
+        "bases_lost": bases_lost,
+        "upg_diff": upg_diff,
+        "zone": zone,
+        "verdict": verdict,
+    }
+
+
 def explain_game_reasons(
     path: str | Path, our_pid: int = 1, step: int = 60
 ) -> dict[str, Any] | None:
@@ -214,6 +305,7 @@ def explain_game_reasons(
                 "delta_p": dp,
                 "drivers": sorted(dpz.items(), key=lambda kv: kv[1])[:3],
                 "army_before": (ov, _fmt_top_comp(oc), ev, _fmt_top_comp(ec)),
+                "forensics": None,
             }
         if best_gain is None or dp > best_gain["delta_p"]:
             ov, _, oc = alive_army(parsed["units"], our_pid, max(0, t - step))
@@ -228,6 +320,9 @@ def explain_game_reasons(
             }
         prev_p = p
         prev_pz = pz
+
+    if worst_drop and worst_drop["delta_p"] <= -0.08:
+        worst_drop["forensics"] = analyze_engagement_window(parsed, our_pid, worst_drop["t"], window=step)
 
     pre75 = max(120, min(int(length * 0.75), length - 60))
     p75_pair = extract_pair_at(parsed, pre75)
@@ -358,6 +453,15 @@ def format_causal_report(exp: dict[str, Any]) -> str:
             f"{wd['from_p']:.0%} -> {wd['to_p']:.0%} ({wd['delta_p']:+.0%}) | drivers: {drv or 'mixed'}"
         )
         lines.append(f"    army entering {mmss(wd['t'] - 60)}: us {ov}v [{oc_str}] vs enemy {ev}v [{ec_str}]")
+        fx = wd.get("forensics")
+        if fx:
+            lines.append(f"    engagement verdict: {fx['verdict']}")
+            if max(fx["our_lost"], fx["en_lost"]) >= 200:
+                lines.append(
+                    f"    window losses ({mmss(fx['t0'])}-{mmss(fx['t_end'])}): "
+                    f"us -{fx['our_lost']}v [{fx['our_lost_comp']}] vs enemy -{fx['en_lost']}v [{fx['en_lost_comp']}] "
+                    f"(upg {fx['upg_diff']:+d}, {fx['zone']})"
+                )
 
     bg = exp["best_gain"]
     if bg and bg["delta_p"] >= 0.08:
