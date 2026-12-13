@@ -128,12 +128,15 @@ def _process_one_replay(args: tuple[str, str, dict[str, dict]]) -> dict[str, Any
     pre75 = max(120, min(int(length * 0.75), length - 60))
     if pre75 >= length - 15:
         return None
+    pre60s = max(120, length - 60)
 
     snaps: dict[str, dict[str, Any]] = {}
     for h in HORIZONS:
         if length >= h + 60:
             snaps[str(h)] = extract_pair_at(parsed, h)
     snaps["pre75"] = extract_pair_at(parsed, pre75)
+    if length >= 180:
+        snaps["pre60s"] = extract_pair_at(parsed, pre60s)
 
     r1 = parsed["players"][1]["race"]
     r2 = parsed["players"][2]["race"]
@@ -255,6 +258,7 @@ def _check_symmetry(sample_paths: list[str]) -> tuple[int, float]:
             uid: [2 if o == 1 else (1 if o == 2 else o), n, b, d]
             for uid, (o, n, b, d) in parsed["units"].items()
         }
+        swapped["players"] = {1: parsed["players"][2], 2: parsed["players"][1]}
         swapped["init_by_pid"] = {1: parsed["init_by_pid"][2], 2: parsed["init_by_pid"][1]}
         swapped["born_by_pid"] = {1: parsed["born_by_pid"][2], 2: parsed["born_by_pid"][1]}
         swapped["stats"] = {1: parsed["stats"][2], 2: parsed["stats"][1]}
@@ -512,7 +516,7 @@ def main() -> None:
         help="Replay pool as <label>:<directory> (repeatable)",
     )
     parser.add_argument("--workers", type=int, default=4, help="Parallel replay parsing workers")
-    parser.add_argument("--max-per-pool", type=int, default=200, help="Max replays to load per pool")
+    parser.add_argument("--max-per-pool", type=int, default=600, help="Max replays to load per pool")
     parser.add_argument("--plot", type=str, default=None, help="Save 4-panel benchmark chart PNG")
     parser.add_argument("--json-out", type=str, default=None, help="Optional JSON summary output")
     args = parser.parse_args()
@@ -557,7 +561,7 @@ def main() -> None:
     # PILLAR 1: Result-Blind, Time-Truncated Win Prediction
     # =========================================================================
     print("\n=== PILLAR 1: Result-Blind Win Prediction (5-Fold Stratified CV) ===")
-    print(f"{'Horizon':>9s} | {'N':>4s} | {'Log AUC':>7s} | {'Log Acc':>7s} | {'GBDT AUC':>8s} | {'GBDT Acc':>8s} | {'Brier':>6s} | {'Flags AUC':>9s}")
+    print(f"{'Horizon':>9s} | {'N':>4s} | {'Log AUC':>7s} | {'GBDT AUC':>8s} | {'Ens AUC':>7s} | {'Ens Acc':>7s} | {'Brier':>6s} | {'Flags AUC':>9s}")
     print("-" * 82)
 
     horizon_stats: list[tuple[str, float, float]] = []
@@ -565,7 +569,7 @@ def main() -> None:
     pre75_coefs = np.zeros(len(FEATURE_KEYS))
     pre75_recs: list[dict[str, Any]] = []
 
-    for h_key, h_label in [("240", "04:00"), ("360", "06:00"), ("480", "08:00"), ("600", "10:00"), ("pre75", "pre-75%")]:
+    for h_key, h_label in [("240", "04:00"), ("360", "06:00"), ("480", "08:00"), ("600", "10:00"), ("pre75", "pre-75%"), ("pre60s", "T_end-60s")]:
         sub = [r for r in records if h_key in r["snaps"]]
         if len(sub) < 20:
             continue
@@ -579,12 +583,15 @@ def main() -> None:
 
         auc, acc, brier, probs_signed, coefs = _eval_logistic(X_full, y)
         g_auc, g_acc, g_brier, g_probs_signed = _eval_gbdt(X_full, y)
-        best_probs_signed = g_probs_signed if g_auc > auc else probs_signed
-        probs = np.where(signs > 0, best_probs_signed, 1.0 - best_probs_signed)
+        ens_signed = 0.5 * (probs_signed + g_probs_signed)
+        e_auc = float(roc_auc_score(y, ens_signed))
+        e_acc = float(((ens_signed >= 0.5).astype(int) == y).mean())
+        e_brier = float(brier_score_loss(y, ens_signed))
+        probs = np.where(signs > 0, ens_signed, 1.0 - ens_signed)
         f_auc, _, _, _, _ = _eval_logistic(X_flag, y)
-        horizon_stats.append((h_label, max(auc, g_auc), f_auc))
+        horizon_stats.append((h_label, e_auc, f_auc))
         print(
-            f"{h_label:>9s} | {len(sub):>4d} | {auc:>7.3f} | {acc:>6.1%} | {g_auc:>8.3f} | {g_acc:>7.1%} | {min(brier, g_brier):>6.3f} | {f_auc:>9.3f}"
+            f"{h_label:>9s} | {len(sub):>4d} | {auc:>7.3f} | {g_auc:>8.3f} | {e_auc:>7.3f} | {e_acc:>6.1%} | {e_brier:>6.3f} | {f_auc:>9.3f}"
         )
 
         if h_key == "pre75":
