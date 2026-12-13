@@ -20,15 +20,18 @@ from overmind.bot.rl_schema import (
     valid_action_mask,
 )
 from overmind.bot.trajectory import TrajectoryRecorder
+from overmind.harness.collect_and_train import _parse_match_result
 from overmind.harness.sprt_gate import sprt_evaluate
 from overmind.train.dataset import (
     OfflineCombatDataset,
     OfflineMacroDataset,
     load_combat_dataset,
     load_macro_dataset,
+    split_combat_by_game,
+    split_macro_by_game,
 )
 from overmind.train.train_combat import save_combat_evaluator, train_combat_evaluator
-from overmind.train.train_iql import save_macro_policy, train_iql
+from overmind.train.train_iql import _masked_softmax, save_macro_policy, train_iql
 
 BOT_DIR = Path(__file__).resolve().parent.parent / "bot"
 
@@ -105,14 +108,49 @@ def test_step_reward_prefers_macro_growth_and_good_trades():
     assert compute_step_reward(s0, s_bad) < 0.0
 
 
-def test_trajectory_roundtrip_and_iql_convergence(tmp_path: Path):
-    """End-to-end: log synthetic games -> load dataset -> train IQL -> infer in < 2ms."""
+def test_game_level_splits_have_zero_leakage():
+    rng = np.random.default_rng(1)
+    gids = np.repeat(np.arange(10, dtype=np.int64), 5)
+    mds = OfflineMacroDataset(
+        states=rng.uniform(0.0, 1.0, size=(50, STATE_DIM)).astype(np.float32),
+        actions=np.zeros(50, dtype=np.int64),
+        rewards=np.zeros(50, dtype=np.float32),
+        next_states=rng.uniform(0.0, 1.0, size=(50, STATE_DIM)).astype(np.float32),
+        dones=np.zeros(50, dtype=np.float32),
+        game_ids=gids,
+        num_games=10,
+    )
+    tr, va = split_macro_by_game(mds, val_frac=0.2, seed=1)
+    assert len(set(tr.game_ids.tolist()) & set(va.game_ids.tolist())) == 0
+    assert tr.num_games == 8 and va.num_games == 2
+
+    cds = OfflineCombatDataset(
+        features=rng.uniform(0.0, 1.0, size=(50, COMBAT_DIM)).astype(np.float32),
+        labels=rng.uniform(0.0, 1.0, size=(50,)).astype(np.float32),
+        game_ids=gids,
+        num_games=10,
+    )
+    ctr, cva = split_combat_by_game(cds, val_frac=0.2, seed=1)
+    assert len(set(ctr.game_ids.tolist()) & set(cva.game_ids.tolist())) == 0
+
+
+def test_masked_softmax_assigns_zero_prob_to_illegal_actions():
+    logits = np.array([[10.0, 1.0, 2.0, 99.0]], dtype=np.float32)
+    masks = np.array([[False, True, True, False]], dtype=bool)
+    probs = _masked_softmax(logits, masks)
+    assert probs[0, 0] == 0.0 and probs[0, 3] == 0.0
+    assert abs(float(np.sum(probs[0])) - 1.0) < 1e-6
+
+
+def test_trajectory_roundtrip_and_twin_q_iql_convergence(tmp_path: Path):
+    """End-to-end: log synthetic games -> load dataset -> train Twin-Q IQL -> infer in < 2ms."""
     rec = TrajectoryRecorder(output_dir=tmp_path, policy_version="seed", enemy_race="terran")
     s1 = MacroSnapshot(game_time=60.0, workers=18, bases=2, has_pool=True)
     s2 = MacroSnapshot(game_time=180.0, workers=40, bases=3, has_pool=True, has_lair=True, has_roach_warren=True)
     rec.record_decision(s1, MacroAction.DRONE_SAFE)
     rec.record_decision(s2, MacroAction.ARMY_ROACH_RAVAGER)
     rec.update_skirmish(185.0, CombatSnapshot(own_value=1200.0, enemy_value=800.0, on_creep=True))
+    # Own lost 200, enemy lost 700 -> continuous trade efficiency = 700 / 900 ~= 0.7778
     rec.update_skirmish(205.0, CombatSnapshot(own_value=1000.0, enemy_value=100.0, on_creep=True))
     out_file = rec.finalize("Victory")
     assert out_file is not None and out_file.is_file()
@@ -120,44 +158,47 @@ def test_trajectory_roundtrip_and_iql_convergence(tmp_path: Path):
     ds = load_macro_dataset(tmp_path)
     assert ds.num_games == 1
     assert len(ds.actions) == 2
-    assert ds.dones[-1] == 1.0
-    assert ds.rewards[-1] == 1.0
+    assert ds.valid_masks.shape == (2, NUM_MACRO_ACTIONS)
+    assert not ds.valid_masks[0, int(MacroAction.ARMY_ROACH_RAVAGER)]
+    assert ds.valid_masks[1, int(MacroAction.ARMY_ROACH_RAVAGER)]
+    assert ds.dones[-1] == 1.0 and ds.rewards[-1] == 1.0
 
     cds = load_combat_dataset(tmp_path)
     assert len(cds.labels) == 1
-    assert cds.labels[0] == 1.0
+    assert 0.75 < cds.labels[0] < 0.80
 
-    # Synthetic separable offline dataset: action 9 wins when state[0] > 0.5, action 1 wins otherwise
+    # Synthetic separable offline dataset across 20 games
     rng = np.random.default_rng(7)
     n = 400
     states = rng.uniform(0.0, 1.0, size=(n, STATE_DIM)).astype(np.float32)
     actions = np.where(rng.random(n) < 0.5, int(MacroAction.ARMY_ROACH_RAVAGER), int(MacroAction.DRONE_SAFE))
     optimal = np.where(states[:, 0] > 0.5, int(MacroAction.ARMY_ROACH_RAVAGER), int(MacroAction.DRONE_SAFE))
     rewards = np.where(actions == optimal, 1.0, -1.0).astype(np.float32)
+    gids = np.repeat(np.arange(20, dtype=np.int64), n // 20)
     synth_ds = OfflineMacroDataset(
         states=states,
         actions=actions.astype(np.int64),
         rewards=rewards,
         next_states=states,
         dones=np.ones(n, dtype=np.float32),
-        num_games=n,
+        game_ids=gids,
+        num_games=20,
     )
-    actor, v_net, _ = train_iql(synth_ds, epochs=35, batch_size=64, hidden=32, seed=7)
+    actor, v_net, metrics = train_iql(synth_ds, epochs=80, batch_size=32, hidden=32, seed=7)
+    assert metrics.best_epoch >= 1 and metrics.val_samples > 0
     model_path = tmp_path / "macro_policy.npz"
     save_macro_policy(model_path, actor, v_net, version="test_iql")
 
     policy = MacroPolicy(model_path=model_path)
     assert policy.model_version == "test_iql"
 
-    # Verify learned policy beats random on the synthetic optimal mapping
     hits = 0
     for i in range(100):
         logits = policy.actor.forward(states[i])
         if int(np.argmax(logits)) == int(optimal[i]):
             hits += 1
-    assert hits >= 85, f"Expected IQL to learn optimal action, got {hits}/100"
+    assert hits >= 85, f"Expected Twin-Q IQL to learn optimal action, got {hits}/100"
 
-    # Verify CPU inference latency < 2 ms per step
     t0 = time.perf_counter()
     for _ in range(100):
         policy.select_action(s2)
@@ -165,17 +206,19 @@ def test_trajectory_roundtrip_and_iql_convergence(tmp_path: Path):
     assert avg_ms < 2.0, f"Inference too slow: {avg_ms:.3f} ms"
 
 
-def test_combat_evaluator_training_and_inference(tmp_path: Path):
+def test_combat_evaluator_calibrated_training_and_inference(tmp_path: Path):
     rng = np.random.default_rng(11)
     n = 300
     feats = rng.uniform(0.0, 1.0, size=(n, COMBAT_DIM)).astype(np.float32)
-    # Feature 2 is value_ratio_log in [-1, 1]
     feats[:, 2] = rng.uniform(-1.0, 1.0, size=n).astype(np.float32)
-    labels = (feats[:, 2] > 0.0).astype(np.float32)
-    ds = OfflineCombatDataset(features=feats, labels=labels, num_games=50)
+    # Calibrated continuous targets via logistic function of value_ratio_log
+    labels = (1.0 / (1.0 + np.exp(-4.0 * feats[:, 2]))).astype(np.float32)
+    gids = np.repeat(np.arange(15, dtype=np.int64), n // 15)
+    ds = OfflineCombatDataset(features=feats, labels=labels, game_ids=gids, num_games=15)
 
-    net, metrics = train_combat_evaluator(ds, epochs=40, batch_size=32, hidden=16, seed=11)
-    assert metrics.accuracy >= 0.90
+    net, metrics = train_combat_evaluator(ds, epochs=50, batch_size=32, hidden=16, seed=11)
+    assert metrics.val_accuracy >= 0.85
+    assert metrics.val_brier < 0.08
 
     out = tmp_path / "combat_eval.npz"
     save_combat_evaluator(out, net, version="combat_test")
@@ -185,7 +228,7 @@ def test_combat_evaluator_training_and_inference(tmp_path: Path):
     assert p_win > 0.75 and p_lose < 0.25
 
 
-def test_sprt_gate_accepts_wins_and_rejects_losses():
+def test_sprt_gate_and_result_parser():
     res_win = sprt_evaluate(wins=45, draws=0, losses=10, elo0=0.0, elo1=35.0)
     assert res_win.decision == "ACCEPT_H1"
     assert res_win.llr >= res_win.upper_bound
@@ -196,3 +239,7 @@ def test_sprt_gate_accepts_wins_and_rejects_losses():
 
     res_mid = sprt_evaluate(wins=3, draws=0, losses=2, elo0=0.0, elo1=35.0)
     assert res_mid.decision == "CONTINUE"
+
+    assert _parse_match_result("Result: Result.Victory\nReplay: x") == "Victory"
+    assert _parse_match_result("[1/1] Defeat   vs who (elo 1858)") == "Defeat"
+    assert _parse_match_result("[1/1] Victory  vs mini-puck (elo 1580)") == "Victory"

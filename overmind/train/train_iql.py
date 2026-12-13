@@ -1,14 +1,13 @@
-"""Pure-NumPy Implicit Q-Learning (IQL) offline trainer for OvermindBot.
+"""Pure-NumPy Twin-Q Implicit Q-Learning (IQL) offline trainer for OvermindBot.
 
 Implements Kostrikov et al. (2022) IQL without requiring PyTorch or GPU:
-  1. Expectile Value loss:   L_V = E[ |tau - 1(u < 0)| * u^2 ],  u = Q_target(s,a) - V(s)
-  2. Bellman Q loss:         L_Q = E[ (r + gamma*(1-d)*V(s') - Q(s,a))^2 ]
-  3. Advantage-Weighted BC:  L_pi = -E[ clip(exp(beta * (Q_target(s,a) - V(s))), max_w) * log pi(a|s) ]
+  1. Twin-Q targets:         Q_min(s,a) = min(Q1_target(s,a), Q2_target(s,a))
+  2. Expectile Value loss:   L_V = E[ |tau - 1(u < 0)| * u^2 ],  u = Q_min(s,a) - V(s)
+  3. Bellman Twin-Q loss:    L_Qi = E[ (r + gamma*(1-d)*V(s') - Qi(s,a))^2 ]
+  4. Masked AWR Actor loss:  L_pi = -E[ clip(exp(beta * (Q_min(s,a) - V(s))), max_w) * log pi_masked(a|s) ]
+  5. Game-level holdout val: tracks val_v_loss & val_actor_loss and restores best val weights.
 
 Exports compact pure-NumPy `.npz` weights directly loadable by `MacroPolicy`.
-
-Usage:
-    python -m overmind.train.train_iql --data overmind/data/trajectories --out overmind/models/macro_policy.npz
 """
 
 from __future__ import annotations
@@ -20,7 +19,11 @@ from pathlib import Path
 import numpy as np
 
 from overmind.bot.rl_schema import NUM_MACRO_ACTIONS, STATE_DIM
-from overmind.train.dataset import OfflineMacroDataset, load_macro_dataset
+from overmind.train.dataset import (
+    OfflineMacroDataset,
+    load_macro_dataset,
+    split_macro_by_game,
+)
 
 
 class TrainableMLP:
@@ -87,55 +90,131 @@ class TrainableMLP:
         for k in self.params:
             self.params[k] = (1.0 - polyak) * self.params[k] + polyak * other.params[k]
 
+    def clone_params(self) -> dict[str, np.ndarray]:
+        return {k: v.copy() for k, v in self.params.items()}
+
+    def load_params(self, snap: dict[str, np.ndarray]) -> None:
+        for k in self.params:
+            self.params[k] = snap[k].copy()
+
 
 @dataclass
 class IQLMetrics:
     v_loss: float
     q_loss: float
     actor_loss: float
+    val_v_loss: float
+    val_actor_loss: float
+    best_epoch: int
     num_samples: int
+    val_samples: int
+
+
+def _masked_softmax(logits: np.ndarray, masks: np.ndarray) -> np.ndarray:
+    """Compute row-wise softmax strictly over legal actions."""
+    # Ensure at least one legal action per row
+    safe_masks = masks.copy()
+    empty_rows = ~np.any(safe_masks, axis=1)
+    if np.any(empty_rows):
+        safe_masks[empty_rows] = True
+
+    masked = np.where(safe_masks, logits, -1e9)
+    shifted = masked - np.max(masked, axis=1, keepdims=True)
+    exps = np.where(safe_masks, np.exp(np.clip(shifted, -50.0, 0.0)), 0.0)
+    denom = np.maximum(1e-12, np.sum(exps, axis=1, keepdims=True))
+    return exps / denom
+
+
+def _eval_split(
+    ds: OfflineMacroDataset,
+    v_net: TrainableMLP,
+    q1_target: TrainableMLP,
+    q2_target: TrainableMLP,
+    actor: TrainableMLP,
+    expectile: float,
+    beta: float,
+    max_weight: float,
+) -> tuple[float, float]:
+    n = len(ds.actions)
+    rows = np.arange(n)
+    q1_all, _ = q1_target.forward(ds.states)
+    q2_all, _ = q2_target.forward(ds.states)
+    qt_sa = np.minimum(q1_all[rows, ds.actions], q2_all[rows, ds.actions])
+    v_pred, _ = v_net.forward(ds.states)
+    v_1d = v_pred[:, 0]
+    diff = qt_sa - v_1d
+    w_v = np.where(diff > 0.0, expectile, 1.0 - expectile)
+    val_v_loss = float(np.mean(w_v * (diff**2)))
+
+    exp_w = np.minimum(np.exp(np.clip(beta * diff, -10.0, 10.0)), max_weight)
+    norm_w = exp_w / max(1e-6, float(np.mean(exp_w)))
+    logits, _ = actor.forward(ds.states)
+    masks = ds.valid_masks.copy()
+    masks[rows, ds.actions] = True  # logged action is always included in its own loss
+    probs = _masked_softmax(logits, masks)
+    log_p = np.log(np.clip(probs[rows, ds.actions], 1e-8, 1.0))
+    val_actor_loss = float(-np.mean(norm_w * log_p))
+    return val_v_loss, val_actor_loss
 
 
 def train_iql(
     dataset: OfflineMacroDataset,
-    epochs: int = 40,
-    batch_size: int = 128,
+    epochs: int = 60,
+    batch_size: int = 64,
     hidden: int = 64,
     gamma: float = 0.97,
     expectile: float = 0.7,
     beta: float = 3.0,
     max_weight: float = 20.0,
     lr: float = 3e-3,
+    val_frac: float = 0.2,
+    patience: int = 15,
     seed: int = 42,
 ) -> tuple[TrainableMLP, TrainableMLP, IQLMetrics]:
-    """Train IQL Value, Q, and Actor MLPs on an OfflineMacroDataset."""
-    n = len(dataset.actions)
-    if n == 0:
+    """Train Twin-Q IQL with masked AWR and game-level validation early stopping."""
+    if len(dataset.actions) == 0:
         raise ValueError("Cannot train IQL on an empty dataset.")
+
+    train_ds, val_ds = split_macro_by_game(dataset, val_frac=val_frac, seed=seed)
+    n = len(train_ds.actions)
 
     rng = np.random.default_rng(seed)
     v_net = TrainableMLP(STATE_DIM, hidden, 1, rng, lr=lr)
-    q_net = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
-    q_target = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
-    q_target.copy_from(q_net, polyak=1.0)
+    q1 = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
+    q2 = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
+    q1_target = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
+    q2_target = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
+    q1_target.copy_from(q1, polyak=1.0)
+    q2_target.copy_from(q2, polyak=1.0)
     actor = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
 
+    warmup_epochs = min(15, max(1, epochs // 3))
+    best_score = float("inf")
+    best_actor = actor.clone_params()
+    best_v = v_net.clone_params()
+    best_val_v = best_val_pi = 0.0
+    best_epoch = 0
+    stale_epochs = 0
+
     last_v = last_q = last_pi = 0.0
-    for _ in range(epochs):
+    for ep in range(1, epochs + 1):
         perm = rng.permutation(n)
         for start in range(0, n, batch_size):
             idx = perm[start : start + batch_size]
             bs = len(idx)
-            s = dataset.states[idx]
-            a = dataset.actions[idx]
-            r = dataset.rewards[idx]
-            s_next = dataset.next_states[idx]
-            d = dataset.dones[idx]
+            s = train_ds.states[idx]
+            a = train_ds.actions[idx]
+            r = train_ds.rewards[idx]
+            s_next = train_ds.next_states[idx]
+            d = train_ds.dones[idx]
+            masks = train_ds.valid_masks[idx].copy()
             rows = np.arange(bs)
+            masks[rows, a] = True
 
-            # 1. Expectile Value update
-            qt_all, _ = q_target.forward(s)
-            qt_sa = qt_all[rows, a]
+            # 1. Twin-Q target minimum & Expectile Value update
+            q1t_all, _ = q1_target.forward(s)
+            q2t_all, _ = q2_target.forward(s)
+            qt_sa = np.minimum(q1t_all[rows, a], q2t_all[rows, a])
             v_pred, v_cache = v_net.forward(s)
             v_pred_1d = v_pred[:, 0]
             diff = qt_sa - v_pred_1d
@@ -144,34 +223,71 @@ def train_iql(
             d_v = (-2.0 * weight * diff / bs)[:, None]
             v_net.backward_and_step(d_v, v_cache)
 
-            # 2. Bellman Q update
+            # 2. Bellman Twin-Q updates
             v_next, _ = v_net.forward(s_next)
             target_q = r + gamma * (1.0 - d) * v_next[:, 0]
-            q_pred, q_cache = q_net.forward(s)
-            q_sa = q_pred[rows, a]
-            q_err = q_sa - target_q
-            last_q = float(np.mean(q_err**2))
-            d_q = np.zeros_like(q_pred)
-            d_q[rows, a] = 2.0 * q_err / bs
-            q_net.backward_and_step(d_q, q_cache)
-            q_target.copy_from(q_net, polyak=0.05)
 
-            # 3. Advantage-Weighted Actor update
+            q1_pred, q1_cache = q1.forward(s)
+            q1_err = q1_pred[rows, a] - target_q
+            d_q1 = np.zeros_like(q1_pred)
+            d_q1[rows, a] = 2.0 * q1_err / bs
+            q1.backward_and_step(d_q1, q1_cache)
+            q1_target.copy_from(q1, polyak=0.05)
+
+            q2_pred, q2_cache = q2.forward(s)
+            q2_err = q2_pred[rows, a] - target_q
+            d_q2 = np.zeros_like(q2_pred)
+            d_q2[rows, a] = 2.0 * q2_err / bs
+            q2.backward_and_step(d_q2, q2_cache)
+            q2_target.copy_from(q2, polyak=0.05)
+            last_q = float(0.5 * (np.mean(q1_err**2) + np.mean(q2_err**2)))
+
+            # 3. Masked Advantage-Weighted Actor update
             adv = qt_sa - v_pred_1d
             exp_w = np.minimum(np.exp(np.clip(beta * adv, -10.0, 10.0)), max_weight)
             logits, pi_cache = actor.forward(s)
-            shifted = logits - np.max(logits, axis=1, keepdims=True)
-            exps = np.exp(np.clip(shifted, -50.0, 0.0))
-            probs = exps / np.sum(exps, axis=1, keepdims=True)
+            probs = _masked_softmax(logits, masks)
             log_p_a = np.log(np.clip(probs[rows, a], 1e-8, 1.0))
             last_pi = float(-np.mean(exp_w * log_p_a))
 
             d_logits = probs.copy()
             d_logits[rows, a] -= 1.0
+            d_logits = np.where(masks, d_logits, 0.0)
             d_logits *= (exp_w / bs)[:, None]
             actor.backward_and_step(d_logits, pi_cache)
 
-    return actor, v_net, IQLMetrics(last_v, last_q, last_pi, n)
+        val_v, val_pi = _eval_split(val_ds, v_net, q1_target, q2_target, actor, expectile, beta, max_weight)
+        score = val_pi + val_v
+        if ep < warmup_epochs:
+            best_score = score
+            best_actor = actor.clone_params()
+            best_v = v_net.clone_params()
+            best_val_v, best_val_pi = val_v, val_pi
+            best_epoch = ep
+        elif score < best_score - 1e-4:
+            best_score = score
+            best_actor = actor.clone_params()
+            best_v = v_net.clone_params()
+            best_val_v, best_val_pi = val_v, val_pi
+            best_epoch = ep
+            stale_epochs = 0
+        else:
+            stale_epochs += 1
+            if stale_epochs >= patience:
+                break
+
+    actor.load_params(best_actor)
+    v_net.load_params(best_v)
+    return actor, v_net, IQLMetrics(
+        v_loss=last_v,
+        q_loss=last_q,
+        actor_loss=last_pi,
+        val_v_loss=best_val_v,
+        val_actor_loss=best_val_pi,
+        best_epoch=best_epoch,
+        num_samples=n,
+        val_samples=len(val_ds.actions),
+    )
 
 
 def save_macro_policy(
@@ -191,20 +307,21 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, default=Path("overmind/data/trajectories"))
     parser.add_argument("--out", type=Path, default=Path("overmind/models/macro_policy.npz"))
-    parser.add_argument("--epochs", type=int, default=40)
+    parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--hidden", type=int, default=64)
-    parser.add_argument("--version", type=str, default="iql_v1")
+    parser.add_argument("--version", type=str, default="iql_v4")
     args = parser.parse_args()
 
     ds = load_macro_dataset(args.data)
     if ds.num_games == 0:
         raise SystemExit(f"No trajectory games found in {args.data}")
 
-    actor, v_net, metrics = train_iql(ds, epochs=args.epochs, hidden=args.hidden)
+    actor, v_net, m = train_iql(ds, epochs=args.epochs, hidden=args.hidden)
     save_macro_policy(args.out, actor, v_net, version=args.version)
     print(
-        f"Trained IQL on {ds.num_games} games ({metrics.num_samples} steps): "
-        f"v_loss={metrics.v_loss:.4f} q_loss={metrics.q_loss:.4f} actor_loss={metrics.actor_loss:.4f}"
+        f"Trained Twin-Q IQL on {ds.num_games} games (train={m.num_samples}, val={m.val_samples}, "
+        f"best_ep={m.best_epoch}): train_v={m.v_loss:.4f} train_q={m.q_loss:.4f} "
+        f"val_v={m.val_v_loss:.4f} val_actor={m.val_actor_loss:.4f}"
     )
     print(f"Saved weights to {args.out}")
 
