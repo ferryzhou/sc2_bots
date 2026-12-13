@@ -7,8 +7,9 @@ human pro replays) across both wins and losses:
   Pillar 1: Result-blind, time-truncated win prediction (AUC / Acc / Brier at
             4m, 6m, 8m, 10m, and pre-collapse 75% of game length; full features
             and flags-only; standardized weights showing signal vs noise).
-  Pillar 2: Skill / Elo discrimination (Spearman rho of single-player Execution
-            Quality Score vs Elo overall, within wins-only, and losses-only).
+  Pillar 2: Actionable Mistake Impact (Frequency x Win-Rate Cost in pp for each
+            leak flag), Turning-Point Throw Coverage, and Sloppy-Win Detection
+            (zero Elo dependency; works identically on bots and humans).
   Pillar 3: Flag calibration (false-positive rate on top-tier wins vs all wins
             vs all losses) + synthetic fault-injection recall + top throw games.
   Pillar 4: Exact player-swap antisymmetry + cross-domain & per-matchup AUC.
@@ -453,7 +454,7 @@ def _save_plot(
     horizon_stats: list[tuple[str, float, float]],
     coef_pairs: list[tuple[str, float]],
     flag_rates: dict[str, tuple[float, float, float]],
-    elo_points: list[tuple[float, float, bool]],
+    impact_rows: list[tuple[str, float, float, float]],
 ) -> None:
     import matplotlib
 
@@ -506,25 +507,22 @@ def _save_plot(
     ax.legend(fontsize=8)
     ax.grid(axis="x", alpha=0.3)
 
-    # Panel 4: Relative Skill (Delta Elo vs Pre-75% Win Prob)
+    # Panel 4: Pillar 2 — Actionable Mistake Impact (Freq x |dWR| in percentage points)
     ax = axes[1, 1]
-    if elo_points:
-        w_pts = [(de, wp * 100.0) for de, wp, won in elo_points if won]
-        l_pts = [(de, wp * 100.0) for de, wp, won in elo_points if not won]
-        if w_pts:
-            ax.scatter([p[0] for p in w_pts], [p[1] for p in w_pts], alpha=0.55, s=22, label="P1 Win", color="#2b8a3e")
-        if l_pts:
-            ax.scatter([p[0] for p in l_pts], [p[1] for p in l_pts], alpha=0.55, s=22, label="P1 Loss", color="#c92a2a")
-        ax.axvline(0.0, color="gray", linestyle=":", linewidth=1)
-        ax.axhline(50.0, color="gray", linestyle=":", linewidth=1)
-        ax.set_xlabel("Elo Diff (P1 - P2)")
-        ax.set_ylabel("P1 Win Prob @ pre-75% (%)")
-        ax.set_title("Pillar 2: Relative Skill (WinProb vs Delta Elo)")
-        ax.legend()
-        ax.grid(alpha=0.3)
+    if impact_rows:
+        ordered = sorted(impact_rows, key=lambda x: x[3])  # ascending for horizontal bar
+        names = [x[0] for x in ordered]
+        impacts = [x[3] * 100.0 for x in ordered]
+        colors = ["#c92a2a" if x[2] < 0 else "#2b8a3e" for x in ordered]
+        ax.barh(names, impacts, color=colors)
+        for i, (_, freq, dwr, imp) in enumerate(ordered):
+            ax.text(imp * 100.0 + 0.15, i, f"{freq:.0%} x {dwr:+.0%}", va="center", fontsize=7.5)
+        ax.set_xlabel("Expected Win-Rate Impact (percentage points)")
+        ax.set_title("Pillar 2: Actionable Mistake Impact (Freq x dWR)")
+        ax.grid(axis="x", alpha=0.3)
     else:
-        ax.text(0.5, 0.5, "No Elo labels available", ha="center", va="center")
-        ax.set_title("Pillar 2: Relative Skill (WinProb vs Delta Elo)")
+        ax.text(0.5, 0.5, "No impact data", ha="center", va="center")
+        ax.set_title("Pillar 2: Actionable Mistake Impact")
 
     plt.tight_layout()
     out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -645,39 +643,95 @@ def main() -> None:
         print(f"    {k:24s}: {w:+.3f}")
 
     # =========================================================================
-    # PILLAR 2: Skill / Elo Discrimination (Relative WinProb + Wins-Only Hygiene)
+    # PILLAR 2: Actionable Mistake Impact, Throw Coverage & Sloppy-Win Audit
     # =========================================================================
-    print("\n=== PILLAR 2: Skill / Elo Discrimination (Relative WinProb + Wins-Only Hygiene) ===")
-    elo_points: list[tuple[float, float, bool]] = []  # (dElo, p1_win_prob, p1_won)
-    win_hygiene_pts: list[tuple[float, float]] = []   # (player_elo, hygiene_score) in wins
-    gap150_hits = gap150_tot = 0
-
-    for r, prob in zip(pre75_recs, pre75_probs):
-        e1 = elo_map.get(r["p1_name"].lower())
-        e2 = elo_map.get(r["p2_name"].lower())
+    print("\n=== PILLAR 2: Actionable Mistake Impact & Turning-Point Coverage ===")
+    n_pg = 2 * len(records)
+    flag_wins: Counter[str] = Counter()
+    flag_tot: Counter[str] = Counter()
+    for r in records:
         snap = r["snaps"]["pre75"]
-        if e1 is not None and r["winner_pid"] == 1:
-            win_hygiene_pts.append((e1, snap["q1"]))
-        if e2 is not None and r["winner_pid"] == 2:
-            win_hygiene_pts.append((e2, snap["q2"]))
-        if e1 is not None and e2 is not None and e1 != e2:
-            de = e1 - e2
-            elo_points.append((de, float(prob), r["winner_pid"] == 1))
-            if abs(de) >= 150:
-                gap150_tot += 1
-                if (de > 0 and prob > 0.5) or (de < 0 and prob < 0.5):
-                    gap150_hits += 1
+        for pid, flags in [(1, snap["f1"]), (2, snap["f2"])]:
+            won = r["winner_pid"] == pid
+            for k, v in flags.items():
+                if v:
+                    flag_tot[k] += 1
+                    if won:
+                        flag_wins[k] += 1
 
-    if len(elo_points) >= 15:
-        rho_rel, p_rel = spearmanr([p[0] for p in elo_points], [p[1] for p in elo_points])
-        print(f"  Relative WinProb vs dElo (n={len(elo_points):3d}): Spearman rho = {rho_rel:+.3f} (p={p_rel:.4g})")
-        if gap150_tot > 0:
-            print(f"  Higher-Elo accuracy (|dElo|>=150):  {gap150_hits}/{gap150_tot} ({gap150_hits/gap150_tot:.1%})")
-        if len(win_hygiene_pts) >= 15:
-            rho_wh, p_wh = spearmanr([p[0] for p in win_hygiene_pts], [p[1] for p in win_hygiene_pts])
-            print(f"  Wins-only Hygiene vs Elo (n={len(win_hygiene_pts):3d}): Spearman rho = {rho_wh:+.3f} (p={p_wh:.4g})")
-    else:
-        print(f"  Only {len(elo_points)} Elo-paired matches found (need >=15).")
+    impact_rows: list[tuple[str, float, float, float]] = []
+    print(f"{'Flag':20s} | {'Freq':>6s} | {'WR w/Flag':>9s} | {'dWR vs 50%':>10s} | {'Exp Impact':>10s}")
+    print("-" * 68)
+    for k in FLAG_KEYS:
+        tot = flag_tot[k]
+        freq = tot / max(1, n_pg)
+        wr = flag_wins[k] / tot if tot else 0.5
+        dwr = wr - 0.5
+        impact = freq * max(0.0, -dwr)
+        impact_rows.append((k, freq, dwr, impact))
+    for k, freq, dwr, impact in sorted(impact_rows, key=lambda x: -x[3]):
+        wr = 0.5 + dwr
+        print(f"{k:20s} | {freq:>5.1%} | {wr:>8.1%} | {dwr:>+9.1%} | {impact * 100:>8.2f} pp")
+
+    # Turning-point throw coverage & sloppy-win detection using live win_prob_model
+    try:
+        from win_prob_model import predict_win_prob
+
+        throws_total = throws_explained = 0
+        wins_total = sloppy_wins_drop = sloppy_wins_flag = clean_wins = 0
+        h_order = ["240", "360", "480", "600", "pre75", "pre60s"]
+        for r in records:
+            w_pid = r["winner_pid"]
+            l_pid = 2 if w_pid == 1 else 1
+            pts_w, pts_l = [], []
+            for hk in h_order:
+                if hk in r["snaps"]:
+                    sn = r["snaps"][hk]
+                    pw = predict_win_prob(sn["diff"], our_pid=w_pid, context=sn["context"])
+                    pts_w.append((sn["cutoff"], pw))
+                    pts_l.append((sn["cutoff"], 1.0 - pw))
+            if len(pts_l) < 2:
+                continue
+            pts_l.sort(key=lambda x: x[0])
+            pts_w.sort(key=lambda x: x[0])
+
+            # Throw = loser held >=60% win prob at an earlier checkpoint
+            peak_l = max(p for _, p in pts_l[:-1])
+            max_drop_l = min(pts_l[i][1] - pts_l[i - 1][1] for i in range(1, len(pts_l)))
+            l_flags = [k for k, v in (r["snaps"]["pre75"]["f1"] if l_pid == 1 else r["snaps"]["pre75"]["f2"]).items() if v]
+            if peak_l >= 0.60:
+                throws_total += 1
+                if max_drop_l <= -0.15 or l_flags:
+                    throws_explained += 1
+
+            # Sloppy win = winner still suffered a >=15% drop OR triggered a calibrated leak flag
+            wins_total += 1
+            max_drop_w = min(pts_w[i][1] - pts_w[i - 1][1] for i in range(1, len(pts_w)))
+            w_flags = [k for k, v in (r["snaps"]["pre75"]["f1"] if w_pid == 1 else r["snaps"]["pre75"]["f2"]).items() if v]
+            has_drop = max_drop_w <= -0.15
+            has_flag = bool(w_flags)
+            if has_drop:
+                sloppy_wins_drop += 1
+            if has_flag:
+                sloppy_wins_flag += 1
+            if not has_drop and not has_flag:
+                clean_wins += 1
+
+        if throws_total:
+            print(
+                f"\n  Throw explanation coverage (loser peaked >=60%): "
+                f"{throws_explained}/{throws_total} ({throws_explained/throws_total:.1%}) "
+                f"had a >=15% turning-point drop or leak flag"
+            )
+        if wins_total:
+            print(
+                f"  Win audit (n={wins_total}): "
+                f"clean wins={clean_wins} ({clean_wins/wins_total:.1%}) | "
+                f"wins w/ >=15% blunder={sloppy_wins_drop} ({sloppy_wins_drop/wins_total:.1%}) | "
+                f"wins w/ leak flag={sloppy_wins_flag} ({sloppy_wins_flag/wins_total:.1%})"
+            )
+    except Exception:
+        pass
 
     # =========================================================================
     # PILLAR 3: Flag Calibration, Fault Injection & Surprise Throws
@@ -777,7 +831,7 @@ def main() -> None:
             print(f"    {mu_k:12s} (n={len(pairs):3d}): AUC = {roc_auc_score(ys, [p[0] for p in pairs]):.3f}")
 
     if args.plot:
-        _save_plot(Path(args.plot), horizon_stats, coef_pairs, flag_rates, elo_points)
+        _save_plot(Path(args.plot), horizon_stats, coef_pairs, flag_rates, impact_rows)
         print(f"\nSaved benchmark scorecard chart to {args.plot}")
 
     if args.json_out:
