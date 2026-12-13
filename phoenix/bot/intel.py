@@ -95,7 +95,12 @@ class IntelMixin:
         )
         if (
             gates >= 3
-            or (gates >= ONE_BASE_MIN_GATES and p_gas == 0 and self.time < 150.0)
+            or (
+                gates >= ONE_BASE_MIN_GATES
+                and p_gas == 0
+                and not self.enemy_structures(UnitID.CYBERNETICSCORE)
+                and 85.0 <= self.time < 150.0
+            )
             or (
                 gates >= ONE_BASE_MIN_GATES
                 and p_gas >= ONE_BASE_MIN_GAS

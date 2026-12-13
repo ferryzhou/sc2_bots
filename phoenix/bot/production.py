@@ -82,11 +82,20 @@ class ProductionMixin:
             or self.already_pending_upgrade(UpgradeId.PSISTORMTECH) >= 0.5
         )
         if storm_ready:
-            casters = sorted(
-                [u for u in hts if u.energy >= 50],
-                key=lambda u: u.energy,
-                reverse=True,
-            )[:4]
+            max_casters = (
+                (0 if self.units(UnitID.ARCHON).amount < 4 else 2)
+                if self.enemy_race == Race.Protoss
+                else 4
+            )
+            casters = (
+                sorted(
+                    [u for u in hts if u.energy >= 50],
+                    key=lambda u: u.energy,
+                    reverse=True,
+                )[:max_casters]
+                if max_casters > 0
+                else []
+            )
             caster_tags = {u.tag for u in casters}
             morph_pool = [u for u in hts if u.tag not in caster_tags]
         else:
@@ -95,7 +104,7 @@ class ProductionMixin:
         for ht in morph_pool[:pair_count]:
             ht(AbilityId.MORPH_ARCHON)
         if (
-            not storm_ready
+            (not storm_ready or self.enemy_race == Race.Protoss)
             and len(morph_pool) > pair_count
             and morph_pool[-1].distance_to(safe_pos) > 12.0
         ):
@@ -273,8 +282,12 @@ class ProductionMixin:
             and bool(self.structures(UnitID.STARGATE).ready.idle)
             and not (sg_count >= 4 and (armored_ground + light_ground) >= 20.0)
         )
+        have_gateway_core = stalkers >= 6 or (
+            self.enemy_race == Race.Protoss
+            and stalkers + self._unit_total(UnitID.ZEALOT) >= 4
+        )
         if (
-            stalkers >= 6
+            have_gateway_core
             and immortals < max_imm
             and not sg_waiting
             and self.supply_left >= 4
@@ -284,8 +297,12 @@ class ProductionMixin:
                 self._robo_save_since = 0.0
                 return (0, 0)
             if (
-                (armored_ground >= 6.0 or self.vespene >= 125)
-                and self.vespene >= 100
+                (
+                    armored_ground >= 6.0
+                    or self.enemy_race == Race.Protoss
+                    or self.vespene >= 125
+                )
+                and self.vespene >= 50
                 and self.time >= self._robo_save_cooldown_until
             ):
                 if self._robo_save_since == 0.0:
@@ -739,6 +756,12 @@ class ProductionMixin:
 
     def _research_psistorm(self) -> None:
         """Research Psionic Storm as soon as Templar Archives completes."""
+        if (
+            self.enemy_race == Race.Protoss
+            and self.units(UnitID.ARCHON).amount < 3
+            and self.vespene < 450
+        ):
+            return
         if not self._upgrade_needed(
             UpgradeId.PSISTORMTECH
         ) or not self.can_afford(UpgradeId.PSISTORMTECH):
