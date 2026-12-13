@@ -251,7 +251,13 @@ def load_replay_events(path: str | Path, include_actions: bool = False) -> dict[
     players = getattr(r, "players", []) or []
     if players and len(players) != 2:
         return None
-    length = int(getattr(getattr(r, "game_length", None), "seconds", 0) or 0)
+    # Note: sc2reader's `r.game_length.seconds` is real-time seconds, whereas
+    # `e.second` on tracker_events is Blizzard game-clock seconds (~1.4x Faster).
+    # Use the max tracker event second so `length` matches `e.second` units and
+    # never truncates the final ~29% of the replay!
+    rt_len = int(getattr(getattr(r, "game_length", None), "seconds", 0) or 0)
+    tracker_len = max((int(getattr(e, "second", 0) or 0) for e in r.tracker_events), default=0)
+    length = max(tracker_len, rt_len)
     if length < 90:
         return None
 

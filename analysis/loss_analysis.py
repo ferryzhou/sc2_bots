@@ -171,9 +171,12 @@ def main():
     ours = args.our_pid
     theirs = 2 if ours == 1 else 1
     r, units, stats, upgrades = load(path)
-    length = int(r.game_length.seconds)
+    # Use tracker-event game clock (1.4x Faster) so `length` matches `e.second`
+    # and never truncates the final ~29% of the game.
+    tracker_len = max((int(getattr(e, "second", 0) or 0) for e in r.tracker_events), default=0)
+    length = max(tracker_len, int(r.game_length.seconds))
 
-    print(f"# Loss analysis: {os.path.basename(path)}  ({r.map_name}, {r.game_length})")
+    print(f"# Loss analysis: {os.path.basename(path)}  ({r.map_name}, {mmss(length)} game time)")
     print(f"# our pid={ours}, enemy pid={theirs}\n")
     marks_all = list(range(60, length + 1, 60))
 
@@ -629,6 +632,8 @@ def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png, replay_pa
     from matplotlib.gridspec import GridSpec
 
     ts = list(range(30, length + 1, 30))
+    if not ts or ts[-1] < length:
+        ts.append(length)
     mins = [t / 60.0 for t in ts]
 
     our_army = [alive_army(units, ours, t)[0] for t in ts]
@@ -700,7 +705,24 @@ def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png, replay_pa
                 color="#fecaca",
                 arrowprops={"arrowstyle": "->", "color": "#f87171", "lw": 1.2},
             )
-        ax_wp.set_ylim(0, 100)
+        ax_wp.set_ylim(-4, 104)
+        # Plot actual game-end outcome marker at T_end (keeps model curve result-blind)
+        outcome = wp_exp.get("outcome")
+        if outcome in ("WIN", "LOSS") and wp_mins:
+            end_x = length / 60.0
+            end_y = 100.0 if outcome == "WIN" else 0.0
+            end_col = "#22c55e" if outcome == "WIN" else "#ef4444"
+            ax_wp.plot([wp_mins[-1], end_x], [wp_pct[-1], end_y], color=end_col, ls=":", lw=1.6, alpha=0.85)
+            ax_wp.scatter([end_x], [end_y], color=end_col, marker="*", s=140, zorder=6, label=f"Actual Result: {outcome} @ {mmss(length)}")
+            ax_wp.annotate(
+                f"GG ({outcome})",
+                xy=(end_x, end_y),
+                xytext=(max(0.5, end_x - 1.3), 86.0 if outcome == "WIN" else 10.0),
+                fontsize=8,
+                fontweight="bold",
+                color=end_col,
+                arrowprops={"arrowstyle": "->", "color": end_col, "lw": 1.1},
+            )
         ax_wp.set_ylabel(f"{our_name} Win %")
         ax_wp.set_title(
             f"{our_name} Win Probability vs {enemy_name}  |  pre-75%: {wp_exp['pre75_win_prob']:.0%}  |  "
@@ -763,7 +785,7 @@ def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png, replay_pa
     ax.set_xlabel("Game Time (min)")
     ax.legend(loc="upper left", fontsize=8)
 
-    fig.suptitle(f"SC2 Replay Metrics: {our_name} vs {enemy_name} — {os.path.basename(r.filename)} ({r.map_name}, {r.game_length})", fontsize=12, color="#f8fafc", fontweight="bold")
+    fig.suptitle(f"SC2 Replay Metrics: {our_name} vs {enemy_name} — {os.path.basename(r.filename)} ({r.map_name}, {mmss(length)} game time)", fontsize=12, color="#f8fafc", fontweight="bold")
     plt.tight_layout(rect=[0, 0, 1, 0.96])
     plt.savefig(out_png, facecolor=fig.get_facecolor())
     plt.close(fig)
