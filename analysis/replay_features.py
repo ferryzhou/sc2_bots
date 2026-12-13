@@ -1,8 +1,9 @@
 """Result-blind, race-agnostic, symmetric SC2 replay feature & flag extractor.
 
-Extracts per-player macro, army, fight-trade, and leak-flag features at arbitrary
-time cutoffs strictly using events <= cutoff (zero end-of-game target leakage).
-Designed to work identically on bot replays (local / AI Arena) and human replays
+Extracts per-player macro, engine ground-truth army/economy/loss stats, 60s
+momentum trajectories, scale-invariant log-ratios, and leak-flag features at
+arbitrary time cutoffs strictly using events <= cutoff (zero end-of-game
+leakage). Works identically on bot replays (AI Arena / local) and human replays
 across all 3 races (Protoss, Terran, Zerg) and on both wins and losses.
 """
 
@@ -23,7 +24,6 @@ if _ANALYSIS_DIR not in sys.path:
 import principle_analyzer as pa  # noqa: F401  (installs sc2reader arena shim)
 import sc2reader
 from loss_analysis import (
-    COST,
     ROBO_UNITS,
     STARGATE_UNITS,
     TH_NAMES,
@@ -45,14 +45,21 @@ TECH_PROD_BUILDINGS: dict[str, set[str]] = {
     "Starport": {"VikingFighter", "Medivac", "Liberator", "Banshee", "Raven", "Battlecruiser"},
 }
 
-FEATURE_KEYS = [
+# Per-player scalar features (strictly computed from events <= cutoff).
+PLAYER_FEATURE_KEYS = [
     "workers",
     "bases",
+    "food_used",
     "income",
     "mined",
     "bank",
     "avg_bank",
     "sq",
+    "active_army",
+    "in_prog_army",
+    "in_prog_eco",
+    "eco_val",
+    "net_worth",
     "army_val",
     "army_made",
     "army_share",
@@ -62,10 +69,38 @@ FEATURE_KEYS = [
     "supply_overbuild_frac",
     "workers_lost",
     "army_lost",
+    "res_lost",
+    "res_killed",
+    "lost_eco",
+    "killed_eco",
+    "lost_tech",
     "trade_eff",
+    "total_trade_eff",
+    "eco_trade_eff",
+    "delta_army_60s",
+    "delta_workers_60s",
+    "delta_supply_60s",
+    "delta_income_60s",
+    "recent_lost_60s",
+    "recent_trade_60s",
     "prod_idle_sec",
     "third_base_delay",
 ]
+
+# Scale-invariant, exact-antisymmetric P1 vs P2 log-ratio features.
+RATIO_FEATURE_KEYS = [
+    "log_active_army_ratio",
+    "log_total_army_ratio",
+    "log_supply_ratio",
+    "log_workers_ratio",
+    "log_income_ratio",
+    "log_net_worth_ratio",
+    "log_mined_ratio",
+    "log_res_lost_ratio",
+    "log_eco_lost_ratio",
+]
+
+FEATURE_KEYS = PLAYER_FEATURE_KEYS + RATIO_FEATURE_KEYS
 
 FLAG_KEYS = [
     "SUPPLY_BLOCK",
@@ -99,7 +134,8 @@ def load_replay_events(path: str | Path) -> dict[str, Any] | None:
 
     Works on both human replays (populated `r.players`) and headless bot replays
     (AI Arena / versus.py, where `r.players` is often empty but tracker events
-    contain full pid 1 & 2 timelines). Returns None if unparseable or <90s.
+    contain full pid 1 & 2 timelines). Tracks UnitTypeChangeEvent for morphs
+    (Baneling, Ravager, Lurker, BroodLord, Archon, etc.).
     """
     try:
         r = sc2reader.load_replay(str(path), load_level=3)
@@ -133,6 +169,11 @@ def load_replay_events(path: str | Path) -> dict[str, Any] | None:
             if owner and name:
                 units.setdefault(e.unit_id, [owner, name, e.second, None])
                 born_by_pid[owner].append((e.second, name))
+        elif ename == "UnitTypeChangeEvent":
+            if e.unit_id in units:
+                new_name = getattr(e, "unit_type_name", None)
+                if new_name and not new_name.endswith("Cocoon") and not new_name.endswith("Burrowed"):
+                    units[e.unit_id][1] = new_name
         elif ename == "UnitDiedEvent":
             if e.unit_id in units:
                 units[e.unit_id][3] = e.second
@@ -227,6 +268,10 @@ def _prod_idle_seconds(
     return total_idle
 
 
+def _sum_fields(stats: dict[int, list[Any]], pid: int, t: int, f1: str, f2: str) -> float:
+    return float(stat_at(stats, pid, t, f1, 0) + stat_at(stats, pid, t, f2, 0))
+
+
 def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> dict[str, float]:
     """Compute strictly result-blind features for `pid` using ONLY events <= `cutoff`."""
     enemy = 2 if pid == 1 else 1
@@ -238,17 +283,48 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
 
     workers = float(stat_at(stats, pid, cutoff, "workers_active_count", 0))
     bases = float(bases_at(units, pid, cutoff))
-    m_rate = float(stat_at(stats, pid, cutoff, "minerals_collection_rate", 0))
-    g_rate = float(stat_at(stats, pid, cutoff, "vespene_collection_rate", 0))
-    income = m_rate + g_rate
+    food_used = float(stat_at(stats, pid, cutoff, "food_used", 0))
+    income = _sum_fields(stats, pid, cutoff, "minerals_collection_rate", "vespene_collection_rate")
 
     m_coll, g_coll = collected_by(stats, pid, cutoff)
     mined = float(m_coll + g_coll)
+    bank = _sum_fields(stats, pid, cutoff, "minerals_current", "vespene_current")
 
-    bank = float(
-        stat_at(stats, pid, cutoff, "minerals_current", 0)
-        + stat_at(stats, pid, cutoff, "vespene_current", 0)
+    # Engine ground-truth army, economy, tech, in-progress, and kill/loss totals.
+    active_army = _sum_fields(stats, pid, cutoff, "minerals_used_active_forces", "vespene_used_active_forces")
+    in_prog_army = _sum_fields(stats, pid, cutoff, "minerals_used_in_progress_army", "vespene_used_in_progress_army")
+    in_prog_eco = _sum_fields(stats, pid, cutoff, "minerals_used_in_progress_economy", "vespene_used_in_progress_economy")
+    eco_val = _sum_fields(stats, pid, cutoff, "minerals_used_current_economy", "vespene_used_current_economy")
+    tech_val = _sum_fields(stats, pid, cutoff, "minerals_used_current_technology", "vespene_used_current_technology")
+    net_worth = float(
+        stat_at(stats, pid, cutoff, "resources_used_current", 0)
+        + stat_at(stats, pid, cutoff, "resources_used_in_progress", 0)
     )
+
+    res_lost = float(stat_at(stats, pid, cutoff, "resources_lost", 0))
+    res_killed = float(stat_at(stats, pid, cutoff, "resources_killed", 0))
+    lost_eco = _sum_fields(stats, pid, cutoff, "minerals_lost_economy", "vespene_lost_economy")
+    killed_eco = _sum_fields(stats, pid, cutoff, "minerals_killed_economy", "vespene_killed_economy")
+    lost_tech = _sum_fields(stats, pid, cutoff, "minerals_lost_technology", "vespene_lost_technology")
+    total_trade_eff = math.log((res_killed + 250.0) / (res_lost + 250.0))
+    eco_trade_eff = math.log((killed_eco + 150.0) / (lost_eco + 150.0))
+
+    # 60-second momentum trajectories (state at cutoff minus state at cutoff - 60).
+    t_prev = max(0, cutoff - 60)
+    prev_army = _sum_fields(stats, pid, t_prev, "minerals_used_active_forces", "vespene_used_active_forces")
+    prev_workers = float(stat_at(stats, pid, t_prev, "workers_active_count", 0))
+    prev_supply = float(stat_at(stats, pid, t_prev, "food_used", 0))
+    prev_income = _sum_fields(stats, pid, t_prev, "minerals_collection_rate", "vespene_collection_rate")
+    prev_lost = float(stat_at(stats, pid, t_prev, "resources_lost", 0))
+    prev_killed = float(stat_at(stats, pid, t_prev, "resources_killed", 0))
+
+    delta_army_60s = active_army - prev_army
+    delta_workers_60s = workers - prev_workers
+    delta_supply_60s = food_used - prev_supply
+    delta_income_60s = income - prev_income
+    recent_lost_60s = max(0.0, res_lost - prev_lost)
+    recent_killed_60s = max(0.0, res_killed - prev_killed)
+    recent_trade_60s = math.log((recent_killed_60s + 150.0) / (recent_lost_60s + 150.0))
 
     # Pre-max samples from 90s..cutoff for bank, income, supply block & overbuild.
     samples = [e for e in stats[pid] if 90 <= e.second <= cutoff]
@@ -286,10 +362,6 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
         sum(val(n) for o, n, b, _ in units.values() if o == pid and is_army(n) and b <= cutoff)
     )
     army_share = army_made / max(1.0, mined)
-    tech_val = float(
-        stat_at(stats, pid, cutoff, "minerals_used_current_technology", 0)
-        + stat_at(stats, pid, cutoff, "vespene_used_current_technology", 0)
-    )
     upg_count = float(sum(1 for s, _ in upgrades[pid] if s <= cutoff))
 
     workers_lost = float(
@@ -306,7 +378,6 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
     prod_idle = float(_prod_idle_seconds(init_events, born_events, cutoff))
 
     exp_starts = sorted(t for t, u in init_events if u in TH_NAMES and t <= cutoff)
-    # 2nd expansion started = 3rd base (index 1 in init events, since starting TH is born, not init).
     if len(exp_starts) >= 2:
         third_base_delay = float(max(0, exp_starts[1] - 330))
     elif cutoff >= 330:
@@ -317,11 +388,17 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
     return {
         "workers": workers,
         "bases": bases,
+        "food_used": food_used,
         "income": income,
         "mined": mined,
         "bank": bank,
         "avg_bank": avg_bank,
         "sq": sq,
+        "active_army": active_army,
+        "in_prog_army": in_prog_army,
+        "in_prog_eco": in_prog_eco,
+        "eco_val": eco_val,
+        "net_worth": net_worth,
         "army_val": float(army_v),
         "army_made": army_made,
         "army_share": army_share,
@@ -331,7 +408,20 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
         "supply_overbuild_frac": supply_overbuild_frac,
         "workers_lost": workers_lost,
         "army_lost": float(our_lost),
+        "res_lost": res_lost,
+        "res_killed": res_killed,
+        "lost_eco": lost_eco,
+        "killed_eco": killed_eco,
+        "lost_tech": lost_tech,
         "trade_eff": trade_eff,
+        "total_trade_eff": total_trade_eff,
+        "eco_trade_eff": eco_trade_eff,
+        "delta_army_60s": delta_army_60s,
+        "delta_workers_60s": delta_workers_60s,
+        "delta_supply_60s": delta_supply_60s,
+        "delta_income_60s": delta_income_60s,
+        "recent_lost_60s": recent_lost_60s,
+        "recent_trade_60s": recent_trade_60s,
         "prod_idle_sec": prod_idle,
         "third_base_delay": third_base_delay,
     }
@@ -350,15 +440,24 @@ def compute_player_flags(
         flags["LOW_SQ"] = 1
     if cutoff >= 240 and own["supply_overbuild_frac"] >= 0.35:
         flags["SUPPLY_OVERBUILD"] = 1
-    if own["tech_val"] >= enemy["tech_val"] + 500.0 and own["army_val"] < enemy["army_val"]:
+    if (
+        own["food_used"] < 170.0
+        and own["tech_val"] >= enemy["tech_val"] + 500.0
+        and own["active_army"] < 0.75 * enemy["active_army"]
+    ):
         flags["TECH_SPRAWL"] = 1
-    if own["prod_idle_sec"] >= 120.0 and own["avg_bank"] >= 350.0:
+    if (
+        own["food_used"] < 170.0
+        and own["prod_idle_sec"] >= 120.0
+        and own["avg_bank"] >= 500.0
+        and own["active_army"] < enemy["active_army"]
+    ):
         flags["PROD_IDLE"] = 1
     if cutoff >= 450 and own["bases"] < 3.0 and (enemy["bases"] >= 3.0 or cutoff >= 540):
         flags["LATE_THIRD_BASE"] = 1
     if own["workers_lost"] >= 6.0 and cutoff <= 420:
         flags["EARLY_WORKER_LOSS"] = 1
-    if own["army_lost"] >= 1000.0 and own["trade_eff"] < math.log(0.70):
+    if own["res_lost"] >= 1000.0 and own["total_trade_eff"] < math.log(0.70):
         flags["POOR_TRADE"] = 1
     if enemy["workers"] >= 15.0 and own["workers"] < 0.80 * enemy["workers"]:
         flags["WORKER_DEFICIT"] = 1
@@ -366,34 +465,46 @@ def compute_player_flags(
 
 
 def execution_quality_score(snap: dict[str, float], cutoff: int) -> float:
-    """Single-player macro execution quality (0..100), completely opponent- & result-blind.
-
-    Designed for Pillar 2: should correlate with true player Elo across BOTH wins and losses.
-    """
+    """Single-player macro execution quality (0..100), completely opponent- & result-blind."""
     score = 50.0
-    # Spending quotient (typical range 50..110; pro ~85-105, weak bot ~45-65)
     score += max(-25.0, min(25.0, (snap["sq"] - 72.0) * 0.75))
-    # Supply block penalty (0..20 pts)
     score -= min(20.0, snap["supply_block_frac"] * 80.0)
-    # Idle tech production penalty (0..12 pts)
     score -= min(12.0, (snap["prod_idle_sec"] / 60.0) * 3.0)
-    # Early supply overbuild penalty (0..8 pts)
     score -= min(8.0, snap["supply_overbuild_frac"] * 12.0)
-    # Worker progression vs time-expected target (~8.5 workers/min + 12 start, capped at 72)
     expected_w = min(72.0, 12.0 + (cutoff / 60.0) * 8.5)
     w_ratio = snap["workers"] / max(1.0, expected_w)
     score += max(-15.0, min(15.0, (w_ratio - 0.85) * 35.0))
     return max(0.0, min(100.0, score))
 
 
+def _log_ratio(a: float, b: float, pad: float) -> float:
+    return math.log((max(0.0, a) + pad) / (max(0.0, b) + pad))
+
+
 def extract_pair_at(parsed: dict[str, Any], cutoff: int) -> dict[str, Any]:
-    """Extract symmetric P1/P2 snapshots, flags, quality scores, and (P1 - P2) deltas at `cutoff`."""
+    """Extract symmetric P1/P2 snapshots, flags, quality scores, and antisymmetric diffs at `cutoff`."""
     s1 = extract_player_snapshot(parsed, 1, cutoff)
     s2 = extract_player_snapshot(parsed, 2, cutoff)
     f1 = compute_player_flags(s1, s2, cutoff)
     f2 = compute_player_flags(s2, s1, cutoff)
     q1 = execution_quality_score(s1, cutoff)
     q2 = execution_quality_score(s2, cutoff)
+
+    diff = {k: s1[k] - s2[k] for k in PLAYER_FEATURE_KEYS}
+    diff["log_active_army_ratio"] = _log_ratio(s1["active_army"], s2["active_army"], 200.0)
+    diff["log_total_army_ratio"] = _log_ratio(
+        s1["active_army"] + s1["in_prog_army"],
+        s2["active_army"] + s2["in_prog_army"],
+        200.0,
+    )
+    diff["log_supply_ratio"] = _log_ratio(s1["food_used"], s2["food_used"], 10.0)
+    diff["log_workers_ratio"] = _log_ratio(s1["workers"], s2["workers"], 5.0)
+    diff["log_income_ratio"] = _log_ratio(s1["income"], s2["income"], 200.0)
+    diff["log_net_worth_ratio"] = _log_ratio(s1["net_worth"], s2["net_worth"], 500.0)
+    diff["log_mined_ratio"] = _log_ratio(s1["mined"], s2["mined"], 500.0)
+    diff["log_res_lost_ratio"] = _log_ratio(s1["res_lost"], s2["res_lost"], 200.0)
+    diff["log_eco_lost_ratio"] = _log_ratio(s1["lost_eco"], s2["lost_eco"], 150.0)
+
     return {
         "cutoff": cutoff,
         "p1": s1,
@@ -402,6 +513,6 @@ def extract_pair_at(parsed: dict[str, Any], cutoff: int) -> dict[str, Any]:
         "f2": f2,
         "q1": q1,
         "q2": q2,
-        "diff": {k: s1[k] - s2[k] for k in FEATURE_KEYS},
+        "diff": diff,
         "flag_diff": {k: float(f1[k] - f2[k]) for k in FLAG_KEYS},
     }
