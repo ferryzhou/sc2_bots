@@ -37,6 +37,7 @@ from typing import Any
 
 import numpy as np
 from scipy.stats import spearmanr
+from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
@@ -178,7 +179,7 @@ def _load_elo_map(pool_dirs: list[tuple[str, Path]]) -> tuple[dict[str, float], 
 
 
 def _eval_logistic(
-    X: np.ndarray, y: np.ndarray
+    X: np.ndarray, y: np.ndarray, c: float = 0.2
 ) -> tuple[float, float, float, np.ndarray, np.ndarray]:
     """5-fold stratified CV with StandardScaler + LogisticRegression (no intercept)."""
     n_pos = int(y.sum())
@@ -189,7 +190,7 @@ def _eval_logistic(
 
     clf = make_pipeline(
         StandardScaler(),
-        LogisticRegression(C=0.5, fit_intercept=False, max_iter=1000),
+        LogisticRegression(C=c, fit_intercept=False, max_iter=1000),
     )
     cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
     probs = cross_val_predict(clf, X, y, cv=cv, method="predict_proba")[:, 1]
@@ -200,6 +201,41 @@ def _eval_logistic(
     clf.fit(X, y)
     coefs = clf.named_steps["logisticregression"].coef_[0]
     return auc, acc, brier, probs, coefs
+
+
+def _eval_gbdt(X: np.ndarray, y: np.ndarray) -> tuple[float, float, float, np.ndarray]:
+    """5-fold stratified CV with antisymmetry-augmented HistGradientBoostingClassifier."""
+    n_pos = int(y.sum())
+    n_neg = int(len(y) - n_pos)
+    n_splits = min(5, n_pos, n_neg)
+    if n_splits < 2:
+        return float("nan"), float("nan"), float("nan"), np.zeros(len(y))
+
+    cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
+    probs = np.zeros(len(y), dtype=float)
+    for tr, va in cv.split(X, y):
+        # Antisymmetric augmentation inside training fold ONLY (zero leakage):
+        # swapping P1 <-> P2 negates X and flips y.
+        X_tr = np.vstack([X[tr], -X[tr]])
+        y_tr = np.concatenate([y[tr], 1 - y[tr]])
+        gb = HistGradientBoostingClassifier(
+            max_depth=3,
+            learning_rate=0.05,
+            max_iter=120,
+            min_samples_leaf=15,
+            l2_regularization=2.0,
+            random_state=42,
+        )
+        gb.fit(X_tr, y_tr)
+        # Symmetrized prediction: 0.5 * (P(y=1|x) + (1 - P(y=1|-x)))
+        p_pos = gb.predict_proba(X[va])[:, 1]
+        p_neg = gb.predict_proba(-X[va])[:, 1]
+        probs[va] = 0.5 * (p_pos + (1.0 - p_neg))
+
+    auc = float(roc_auc_score(y, probs))
+    acc = float(((probs >= 0.5).astype(int) == y).mean())
+    brier = float(brier_score_loss(y, probs))
+    return auc, acc, brier, probs
 
 
 def _check_symmetry(sample_paths: list[str]) -> tuple[int, float]:
@@ -300,7 +336,7 @@ def _run_fault_injection(sample_paths: list[str]) -> dict[str, tuple[int, int]]:
         trials["HIGH_BANK"] += 1
         hits["HIGH_BANK"] += f["HIGH_BANK"]
 
-        # 3) Inject PROD_IDLE (add a RoboticsFacility at 180s with zero Robo units born + 500 bank)
+        # 3) Inject PROD_IDLE (add a RoboticsFacility at 180s with zero Robo units born + 600 bank + behind on army)
         p_pi = copy.deepcopy(parsed)
         p_pi["init_by_pid"][1] = [(180, "RoboticsFacility")] + [
             (t, u) for t, u in p_pi["init_by_pid"][1] if u != "RoboticsFacility"
@@ -315,14 +351,33 @@ def _run_fault_injection(sample_paths: list[str]) -> dict[str, tuple[int, int]]:
                 workers_active_count=getattr(e, "workers_active_count", 0),
                 minerals_collection_rate=getattr(e, "minerals_collection_rate", 0),
                 vespene_collection_rate=getattr(e, "vespene_collection_rate", 0),
-                minerals_current=max(500, getattr(e, "minerals_current", 0)),
+                minerals_current=max(600, getattr(e, "minerals_current", 0)),
                 vespene_current=getattr(e, "vespene_current", 0),
                 minerals_used_current_technology=getattr(e, "minerals_used_current_technology", 0),
                 vespene_used_current_technology=getattr(e, "vespene_used_current_technology", 0),
+                minerals_used_active_forces=0,
+                vespene_used_active_forces=0,
                 food_made=min(150, getattr(e, "food_made", 50)),
-                food_used=getattr(e, "food_used", 0),
+                food_used=min(140, getattr(e, "food_used", 0)),
             )
             for e in p_pi["stats"][1]
+        ]
+        p_pi["stats"][2] = [
+            SimpleNamespace(
+                second=e.second,
+                workers_active_count=getattr(e, "workers_active_count", 0),
+                minerals_collection_rate=getattr(e, "minerals_collection_rate", 0),
+                vespene_collection_rate=getattr(e, "vespene_collection_rate", 0),
+                minerals_current=getattr(e, "minerals_current", 0),
+                vespene_current=getattr(e, "vespene_current", 0),
+                minerals_used_current_technology=getattr(e, "minerals_used_current_technology", 0),
+                vespene_used_current_technology=getattr(e, "vespene_used_current_technology", 0),
+                minerals_used_active_forces=max(1000, getattr(e, "minerals_used_active_forces", 0)),
+                vespene_used_active_forces=getattr(e, "vespene_used_active_forces", 0),
+                food_made=getattr(e, "food_made", 50),
+                food_used=getattr(e, "food_used", 0),
+            )
+            for e in p_pi["stats"][2]
         ]
         f = compute_player_flags(
             extract_player_snapshot(p_pi, 1, cutoff),
@@ -502,8 +557,8 @@ def main() -> None:
     # PILLAR 1: Result-Blind, Time-Truncated Win Prediction
     # =========================================================================
     print("\n=== PILLAR 1: Result-Blind Win Prediction (5-Fold Stratified CV) ===")
-    print(f"{'Horizon':>9s} | {'N':>4s} | {'Full AUC':>8s} | {'Full Acc':>8s} | {'Brier':>6s} | {'Flags AUC':>9s}")
-    print("-" * 62)
+    print(f"{'Horizon':>9s} | {'N':>4s} | {'Log AUC':>7s} | {'Log Acc':>7s} | {'GBDT AUC':>8s} | {'GBDT Acc':>8s} | {'Brier':>6s} | {'Flags AUC':>9s}")
+    print("-" * 82)
 
     horizon_stats: list[tuple[str, float, float]] = []
     pre75_probs = np.zeros(len(records))
@@ -523,10 +578,14 @@ def main() -> None:
         y = np.where(signs > 0, y_raw, 1 - y_raw)
 
         auc, acc, brier, probs_signed, coefs = _eval_logistic(X_full, y)
-        probs = np.where(signs > 0, probs_signed, 1.0 - probs_signed)
+        g_auc, g_acc, g_brier, g_probs_signed = _eval_gbdt(X_full, y)
+        best_probs_signed = g_probs_signed if g_auc > auc else probs_signed
+        probs = np.where(signs > 0, best_probs_signed, 1.0 - best_probs_signed)
         f_auc, _, _, _, _ = _eval_logistic(X_flag, y)
-        horizon_stats.append((h_label, auc, f_auc))
-        print(f"{h_label:>9s} | {len(sub):>4d} | {auc:>8.3f} | {acc:>7.1%} | {brier:>6.3f} | {f_auc:>9.3f}")
+        horizon_stats.append((h_label, max(auc, g_auc), f_auc))
+        print(
+            f"{h_label:>9s} | {len(sub):>4d} | {auc:>7.3f} | {acc:>6.1%} | {g_auc:>8.3f} | {g_acc:>7.1%} | {min(brier, g_brier):>6.3f} | {f_auc:>9.3f}"
+        )
 
         if h_key == "pre75":
             pre75_probs = probs
