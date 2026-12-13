@@ -232,6 +232,7 @@ def main() -> None:
     ]
     print(f"\nBy race: {' | '.join(race_parts)}")
     print(f"Summary: Baseline {base_w}W vs Candidate {cand_w}W | +{improvements} flips, {regressions} regressions")
+    _print_macro_health_diff(base, cand, opp_list)
     if loss_replays:
         print("\nCandidate loss replays (run analysis/loss_analysis.py):")
         for rp in loss_replays:
@@ -239,6 +240,58 @@ def main() -> None:
     if regressions > 0 or cand_w < base_w:
         sys.exit("GATE FAIL: DO NOT UPLOAD (regressions or fewer wins than live baseline).")
     print("GATE PASS: Safe to upload to AI Arena.")
+
+
+def _summarize_replays_v3(rows: dict[str, dict], opp_list: list[str]) -> dict[str, float | int | dict]:
+    """Run result-blind v3 analyzer across all decisive replays (wins AND losses)."""
+    analysis_dir = str(REPO_ROOT / "analysis")
+    if analysis_dir not in sys.path:
+        sys.path.insert(0, analysis_dir)
+    try:
+        from win_prob_model import analyze_replay_trajectory
+    except Exception:
+        return {}
+
+    win_probs: list[float] = []
+    sqs: list[float] = []
+    workers: list[float] = []
+    flag_counts: Counter[str] = Counter()
+    for opp in opp_list:
+        row = rows.get(opp) or {}
+        rp = row.get("replay")
+        if not rp or not Path(rp).is_file():
+            continue
+        traj = analyze_replay_trajectory(rp, our_pid=1, step=120)
+        if not traj:
+            continue
+        win_probs.append(traj["pre75_win_prob"])
+        snap = traj["pre75_snap"]
+        sqs.append(snap["sq"])
+        workers.append(snap["workers"])
+        for f in traj["pre75_flags"]:
+            flag_counts[f] += 1
+    if not win_probs:
+        return {}
+    return {
+        "n": len(win_probs),
+        "avg_win_prob": sum(win_probs) / len(win_probs),
+        "avg_sq": sum(sqs) / len(sqs),
+        "avg_workers": sum(workers) / len(workers),
+        "flags": dict(flag_counts),
+    }
+
+
+def _print_macro_health_diff(base: dict[str, dict], cand: dict[str, dict], opp_list: list[str]) -> None:
+    bs = _summarize_replays_v3(base, opp_list)
+    cs = _summarize_replays_v3(cand, opp_list)
+    if not bs or not cs:
+        return
+    print("\nMacro-health check @ pre-75% (all games, including wins):")
+    print(f"  Avg win-prob: {bs['avg_win_prob']:.1%} -> {cs['avg_win_prob']:.1%} ({cs['avg_win_prob'] - bs['avg_win_prob']:+.1%})")
+    print(f"  Avg SQ:       {bs['avg_sq']:.1f} -> {cs['avg_sq']:.1f} ({cs['avg_sq'] - bs['avg_sq']:+.1f})")
+    print(f"  Avg workers:  {bs['avg_workers']:.1f} -> {cs['avg_workers']:.1f} ({cs['avg_workers'] - bs['avg_workers']:+.1f})")
+    print(f"  Baseline flags:  {bs['flags'] or 'none'}")
+    print(f"  Candidate flags: {cs['flags'] or 'none'}")
 
 
 if __name__ == "__main__":
