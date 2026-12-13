@@ -300,6 +300,9 @@ def main():
         tot_lost, tot_killed, ft1, ft2, fa1, fa2, eco_behind, behind_since, forensics,
     )
 
+    # 6b) v3 result-blind win-probability curve, turning points, and calibrated flags (works on wins & losses)
+    _print_v3_win_prob_section(path, ours)
+
     # 7) optional 6-panel metrics dashboard plot
     if args.plot is not None:
         out_png = (
@@ -313,6 +316,28 @@ def main():
 ROBO_UNITS = {"Immortal", "Colossus", "Observer", "WarpPrism", "Disruptor"}
 STARGATE_UNITS = {"Oracle", "Phoenix", "VoidRay", "Tempest", "Carrier", "Mothership"}
 TH_NAMES = {"Nexus", "CommandCenter", "OrbitalCommand", "PlanetaryFortress", "Hatchery", "Lair", "Hive"}
+
+
+def _print_v3_win_prob_section(path: str, ours: int) -> None:
+    """Print result-blind v3 win-probability curve, turning points, and calibrated leak flags."""
+    try:
+        from win_prob_model import analyze_replay_trajectory
+    except Exception:
+        return
+    traj = analyze_replay_trajectory(path, our_pid=ours, step=60)
+    if not traj:
+        return
+    print("\n--- v3 win-probability curve & calibrated flags (result-blind; works on wins & losses) ---")
+    print(f"  pre-75% ({mmss(traj['pre75_t'])}): win_prob={traj['pre75_win_prob']:.1%} | "
+          f"calibrated flags={traj['pre75_flags'] or ['NONE']}")
+    wd = traj["worst_drop"]
+    bg = traj["best_gain"]
+    if wd["t"] > 0:
+        print(f"  biggest win% drop: {wd['from_p']:.1%} -> {wd['to_p']:.1%} ({wd['delta']:+.1%}) at {mmss(wd['t'])}")
+    if bg["t"] > 0:
+        print(f"  biggest win% gain: {bg['from_p']:.1%} -> {bg['to_p']:.1%} ({bg['delta']:+.1%}) at {mmss(bg['t'])}")
+    curve = "  ".join(f"{mmss(pt['t'])}:{pt['win_prob']:.0%}" for pt in traj["timeline"])
+    print(f"  curve: {curve}")
 
 
 def _print_macro_forensics(r, units, stats, ours, theirs, length, eco_behind, behind_since):
