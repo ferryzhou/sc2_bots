@@ -918,4 +918,50 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l079_l080_l081_sprint11_fleetbeacon_priority_1base_sg_and_late_scout"
     status: codified
 
+  - id: L082
+    date: "2026-12-12"
+    source: "Online 34-Loss Audit (ElenaP x2: 11,725 army lost vs 1,950 into 15 Photon Cannons + 5 Shield Batteries)"
+    layer: combat
+    symptom: "Army suicided into heavily fortified static defense chokes (Cannons/Batteries/Bunkers/PF/Spines)."
+    root_cause: "battle_eval.py had no static defense values and combat.py only counted enemy_units, ignoring enemy_structures."
+    safeguards:
+      - "archon/bot/battle_eval.py (add PhotonCannon, ShieldBattery, Bunker, PlanetaryFortress, SpineCrawler, SporeCrawler, MissileTurret)"
+      - "archon/bot/combat.py (include nearby ready enemy defensive structures in local_enemies passed to estimate_battle)"
+      - "archon/tests/test_five_pillars.py::test_l082_l083_l084_l085_sprint12_systematic_online_fixes"
+    status: codified
+
+  - id: L083
+    date: "2026-12-12"
+    source: "Online 34-Loss Audit (Creepy_strategies 7m zero-CyberCore deadlock; Sprint 11 MicroMachine DEFEND FleetBeacon starve)"
+    layer: macro
+    symptom: "Zero CyberCore for 7m after early disruption (max_min_gap=75), and FleetBeacon pre-Tier-1 reserve starved DEFEND."
+    root_cause: "need_cyber did not reserve unconditionally and need_fb_priority fired during Posture.DEFEND."
+    safeguards:
+      - "archon/bot/allocator.py (unconditional need_cyber max_min_gap=150; gate need_fb_priority on non-DEFEND & >=14 army or >=450m)"
+      - "archon/tests/test_five_pillars.py::test_l082_l083_l084_l085_sprint12_systematic_online_fixes"
+    status: codified
+
+  - id: L084
+    date: "2026-12-12"
+    source: "Online 34-Loss Audit (PvP 23.5% vs Colossi; PvZ 14.3% vs 14 Mutalisks & 6-8 Hatch Ling/Hydra)"
+    layer: strategy
+    symptom: "PvP locked out RoboticsBay until 4 bases/600g, Copycat's 14 Mutalisks faced 0 Stargates, and HTs never researched/cast Storm."
+    root_cause: "pvp_templar_committed blocked RoboBay on 3 bases, light_air>=0.25 didn't unlock 2 Stargates, and PSISTORMTECH was never queued."
+    safeguards:
+      - "archon/bot/strategy.py (unlock PvP RoboBay at 3+ bases, 2 Stargates on light_air>=0.25, queue PSISTORMTECH)"
+      - "archon/bot/macro.py::_morph_archons (keep up to 2 charged HTs un-merged when PSISTORMTECH is researched)"
+      - "archon/tests/test_five_pillars.py::test_l082_l083_l084_l085_sprint12_systematic_online_fixes"
+    status: codified
+
+  - id: L085
+    date: "2026-12-12"
+    source: "Online 34-Loss Audit (teancum x2 proxy Zealots, StandT 15 Marauders, Mulebot 25 Marines+Bunker)"
+    layer: intel
+    symptom: "Greedy Natural+Robo died to 1-2 base rushes because no early scout read enemy expansion/production."
+    root_cause: "ScoutController only dispatched Observers (>=180s), with zero early Probe scouting."
+    safeguards:
+      - "archon/bot/scout.py::_step_early_probe_scout (budgeted 1-Probe scout at 50s-155s to enemy Natural & Main)"
+    status: codified
+
+
 

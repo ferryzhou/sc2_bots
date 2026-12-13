@@ -71,14 +71,22 @@ UNIT_VALUE_BY_NAME: dict[str, tuple[int, int]] = {
     "swarmhostmp": (100, 75),
     "viper": (100, 200),
     "locustmp": (30, 0),
+    # Static Defense (L082: prevent suiciding into 15-Cannon / Bunker / PF / Spine fortresses)
+    "photoncannon": (150, 0),
+    "shieldbattery": (100, 50),
+    "bunker": (250, 0),
+    "planetaryfortress": (400, 150),
+    "spinecrawler": (150, 0),
+    "sporecrawler": (75, 0),
+    "missileturret": (100, 0),
 }
 
 _LIGHT_GROUND = {"marine", "zergling", "baneling", "hydralisk", "zealot", "adept", "reaper", "hellion", "hellbat", "locustmp"}
-_ARMORED_GROUND = {"marauder", "roach", "ravager", "stalker", "immortal", "siegetank", "siegetanksieged", "thor", "ultralisk", "lurker", "lurkermp", "lurkermpburrowed"}
+_ARMORED_GROUND = {"marauder", "roach", "ravager", "stalker", "immortal", "siegetank", "siegetanksieged", "thor", "ultralisk", "lurker", "lurkermp", "lurkermpburrowed", "photoncannon", "bunker", "planetaryfortress", "spinecrawler"}
 _LIGHT_AIR = {"banshee", "mutalisk", "phoenix", "oracle", "interceptor"}
 _ARMORED_AIR = {"voidray", "corruptor", "battlecruiser", "carrier", "tempest", "broodlord", "vikingfighter", "liberator", "liberatorag"}
-_ANTI_AIR = {"stalker", "archon", "phoenix", "voidray", "tempest", "carrier", "marine", "vikingfighter", "thor", "cyclone", "hydralisk", "queen", "mutalisk", "corruptor"}
-_SPLASH_VS_LIGHT = {"colossus", "archon", "baneling", "siegetank", "siegetanksieged", "hellbat", "hellion", "lurker", "lurkermp"}
+_ANTI_AIR = {"stalker", "archon", "phoenix", "voidray", "tempest", "carrier", "marine", "vikingfighter", "thor", "cyclone", "hydralisk", "queen", "mutalisk", "corruptor", "photoncannon", "bunker", "sporecrawler", "missileturret"}
+_SPLASH_VS_LIGHT = {"colossus", "archon", "baneling", "siegetank", "siegetanksieged", "hellbat", "hellion", "lurker", "lurkermp", "planetaryfortress"}
 _ANTI_ARMOR = {"immortal", "marauder", "voidray", "siegetank", "siegetanksieged", "stalker", "tempest"}
 
 

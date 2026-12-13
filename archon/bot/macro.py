@@ -339,11 +339,20 @@ class MacroExecutor:
         )
 
     def _morph_archons(self, bot) -> None:
+        from sc2.ids.upgrade_id import UpgradeId
+
         hts = [
             u
             for u in bot.units(UnitID.HIGHTEMPLAR).ready
             if not u.is_using_ability({AbilityId.MORPH_ARCHON, AbilityId.ARCHON_WARP_TARGET})
         ]
+        # L084: When Psionic Storm is researched, keep up to 2 charged HTs (energy>=50) for Storm
+        # and merge drained/excess HTs into Archons.
+        if bot.already_pending_upgrade(UpgradeId.PSISTORMTECH) >= 1.0:
+            hts.sort(key=lambda u: getattr(u, "energy", 0.0))
+            charged = [u for u in hts if getattr(u, "energy", 0.0) >= 50.0]
+            keep_tags = {u.tag for u in charged[-2:]}
+            hts = [u for u in hts if u.tag not in keep_tags]
         if len(hts) < 2:
             return
         pair_count = (len(hts) // 2) * 2

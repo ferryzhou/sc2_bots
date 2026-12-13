@@ -360,14 +360,15 @@ def _allocate_tier0_essentials(
             budget.reserve(om, og)
             idle_robos -= 1
 
-    # Urgent CyberCore rebuild (L027: during active rush with 0 units & idle Gate, build Zealot #1 first)
+    # Urgent CyberCore rebuild (L027/L083: reserve unconditionally once Gate is ready so Probes/Zealots
+    # can never starve CyberCore for minutes after early disruption)
     need_cyber = (
         (not state.has_cyber)
         and state.has_ready_gate
         and not (plan.freeze_gas_and_tech and total_army == 0 and state.idle_gates > 0)
     )
     allow_cyber_rebuild, _ = _budget_building(
-        need_cyber, 150, 0, budget, allow_reserve=True, max_min_gap=75, max_gas_gap=0
+        need_cyber, 150, 0, budget, allow_reserve=True, max_min_gap=150, max_gas_gap=0
     )
 
     allow_expand = False
@@ -523,15 +524,16 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         state, plan, total_army, budget
     )
 
-    # L079: Reserve FleetBeacon (300m/200g) BEFORE Tier-1 VoidRay/Immortal spending once we have
-    # >=1 Stargate and >=8 standing units, so 17 VoidRays cannot starve FleetBeacon for 15 minutes
-    # while Terran amasses 20 Siege Tanks + 6 Battlecruisers.
+    # L079/L083: Reserve FleetBeacon (300m/200g) BEFORE Tier-1 VoidRay/Immortal spending once we have
+    # >=1 Stargate, are not actively under DEFEND siege, and have >=14 standing units (or >=450m banked),
+    # so mid-game defense never starves while late-game Tempests unlock promptly once stabilized.
     need_fb_priority = (
         (not natural_reserved)
         and plan.want_fleet_beacon
         and UnitID.FLEETBEACON not in state.ready_tech
         and state.total_stargates >= 1
-        and total_army >= 8
+        and plan.posture != Posture.DEFEND
+        and (total_army >= 14 or state.minerals >= 450)
     )
     if need_fb_priority:
         if budget.can_afford(300, 200):

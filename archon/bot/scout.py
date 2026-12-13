@@ -74,9 +74,70 @@ class ScoutController:
         self._lost_scout_until: float = 0.0
         self._waypoint_idx: int = 0
         self._assigned_obs_tag: int | None = None
+        self._probe_scout_tag: int | None = None
+        self._probe_scout_done: bool = False
+        self._probe_visited_nat: bool = False
         self.scout_visits: int = 0
 
+    def _step_early_probe_scout(self, bot, intel: EnemyRead) -> None:
+        """L085: Send 1 Probe at 0:50-2:30 (after Gate #1 starts) to enemy Natural & Main, then return."""
+        if self._probe_scout_done:
+            return
+        t = float(getattr(bot, "time", 0.0))
+        if t < 50.0:
+            return
+        if t > 155.0 or intel.home_threat_value > 0.0:
+            self._probe_scout_done = True
+            self._probe_scout_tag = None
+            return
+        enemy_starts = getattr(bot, "enemy_start_locations", None)
+        if not enemy_starts:
+            return
+        workers = list(getattr(bot, "workers", []))
+        if len(workers) < 16:
+            return
+        if self._probe_scout_tag is None:
+            gates = bot.structures({UnitID.GATEWAY, UnitID.WARPGATE})
+            if not gates and not bot.already_pending(UnitID.GATEWAY):
+                return
+            probe = min(workers, key=lambda w: w.distance_to(enemy_starts[0]))
+            self._probe_scout_tag = probe.tag
+        else:
+            probe = next((w for w in workers if w.tag == self._probe_scout_tag), None)
+            if probe is None:
+                self._probe_scout_done = True
+                self._probe_scout_tag = None
+                return
+
+        # Pull back if wounded so we don't donate the scout Probe needlessly
+        if probe.shield_percentage < 0.25 or probe.health_percentage < 0.80:
+            probe.move(bot.start_location)
+            self._probe_scout_done = True
+            self._probe_scout_tag = None
+            return
+
+        main = enemy_starts[0]
+        exps = list(getattr(bot, "expansion_locations_list", []))
+        ordered = sorted(exps, key=lambda p: p.distance_to(main)) if exps else [main]
+        nat = ordered[1] if len(ordered) > 1 else main
+
+        if not self._probe_visited_nat:
+            if probe.distance_to(nat) <= 7.0:
+                self._probe_visited_nat = True
+                probe.move(main)
+            else:
+                probe.move(nat)
+        else:
+            if probe.distance_to(main) <= 9.0:
+                probe.move(bot.start_location)
+                self._probe_scout_done = True
+                self._probe_scout_tag = None
+                self.scout_visits += 1
+            else:
+                probe.move(main)
+
     def step(self, bot, intel: EnemyRead, assessment: OpponentAssessment) -> None:
+        self._step_early_probe_scout(bot, intel)
         observers = list(bot.units(UnitID.OBSERVER).ready)
         # Detect if our active scout Observer was killed -> pause scouting for loss_cooldown_s
         if self._assigned_obs_tag is not None and not any(o.tag == self._assigned_obs_tag for o in observers):
