@@ -47,6 +47,7 @@ FEATURE_PILLARS: dict[str, str] = {
     "delta_income_60s": "Economy & Bases",
     "log_workers_ratio": "Economy & Bases",
     "log_income_ratio": "Economy & Bases",
+    "log_eco_val_ratio": "Economy & Bases",
     "log_mined_ratio": "Economy & Bases",
     # 2) Macro & Production Hygiene
     "bank": "Macro & Production",
@@ -58,30 +59,41 @@ FEATURE_PILLARS: dict[str, str] = {
     "supply_overbuild_frac": "Macro & Production",
     "prod_idle_sec": "Macro & Production",
     "food_used": "Macro & Production",
+    "food_made": "Macro & Production",
+    "retention_ratio": "Macro & Production",
     "log_supply_ratio": "Macro & Production",
+    "log_food_made_ratio": "Macro & Production",
     "log_prod_ratio": "Macro & Production",
     # 3) Army Strength & Net Worth
     "active_army": "Army Strength",
     "army_val": "Army Strength",
     "army_made": "Army Strength",
     "army_share": "Army Strength",
+    "army_supply": "Army Strength",
     "army_supply_frac": "Army Strength",
     "net_worth": "Army Strength",
+    "total_wealth": "Army Strength",
     "delta_army_60s": "Army Strength",
     "delta_army_120s": "Army Strength",
     "delta_net_worth_60s": "Army Strength",
+    "delta_net_worth_120s": "Army Strength",
+    "delta_log_net_worth_120s": "Army Strength",
     "delta_supply_60s": "Army Strength",
     "log_active_army_ratio": "Army Strength",
     "log_total_army_ratio": "Army Strength",
+    "log_army_supply_ratio": "Army Strength",
     "log_net_worth_ratio": "Army Strength",
+    "log_total_wealth_ratio": "Army Strength",
     # 4) Combat & Fight Trades
     "army_lost": "Combat & Trades",
     "res_lost": "Combat & Trades",
     "res_killed": "Combat & Trades",
     "trade_eff": "Combat & Trades",
+    "army_trade_eng": "Combat & Trades",
     "total_trade_eff": "Combat & Trades",
     "recent_lost_60s": "Combat & Trades",
     "recent_trade_60s": "Combat & Trades",
+    "recent_army_trade_60s": "Combat & Trades",
     "log_res_lost_ratio": "Combat & Trades",
     # 5) Harass & Base Damage
     "workers_lost": "Harass & Base Damage",
@@ -90,6 +102,7 @@ FEATURE_PILLARS: dict[str, str] = {
     "killed_eco": "Harass & Base Damage",
     "lost_tech": "Harass & Base Damage",
     "eco_trade_eff": "Harass & Base Damage",
+    "recent_eco_trade_60s": "Harass & Base Damage",
     "log_eco_lost_ratio": "Harass & Base Damage",
     # 6) Tech, Composition & Upgrades
     "tech_val": "Tech & Composition",
@@ -108,9 +121,10 @@ FEATURE_PILLARS: dict[str, str] = {
     "frontline_pos_all": "Map Control & Positioning",
     "proxy_closeness": "Map Control & Positioning",
     "exp_spread": "Map Control & Positioning",
-    # v4 peak-to-current drawdowns
+    # v4/v5 peak-to-current drawdowns
     "army_drawdown": "Army Strength",
     "supply_drawdown": "Army Strength",
+    "net_worth_drawdown": "Army Strength",
     "worker_drawdown": "Economy & Bases",
     "income_drawdown": "Economy & Bases",
     # Race baseline offset (excluded from blame/credit)
@@ -551,7 +565,7 @@ def predict_win_prob(
             p_pos = float(model.predict_proba(x_pos)[0, 1])
             p_neg = float(model.predict_proba(x_neg)[0, 1])
             p_gbdt = 0.5 * (p_pos + (1.0 - p_neg))
-            return 0.5 * (p_log + p_gbdt)
+            return 0.30 * p_log + 0.70 * p_gbdt
         except Exception:
             pass
     return p_log
@@ -703,26 +717,26 @@ def train_and_save(
     scales = np.where(scales < 1e-9, 1.0, scales)
     X_scaled = X / scales
 
-    clf = LogisticRegression(C=0.15, fit_intercept=False, max_iter=1000)
+    clf = LogisticRegression(C=0.03, fit_intercept=False, max_iter=1000)
     clf.fit(X_scaled, y)
     p_log = clf.predict_proba(X_scaled)[:, 1]
     log_auc = float(roc_auc_score(y, p_log))
 
     gb = HistGradientBoostingClassifier(
-        max_depth=4,
-        learning_rate=0.04,
-        max_iter=180,
-        min_samples_leaf=15,
-        l2_regularization=2.5,
+        max_depth=3,
+        learning_rate=0.03,
+        max_iter=250,
+        min_samples_leaf=20,
+        l2_regularization=4.0,
         random_state=42,
     )
     gb.fit(X_gb, y)
     p_gb = gb.predict_proba(X_gb)[:, 1]
     gb_auc = float(roc_auc_score(y, p_gb))
-    ens_auc = float(roc_auc_score(y, 0.5 * (p_log + p_gb)))
+    ens_auc = float(roc_auc_score(y, 0.30 * p_log + 0.70 * p_gb))
 
     payload = {
-        "version": "v4",
+        "version": "v5",
         "n_replays": used_replays,
         "n_snapshots": len(X_list) // 2,
         "train_auc": round(log_auc, 4),
@@ -734,7 +748,7 @@ def train_and_save(
     }
     out_path.write_text(json.dumps(payload, indent=2) + "\n")
     joblib.dump(
-        {"version": "v4", "features": FEATURE_KEYS, "context_keys": CONTEXT_KEYS, "model": gb},
+        {"version": "v5", "features": FEATURE_KEYS, "context_keys": CONTEXT_KEYS, "model": gb},
         gbdt_path,
         compress=3,
     )

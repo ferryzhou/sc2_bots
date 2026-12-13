@@ -188,27 +188,36 @@ def _load_elo_map(pool_dirs: list[tuple[str, Path]]) -> tuple[dict[str, float], 
 
 
 def _eval_logistic(
-    X: np.ndarray, y: np.ndarray, c: float = 0.2
+    X: np.ndarray, y: np.ndarray, c: float = 0.02
 ) -> tuple[float, float, float, np.ndarray, np.ndarray]:
-    """5-fold stratified CV with StandardScaler + LogisticRegression (no intercept)."""
+    """5-fold stratified CV with exact-antisymmetric StandardScaler + LogisticRegression."""
     n_pos = int(y.sum())
     n_neg = int(len(y) - n_pos)
     n_splits = min(5, n_pos, n_neg)
     if n_splits < 2:
         return float("nan"), float("nan"), float("nan"), np.zeros(len(y)), np.zeros(X.shape[1])
 
-    clf = make_pipeline(
-        StandardScaler(),
-        LogisticRegression(C=c, fit_intercept=False, max_iter=1000),
-    )
     cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
-    probs = cross_val_predict(clf, X, y, cv=cv, method="predict_proba")[:, 1]
+    probs = np.zeros(len(y), dtype=float)
+    for tr, va in cv.split(X, y):
+        X_tr = np.vstack([X[tr], -X[tr]])
+        y_tr = np.concatenate([y[tr], 1 - y[tr]])
+        clf = make_pipeline(
+            StandardScaler(with_mean=False),
+            LogisticRegression(C=c, fit_intercept=False, max_iter=1000),
+        )
+        clf.fit(X_tr, y_tr)
+        probs[va] = clf.predict_proba(X[va])[:, 1]
     auc = float(roc_auc_score(y, probs))
     acc = float(((probs >= 0.5).astype(int) == y).mean())
     brier = float(brier_score_loss(y, probs))
 
-    clf.fit(X, y)
-    coefs = clf.named_steps["logisticregression"].coef_[0]
+    clf_full = make_pipeline(
+        StandardScaler(with_mean=False),
+        LogisticRegression(C=c, fit_intercept=False, max_iter=1000),
+    )
+    clf_full.fit(np.vstack([X, -X]), np.concatenate([y, 1 - y]))
+    coefs = clf_full.named_steps["logisticregression"].coef_[0]
     return auc, acc, brier, probs, coefs
 
 
@@ -241,11 +250,11 @@ def _eval_gbdt(
         X_tr = np.vstack([X_tr_pos, X_tr_neg])
         y_tr = np.concatenate([y[tr], 1 - y[tr]])
         gb = HistGradientBoostingClassifier(
-            max_depth=4,
-            learning_rate=0.04,
-            max_iter=180,
-            min_samples_leaf=15,
-            l2_regularization=2.5,
+            max_depth=3,
+            learning_rate=0.03,
+            max_iter=220,
+            min_samples_leaf=20,
+            l2_regularization=4.0,
             random_state=42,
         )
         gb.fit(X_tr, y_tr)
@@ -621,7 +630,7 @@ def main() -> None:
 
         auc, acc, brier, probs_signed, coefs = _eval_logistic(X_full, y)
         g_auc, g_acc, g_brier, g_probs_signed = _eval_gbdt(X_full, y, X_ctx=X_ctx)
-        ens_signed = 0.5 * (probs_signed + g_probs_signed)
+        ens_signed = 0.30 * probs_signed + 0.70 * g_probs_signed
         e_auc = float(roc_auc_score(y, ens_signed))
         e_acc = float(((ens_signed >= 0.5).astype(int) == y).mean())
         e_brier = float(brier_score_loss(y, ens_signed))
