@@ -144,17 +144,41 @@ def cmd_collect(args: argparse.Namespace) -> int:
 
 def cmd_train(args: argparse.Namespace) -> int:
     CANDIDATE_DIR.mkdir(parents=True, exist_ok=True)
+    init_weights: Optional[Path] = None
+    pretrain_dir = Path(args.pretrain_dir) if args.pretrain_dir else (OVERMIND_DIR / "data" / "bootstrap_trajectories")
+    if pretrain_dir.is_dir() and any(pretrain_dir.glob("*.jsonl")):
+        boot_ds = load_macro_dataset(pretrain_dir)
+        if boot_ds.num_games > 0:
+            b_actor, b_v, bm = train_iql(boot_ds, epochs=max(30, args.epochs // 2), hidden=args.hidden)
+            init_weights = CANDIDATE_DIR / "macro_policy_pretrained.npz"
+            save_macro_policy(init_weights, b_actor, b_v, version=f"{args.version}_pretrain")
+            print(
+                f"Stage 1 Pretrain on {boot_ds.num_games} bootstrap games "
+                f"(train={bm.num_samples}, val={bm.val_samples}, best_ep={bm.best_epoch}): "
+                f"val_v={bm.val_v_loss:.4f} val_actor={bm.val_actor_loss:.4f}",
+                flush=True,
+            )
+
     macro_ds = load_macro_dataset(DATA_DIR)
     if macro_ds.num_games == 0:
         raise SystemExit(f"No trajectory files in {DATA_DIR} — run `collect` first.")
 
-    actor, v_net, m = train_iql(macro_ds, epochs=args.epochs, hidden=args.hidden)
+    ft_lr = 1e-3 if init_weights is not None else 3e-3
+    actor, v_net, m = train_iql(
+        macro_ds,
+        epochs=args.epochs,
+        hidden=args.hidden,
+        lr=ft_lr,
+        init_weights=init_weights,
+    )
     cand_macro = CANDIDATE_DIR / "macro_policy.npz"
     save_macro_policy(cand_macro, actor, v_net, version=args.version)
     print(
-        f"Twin-Q IQL trained on {macro_ds.num_games} games (train={m.num_samples}, val={m.val_samples}, "
-        f"best_ep={m.best_epoch}): train_v={m.v_loss:.4f} train_q={m.q_loss:.4f} "
-        f"val_v={m.val_v_loss:.4f} val_actor={m.val_actor_loss:.4f}"
+        f"Stage 2 Fine-Tune Twin-Q IQL on {macro_ds.num_games} live games "
+        f"(train={m.num_samples}, val={m.val_samples}, best_ep={m.best_epoch}): "
+        f"train_v={m.v_loss:.4f} train_q={m.q_loss:.4f} "
+        f"val_v={m.val_v_loss:.4f} val_actor={m.val_actor_loss:.4f}",
+        flush=True,
     )
 
     combat_ds = load_combat_dataset(DATA_DIR)
@@ -279,6 +303,7 @@ def main() -> int:
     p_tr.add_argument("--epochs", type=int, default=60)
     p_tr.add_argument("--hidden", type=int, default=64)
     p_tr.add_argument("--version", default="iql_v4")
+    p_tr.add_argument("--pretrain-dir", default="", help="Optional bootstrap trajectories dir for Stage 1 pretraining")
     p_tr.add_argument("--promote", action="store_true")
 
     p_sp = sub.add_parser("sprt", help="SPRT-gate candidate weights vs baseline")

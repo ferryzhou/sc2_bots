@@ -170,6 +170,7 @@ def train_iql(
     val_frac: float = 0.2,
     patience: int = 15,
     seed: int = 42,
+    init_weights: Path | None = None,
 ) -> tuple[TrainableMLP, TrainableMLP, IQLMetrics]:
     """Train Twin-Q IQL with masked AWR and game-level validation early stopping."""
     if len(dataset.actions) == 0:
@@ -187,6 +188,15 @@ def train_iql(
     q1_target.copy_from(q1, polyak=1.0)
     q2_target.copy_from(q2, polyak=1.0)
     actor = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
+
+    if init_weights is not None and Path(init_weights).is_file():
+        data = np.load(init_weights, allow_pickle=False)
+        for k in actor.params:
+            if f"actor_{k}" in data.files:
+                actor.params[k] = data[f"actor_{k}"].astype(np.float32).copy()
+        for k in v_net.params:
+            if f"value_{k}" in data.files:
+                v_net.params[k] = data[f"value_{k}"].astype(np.float32).copy()
 
     warmup_epochs = min(15, max(1, epochs // 3))
     best_score = float("inf")
