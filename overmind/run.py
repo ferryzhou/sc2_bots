@@ -64,9 +64,15 @@ def main() -> None:
     parser.add_argument("--realtime", action="store_true")
     args = parser.parse_args()
 
-    map_pool = [p.stem for p in get_maps_dir().glob("*.SC2Map") if p.is_file()]
-    if not map_pool:
+    installed = {p.stem for p in get_maps_dir().glob("*.SC2Map") if p.is_file()}
+    if not installed:
         sys.exit(f"No maps found in {get_maps_dir()} - run scripts/setup_env.sh first.")
+    pool_file = ROOT_DIR.parent / "harness" / "map_pool.txt"
+    if pool_file.is_file():
+        preferred = [m.strip() for m in pool_file.read_text().splitlines() if m.strip() in installed]
+        map_pool = preferred or sorted(installed)
+    else:
+        map_pool = sorted(installed)
     map_name = args.map or random.choice(map_pool)
 
     replay_dir = ROOT_DIR / "replays"

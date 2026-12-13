@@ -1,13 +1,41 @@
-# Minimal Zerg opening placeholder for ares-sc2 build runner compatibility.
-# High-level macro decisions are controlled by OvermindBot's Offline-RL MacroPolicy.
+# OvermindBot Zerg opening config for ares-sc2 build runner compatibility.
+# High-level macro decisions are driven by OvermindBot's Offline-RL MacroPolicy.
 
-UseData: False
+UseData: True
+BuildSelection: WinrateBased
+MinGamesWinrateBased: 3
+
+BuildChoices:
+    test_123:
+        BotName: Test
+        Cycle:
+            - HatchFirstRL
+
+    Protoss:
+        BotName: ProtossRace
+        Cycle:
+            - HatchFirstRL
+
+    Terran:
+        BotName: TerranRace
+        Cycle:
+            - HatchFirstRL
+
+    Zerg:
+        BotName: ZergRace
+        Cycle:
+            - HatchFirstRL
+
+    Random:
+        BotName: RandomRace
+        Cycle:
+            - HatchFirstRL
 
 Builds:
     HatchFirstRL:
         ConstantWorkerProductionTill: 16
         OpeningBuildOrder:
             - 13 overlord
-            - 16 expand @ 100%
+            - 16 expand
             - 17 spawningpool
             - 18 gas
