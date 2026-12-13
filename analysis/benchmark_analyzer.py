@@ -506,23 +506,25 @@ def _save_plot(
     ax.legend(fontsize=8)
     ax.grid(axis="x", alpha=0.3)
 
-    # Panel 4: Execution Quality Score vs Elo (Wins vs Losses)
+    # Panel 4: Relative Skill (Delta Elo vs Pre-75% Win Prob)
     ax = axes[1, 1]
     if elo_points:
-        w_pts = [(e, q) for e, q, won in elo_points if won]
-        l_pts = [(e, q) for e, q, won in elo_points if not won]
+        w_pts = [(de, wp * 100.0) for de, wp, won in elo_points if won]
+        l_pts = [(de, wp * 100.0) for de, wp, won in elo_points if not won]
         if w_pts:
-            ax.scatter([p[0] for p in w_pts], [p[1] for p in w_pts], alpha=0.55, s=22, label="Wins", color="#2b8a3e")
+            ax.scatter([p[0] for p in w_pts], [p[1] for p in w_pts], alpha=0.55, s=22, label="P1 Win", color="#2b8a3e")
         if l_pts:
-            ax.scatter([p[0] for p in l_pts], [p[1] for p in l_pts], alpha=0.55, s=22, label="Losses", color="#c92a2a")
-        ax.set_xlabel("Player Elo")
-        ax.set_ylabel("Execution Quality Score (0-100)")
-        ax.set_title("Pillar 2: Quality Score vs True Elo")
+            ax.scatter([p[0] for p in l_pts], [p[1] for p in l_pts], alpha=0.55, s=22, label="P1 Loss", color="#c92a2a")
+        ax.axvline(0.0, color="gray", linestyle=":", linewidth=1)
+        ax.axhline(50.0, color="gray", linestyle=":", linewidth=1)
+        ax.set_xlabel("Elo Diff (P1 - P2)")
+        ax.set_ylabel("P1 Win Prob @ pre-75% (%)")
+        ax.set_title("Pillar 2: Relative Skill (WinProb vs Delta Elo)")
         ax.legend()
         ax.grid(alpha=0.3)
     else:
         ax.text(0.5, 0.5, "No Elo labels available", ha="center", va="center")
-        ax.set_title("Pillar 2: Quality Score vs True Elo")
+        ax.set_title("Pillar 2: Relative Skill (WinProb vs Delta Elo)")
 
     plt.tight_layout()
     out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -643,32 +645,39 @@ def main() -> None:
         print(f"    {k:24s}: {w:+.3f}")
 
     # =========================================================================
-    # PILLAR 2: Skill / Elo Discrimination (Overall, Wins-Only, Losses-Only)
+    # PILLAR 2: Skill / Elo Discrimination (Relative WinProb + Wins-Only Hygiene)
     # =========================================================================
-    print("\n=== PILLAR 2: Skill / Elo Discrimination (Result-Blind Quality Score) ===")
-    elo_points: list[tuple[float, float, bool]] = []
-    for r in records:
+    print("\n=== PILLAR 2: Skill / Elo Discrimination (Relative WinProb + Wins-Only Hygiene) ===")
+    elo_points: list[tuple[float, float, bool]] = []  # (dElo, p1_win_prob, p1_won)
+    win_hygiene_pts: list[tuple[float, float]] = []   # (player_elo, hygiene_score) in wins
+    gap150_hits = gap150_tot = 0
+
+    for r, prob in zip(pre75_recs, pre75_probs):
+        e1 = elo_map.get(r["p1_name"].lower())
+        e2 = elo_map.get(r["p2_name"].lower())
         snap = r["snaps"]["pre75"]
-        for pid, pname, q in [(1, r["p1_name"], snap["q1"]), (2, r["p2_name"], snap["q2"])]:
-            elo = elo_map.get(pname.lower())
-            if elo is not None:
-                elo_points.append((elo, q, r["winner_pid"] == pid))
+        if e1 is not None and r["winner_pid"] == 1:
+            win_hygiene_pts.append((e1, snap["q1"]))
+        if e2 is not None and r["winner_pid"] == 2:
+            win_hygiene_pts.append((e2, snap["q2"]))
+        if e1 is not None and e2 is not None and e1 != e2:
+            de = e1 - e2
+            elo_points.append((de, float(prob), r["winner_pid"] == 1))
+            if abs(de) >= 150:
+                gap150_tot += 1
+                if (de > 0 and prob > 0.5) or (de < 0 and prob < 0.5):
+                    gap150_hits += 1
 
     if len(elo_points) >= 15:
-        all_e = [p[0] for p in elo_points]
-        all_q = [p[1] for p in elo_points]
-        w_e = [p[0] for p in elo_points if p[2]]
-        w_q = [p[1] for p in elo_points if p[2]]
-        l_e = [p[0] for p in elo_points if not p[2]]
-        l_q = [p[1] for p in elo_points if not p[2]]
-        rho_all, p_all = spearmanr(all_e, all_q)
-        rho_w, p_w = spearmanr(w_e, w_q) if len(w_e) >= 8 else (float("nan"), float("nan"))
-        rho_l, p_l = spearmanr(l_e, l_q) if len(l_e) >= 8 else (float("nan"), float("nan"))
-        print(f"  Overall (n={len(all_e):3d}):     Spearman rho = {rho_all:+.3f} (p={p_all:.4g})")
-        print(f"  Wins-only (n={len(w_e):3d}):   Spearman rho = {rho_w:+.3f} (p={p_w:.4g})")
-        print(f"  Losses-only (n={len(l_e):3d}): Spearman rho = {rho_l:+.3f} (p={p_l:.4g})")
+        rho_rel, p_rel = spearmanr([p[0] for p in elo_points], [p[1] for p in elo_points])
+        print(f"  Relative WinProb vs dElo (n={len(elo_points):3d}): Spearman rho = {rho_rel:+.3f} (p={p_rel:.4g})")
+        if gap150_tot > 0:
+            print(f"  Higher-Elo accuracy (|dElo|>=150):  {gap150_hits}/{gap150_tot} ({gap150_hits/gap150_tot:.1%})")
+        if len(win_hygiene_pts) >= 15:
+            rho_wh, p_wh = spearmanr([p[0] for p in win_hygiene_pts], [p[1] for p in win_hygiene_pts])
+            print(f"  Wins-only Hygiene vs Elo (n={len(win_hygiene_pts):3d}): Spearman rho = {rho_wh:+.3f} (p={p_wh:.4g})")
     else:
-        print(f"  Only {len(elo_points)} Elo-labeled player-games found (need >=15).")
+        print(f"  Only {len(elo_points)} Elo-paired matches found (need >=15).")
 
     # =========================================================================
     # PILLAR 3: Flag Calibration, Fault Injection & Surprise Throws

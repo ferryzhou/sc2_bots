@@ -801,15 +801,19 @@ def compute_player_flags(
 
 
 def execution_quality_score(snap: dict[str, float], cutoff: int) -> float:
-    """Single-player macro execution quality (0..100), completely opponent- & result-blind."""
-    score = 50.0
-    score += max(-25.0, min(25.0, (snap["sq"] - 72.0) * 0.75))
-    score -= min(20.0, snap["supply_block_frac"] * 80.0)
-    score -= min(12.0, (snap["prod_idle_sec"] / 60.0) * 3.0)
-    score -= min(8.0, snap["supply_overbuild_frac"] * 12.0)
-    expected_w = min(72.0, 12.0 + (cutoff / 60.0) * 8.5)
-    w_ratio = snap["workers"] / max(1.0, expected_w)
-    score += max(-15.0, min(15.0, (w_ratio - 0.85) * 35.0))
+    """Single-player unforced-error macro hygiene (0..100), opponent- & result-blind.
+
+    Excludes opponent-suppressed metrics (workers/bases) and measures only
+    unforced macro leaks normalized to the player's own income: floating bank
+    relative to income, supply blocks, early supply overbuild, and idle tech
+    production. Best used as a wins-only cleanliness check.
+    """
+    bank_ratio = snap["avg_bank"] / max(300.0, snap["income"])
+    score = 100.0
+    score -= min(35.0, bank_ratio * 28.0)
+    score -= min(30.0, snap["supply_block_frac"] * 120.0)
+    score -= min(20.0, snap["supply_overbuild_frac"] * 35.0)
+    score -= min(15.0, (snap["prod_idle_sec"] / 60.0) * 3.5)
     return max(0.0, min(100.0, score))
 
 
