@@ -916,6 +916,66 @@ class FivePillarTests(unittest.TestCase):
         )
         self.assertEqual(len(ScoutController._enemy_waypoints(bot_late)), 6)
 
+    def test_l082_l083_l084_l085_sprint12_systematic_online_fixes(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.ids.upgrade_id import UpgradeId
+        from bot.allocator import ProductionState, allocate_production
+        from bot.battle_eval import estimate_battle
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, Plan, Posture, ThreatProfile
+
+        # 1. L082: 15 Photon Cannons + 5 Shield Batteries + 5 Colossi must NOT look winnable to BattleEval
+        est = estimate_battle(
+            {"Zealot": 10, "Stalker": 10, "Immortal": 4},
+            {"PhotonCannon": 15, "ShieldBattery": 5, "Colossus": 5, "Immortal": 4},
+        )
+        self.assertLess(est.win_prob, 0.35)
+
+        # 2. L083: Unconditional CyberCore reserve even at 40m (prevents 7m zero-CyberCore deadlock)
+        state_cyb = ProductionState(
+            minerals=40, vespene=200, supply_left=10,
+            idle_robos=0, idle_stargates=0, idle_gates=2,
+            total_gates=2, pending_gates=0, total_bases=2, workers=24,
+            unit_counts={UnitID.ZEALOT: 2},
+            ready_tech=frozenset(),
+            has_cyber=False, has_ready_gate=True,
+        )
+        plan_cyb = Plan(
+            posture=Posture.MACRO, target_workers=44, target_bases=2, allow_expand=False,
+            composition={UnitID.STALKER: 0.6, UnitID.ZEALOT: 0.4},
+            target_gateways=4, target_robos=1, target_stargates=0, target_forges=0,
+            want_twilight=False, want_robo_bay=False, want_observers=1, upgrades=(),
+            attack_supply=48,
+        )
+        dec_cyb = allocate_production(state_cyb, plan_cyb)
+        self.assertGreaterEqual(dec_cyb.reserved_minerals, 150)
+
+        # 3. L084: PvP 3-base unlocks RoboBay alongside TemplarArchive; PvZ 14 Mutas unlocks 2 Stargates; PSISTORMTECH queued
+        snap_pvp = MacroSnapshot(
+            time=450.0, minerals=200, vespene=250, supply_used=100, supply_cap=120, supply_left=20,
+            workers=56, bases=3, pending_bases=0, gateways=7, robos=2, stargates=0, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=True,
+            army_value=2400.0, army_supply=44.0, opening_complete=True,
+        )
+        plan_pvp = compute_plan(snap_pvp, EnemyRead(race="Protoss", seen_bases=3, seen_splash=True))
+        self.assertTrue(plan_pvp.want_robo_bay)
+
+        snap_pvz = MacroSnapshot(
+            time=480.0, minerals=200, vespene=250, supply_used=100, supply_cap=120, supply_left=20,
+            workers=56, bases=3, pending_bases=0, gateways=7, robos=2, stargates=0, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=True,
+            army_value=2400.0, army_supply=44.0, opening_complete=True,
+        )
+        plan_pvz = compute_plan(
+            snap_pvz,
+            EnemyRead(
+                race="Zerg", seen_bases=4, seen_air_combat=True,
+                threat=ThreatProfile(light_ground=0.50, light_air=0.30, armored_ground=0.20),
+            ),
+        )
+        self.assertEqual(plan_pvz.target_stargates, 2)
+        self.assertIn(UpgradeId.PSISTORMTECH, plan_pvz.upgrades)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

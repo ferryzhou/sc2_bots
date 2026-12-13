@@ -417,13 +417,21 @@ class CombatCoordinator:
         enemies_inside_main = any(
             e.position.distance_to(bot.start_location) <= 14.0 for e in bot.enemy_units
         )
+        _DEFENSIVE_STRUCTS = {
+            UnitID.PHOTONCANNON,
+            UnitID.SHIELDBATTERY,
+            UnitID.BUNKER,
+            UnitID.PLANETARYFORTRESS,
+            UnitID.SPINECRAWLER,
+            UnitID.SPORECRAWLER,
+        }
         battle_retreat = False
         if (
             self._attack_committed
             and not self._staging_for_siege
             and not (plan.posture == Posture.DEFEND and enemies_inside_main)
             and getattr(bot, "supply_used", 0) < 190
-            and bot.enemy_units
+            and (bot.enemy_units or bot.enemy_structures)
         ):
             local_ours = Counter(
                 u.type_id.name for u in combat_units if u.position.distance_to(main_centroid) <= 16.0
@@ -431,6 +439,13 @@ class CombatCoordinator:
             local_enemies = Counter(
                 e.type_id.name for e in bot.enemy_units if e.position.distance_to(main_centroid) <= 18.0
             )
+            for s in bot.enemy_structures:
+                if (
+                    s.type_id in _DEFENSIVE_STRUCTS
+                    and getattr(s, "is_ready", True)
+                    and s.position.distance_to(main_centroid) <= 18.0
+                ):
+                    local_enemies[s.type_id.name] += 1
             if local_ours and local_enemies:
                 est = estimate_battle(
                     local_ours,

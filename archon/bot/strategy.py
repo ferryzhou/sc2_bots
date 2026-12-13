@@ -240,7 +240,8 @@ def _plan_production_facilities(
         and not snap.has_templar
     )
     cloaked_air_threat = intel.race == "Terran" and intel.seen_cloak_or_burrow and intel.seen_air_combat
-    if mass_siege_mech or (cloaked_air_threat and total_bases >= 2):
+    heavy_light_air = intel.seen_air_combat and intel.threat.light_air >= 0.25 and total_bases >= 2
+    if mass_siege_mech or (cloaked_air_threat and total_bases >= 2) or heavy_light_air:
         stargates = 2
     else:
         stargates = (
@@ -294,12 +295,13 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
     pvz_wants_robo_bay = intel.race == "Zerg" and (
         t >= 420.0 or intel.seen_splash or (sit.heavy_light_swarm and t >= 300.0)
     )
-    # Tech-branch discipline (v2.3 Pillar 3): never open a 3rd tech branch; in PvP with
-    # TemplarArchive already active, don't split into RoboticsBay unless 4+ bases & >=600 gas.
+    # L084: In PvP with TemplarArchive active, unlock RoboticsBay (Colossus) reactively on 3+ bases
+    # when enemy has splash (Colossus/Disruptor: Citadel/ElenaP/NexusPrime) or on 4+ bases & >=400g.
     pvp_templar_committed = (
         intel.race == "Protoss"
         and snap.has_templar
-        and not (total_bases >= 4 and snap.vespene >= 600)
+        and not (intel.seen_splash and total_bases >= 3)
+        and not (total_bases >= 4 and snap.vespene >= 400)
     )
     non_zerg_wants_robo_bay = (
         intel.race != "Zerg"
@@ -417,6 +419,8 @@ def _plan_upgrades(
         if tech.want_robo_bay or snap.has_robo_bay:
             upgrades.append(UpgradeId.EXTENDEDTHERMALLANCE)
         upgrades.append(UpgradeId.CHARGE)
+        if snap.has_templar:
+            upgrades.append(UpgradeId.PSISTORMTECH)
         if allow_forge:
             upgrades.extend(_GROUND_FORGE_UPGRADES)
     return tuple(upgrades)
