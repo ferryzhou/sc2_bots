@@ -120,8 +120,15 @@ class StrategyMixin:
             self._enemy_has_expanded or self.time >= 285.0 or army_supply >= 20.0
         )
         w = self.supply_workers
+        pvp_third_safe = (
+            self.enemy_race != Race.Protoss
+            or self._unit_total(UnitID.IMMORTAL) >= 2
+            or army_supply >= 22.0
+            or self.time >= 330.0
+        )
         if (
             safe_for_third
+            and pvp_third_safe
             and self._gate_total() >= 3
             and (
                 (self.time >= 270.0 and w >= 32 and army_supply >= 12.0)

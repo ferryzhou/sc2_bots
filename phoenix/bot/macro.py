@@ -214,12 +214,13 @@ class MacroMixin:
                 else 0
             )
             supply_buf = min(
-                14,
+                20,
                 4
                 + 2 * len(self.townhalls.ready)
+                + 2 * self.structures(UnitID.ROBOTICSFACILITY).ready.amount
                 + bay_bonus,
             )
-            if self.supply_left < supply_buf and pend_pylons == 0:
+            if self.supply_left + 8 * pend_pylons < supply_buf and pend_pylons < 2:
                 pylon_base = (
                     prod_base
                     if pend_pylons == 0 or len(self.townhalls.ready) <= 1
@@ -679,9 +680,15 @@ class MacroMixin:
         reserve_g: int,
     ) -> tuple[int, int]:
         """Queue TwilightCouncil -> 2nd/3rd RoboticsFacility -> TemplarArchives."""
+        pvp_twilight_ok = (
+            self.enemy_race != Race.Protoss
+            or self._unit_total(UnitID.IMMORTAL) >= 1
+            or self.time >= 255.0
+        )
         if (
             not need_expand
             and self.time >= 205.0
+            and pvp_twilight_ok
             and len(self.townhalls.ready) >= 2
             and bool(self.structures(UnitID.ROBOTICSFACILITY))
             and self._can_queue_unique(UnitID.TWILIGHTCOUNCIL)
@@ -1015,6 +1022,10 @@ class MacroMixin:
         )
         want_storm_ht = (
             (
+                self.enemy_race != Race.Protoss
+                or self.units(UnitID.ARCHON).amount >= 4
+            )
+            and (
                 UpgradeId.PSISTORMTECH in self.state.upgrades
                 or self.already_pending_upgrade(UpgradeId.PSISTORMTECH) >= 0.4
             )
@@ -1054,7 +1065,8 @@ class MacroMixin:
             }
             spawn_comp[UnitID.HIGHTEMPLAR] = {"proportion": ht_share, "priority": 0}
         if (
-            bool(self.structures(UnitID.CYBERNETICSCORE).ready)
+            self.enemy_race != Race.Protoss
+            and bool(self.structures(UnitID.CYBERNETICSCORE).ready)
             and not (obs_m or robo_u_m)
             and self._army_supply() >= 14.0
             and self._unit_total(UnitID.SENTRY) < 1
@@ -1209,11 +1221,9 @@ class MacroMixin:
             if (want_base_cannon and len(self.townhalls.ready) >= 3 and free_m >= 300)
             else (1 if want_base_cannon else 0)
         )
-        bat_per_base = (
-            1
-            if self.structures(UnitID.SHIELDBATTERY).amount < len(self.townhalls) + 1
-            else 0
-        )
+        is_pvp = self.enemy_race == Race.Protoss
+        bat_cap = min(len(self.townhalls), 3) if is_pvp else len(self.townhalls) + 1
+        bat_per_base = 1 if ((not is_pvp or army_supply >= 16.0) and self.structures(UnitID.SHIELDBATTERY).amount < bat_cap) else 0
         if (
             not early_gate_priority
             and free_m >= (150 if want_base_cannon else 100)

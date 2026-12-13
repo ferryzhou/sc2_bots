@@ -2099,6 +2099,66 @@ def test_version_logging_and_release_metadata():
     assert "BOT_VERSION" in src and "Tag:phoenix_" in src
 
 
+def test_iter66_pvp_archon_morph_immortal_reserve_and_no_early_sentry():
+    """Iter 66: PvP morphs HTs straight into Archons (<4), skips early Sentry, and reserves Immortal at 50g."""
+    from bot.consts import ARMY_COMP
+
+    # 1. PvP morphs HT pairs into Archons even when Psi Storm is researched (<4 Archons)
+    hts = []
+    for i in range(4):
+        ht = make_unit(UnitID.HIGHTEMPLAR, is_ready=True)
+        ht.energy = 100
+        ht.tag = 100 + i
+        ht.is_using_ability = lambda _ab: False
+        hts.append(ht)
+    bot_pvp = make_bot(
+        time=480.0,
+        enemy_race=Race.Protoss,
+        units=hts,
+        upgrades={UpgradeId.PSISTORMTECH},
+    )
+    bot_pvp._morph_archons(Point2((40, 40)))
+    assert all(ht.called for ht in hts), "All 4 PvP HTs should morph into Archons when <4 Archons"
+
+    # 2. PvP skips early Sentry in _build_gateway_spawn_comp, while PvT keeps it
+    cc = make_unit(UnitID.CYBERNETICSCORE, is_ready=True)
+    stalkers = [make_unit(UnitID.STALKER, is_ready=True) for _ in range(8)]
+    bot_pvp_s = make_bot(
+        time=260.0,
+        enemy_race=Race.Protoss,
+        structures=[cc],
+        units=stalkers,
+    )
+    comp_pvp = bot_pvp_s._build_gateway_spawn_comp(ARMY_COMP, 0, 0, 120)
+    assert UnitID.SENTRY not in comp_pvp
+
+    bot_pvt_s = make_bot(
+        time=260.0,
+        enemy_race=Race.Terran,
+        structures=[cc],
+        units=stalkers,
+    )
+    comp_pvt = bot_pvt_s._build_gateway_spawn_comp(ARMY_COMP, 0, 0, 120)
+    assert UnitID.SENTRY in comp_pvt
+
+    # 3. _train_fallback_immortal reserves (275, 100) at 50g in PvP so Stalkers cannot starve Robo
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    bot_imm = make_bot(
+        time=260.0,
+        enemy_race=Race.Protoss,
+        minerals=200,
+        vespene=60,
+        supply_used=40,
+        supply_cap=54,
+        structures=[robo],
+        units=stalkers,
+    )
+    res = bot_imm._train_fallback_immortal(
+        bot_imm.structures(UnitID.ROBOTICSFACILITY).ready.idle, ARMY_COMP, 8, 0
+    )
+    assert res == (275, 100), f"Expected (275, 100) reserve at 60g in PvP, got {res}"
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)
