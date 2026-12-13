@@ -30,10 +30,20 @@ class OvermindBot(AresBot):
         self.combat = ZergCombatExecutor()
 
         model_dir = BOT_ROOT / "models"
-        macro_env = os.environ.get("OVERMIND_MACRO_MODEL", "")
-        combat_env = os.environ.get("OVERMIND_COMBAT_MODEL", "")
-        macro_path = None if macro_env == "none" else (Path(macro_env) if macro_env else model_dir / "macro_policy.npz")
-        combat_path = None if combat_env == "none" else (Path(combat_env) if combat_env else model_dir / "combat_eval.npz")
+
+        def _resolve_model(env_val: str, default_path: Path) -> Optional[Path]:
+            if env_val == "none":
+                return None
+            if not env_val:
+                return default_path
+            p = Path(env_val)
+            if p.is_file():
+                return p
+            alt = BOT_ROOT.parent / env_val
+            return alt if alt.is_file() else p
+
+        macro_path = _resolve_model(os.environ.get("OVERMIND_MACRO_MODEL", ""), model_dir / "macro_policy.npz")
+        combat_path = _resolve_model(os.environ.get("OVERMIND_COMBAT_MODEL", ""), model_dir / "combat_eval.npz")
 
         persona = os.environ.get("OVERMIND_PERSONA", "macro_roach_hydra")
         temperature = float(os.environ.get("OVERMIND_TEMPERATURE", "0.0"))

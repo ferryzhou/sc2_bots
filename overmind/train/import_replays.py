@@ -1,0 +1,581 @@
+"""Bootstrap OvermindBot's offline RL dataset from public AI Arena Zerg replays.
+
+Two subcommands:
+  1. `download`: Fetch recent replays for top AI Arena Zerg bots into
+     `overmind/data/replays/`.
+  2. `convert`:  Parse `.SC2Replay` files via `sc2reader` (`load_level=3`) into
+     our exact 36-dim MacroSnapshot + 12-action MacroAction + valid_mask JSONL
+     trajectories under `overmind/data/trajectories/bootstrap_<stem>.jsonl`.
+
+Usage:
+    AIARENA_API_TOKEN=... /home/antigravity/venv/bin/python -m overmind.train.import_replays \
+        download --bot-ids 101,202 --limit-per-bot 25 --wins-only
+    /home/antigravity/venv/bin/python -m overmind.train.import_replays convert
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+from pathlib import Path
+from typing import Any, Optional
+
+from overmind.bot.intel import UNIT_VALUES
+from overmind.bot.rl_schema import (
+    MacroAction,
+    MacroSnapshot,
+    compute_step_reward,
+    valid_action_mask,
+)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+REPLAY_DIR = REPO_ROOT / "overmind" / "data" / "replays"
+TRAJ_DIR = REPO_ROOT / "overmind" / "data" / "bootstrap_trajectories"
+
+TOWNHALLS = {
+    "HATCHERY",
+    "LAIR",
+    "HIVE",
+    "COMMANDCENTER",
+    "ORBITALCOMMAND",
+    "PLANETARYFORTRESS",
+    "NEXUS",
+}
+WORKERS = {"DRONE", "SCV", "PROBE"}
+NON_ARMY = WORKERS | {
+    "OVERLORD",
+    "OVERSEER",
+    "LARVA",
+    "EGG",
+    "BROODLING",
+    "MULE",
+    "INTERCEPTOR",
+    "AUTOTURRET",
+    "LOCUSTMP",
+    "OBSERVER",
+    "CREEPTUMOR",
+    "CREEPTUMORBURROWED",
+    "CREEPTUMORQUEEN",
+}
+AIR_UNITS = {
+    "MUTALISK",
+    "CORRUPTOR",
+    "BROODLORD",
+    "VIPER",
+    "MEDIVAC",
+    "VIKINGFIGHTER",
+    "LIBERATOR",
+    "BANSHEE",
+    "RAVEN",
+    "BATTLECRUISER",
+    "PHOENIX",
+    "VOIDRAY",
+    "ORACLE",
+    "CARRIER",
+    "TEMPEST",
+    "MOTHERSHIP",
+    "WARPPRISM",
+}
+LIGHT_UNITS = {
+    "ZERGLING",
+    "BANELING",
+    "HYDRALISK",
+    "MUTALISK",
+    "MARINE",
+    "REAPER",
+    "HELLION",
+    "HELLBAT",
+    "WIDOWMINE",
+    "BANSHEE",
+    "ZEALOT",
+    "ADEPT",
+    "SENTRY",
+    "HIGHTEMPLAR",
+    "DARKTEMPLAR",
+    "PHOENIX",
+    "ORACLE",
+}
+ARMORED_UNITS = {
+    "ROACH",
+    "LURKERMP",
+    "CORRUPTOR",
+    "ULTRALISK",
+    "BROODLORD",
+    "MARAUDER",
+    "SIEGETANK",
+    "SIEGETANKSIEGED",
+    "CYCLONE",
+    "THOR",
+    "VIKINGFIGHTER",
+    "BATTLECRUISER",
+    "STALKER",
+    "IMMORTAL",
+    "COLOSSUS",
+    "VOIDRAY",
+    "CARRIER",
+    "TEMPEST",
+    "MOTHERSHIP",
+}
+
+
+def _patch_sc2reader() -> Any:
+    """Import sc2reader with the repo's AI Arena cache_handles shim."""
+    analysis_dir = str(REPO_ROOT / "analysis")
+    if analysis_dir not in sys.path:
+        sys.path.insert(0, analysis_dir)
+    import principle_analyzer  # noqa: F401 - applies patch_sc2reader_for_arena()
+    import sc2reader
+
+    return sc2reader
+
+
+def _dist(p1: tuple[float, float], p2: tuple[float, float]) -> float:
+    return math.hypot(p1[0] - p2[0], p1[1] - p2[1])
+
+
+def _infer_action(
+    window_births: dict[str, int],
+    window_inits: dict[str, int],
+    snap: MacroSnapshot,
+    had_remote_enemy_deaths: bool,
+) -> MacroAction:
+    """Infer the highest-priority MacroAction executed during [t, t+10s)."""
+    # 1. Immediate rush defense
+    if (
+        window_inits.get("SPINECRAWLER", 0) > 0
+        or window_inits.get("SPORECRAWLER", 0) > 0
+        or (snap.enemy_threat_at_home >= 350.0 and snap.own_army_value < snap.enemy_threat_at_home * 1.2)
+    ):
+        return MacroAction.DEFEND_RUSH
+
+    # 2. Tech transitions & expansions
+    if window_inits.get("HATCHERY", 0) > 0:
+        return MacroAction.EXPAND_MACRO
+    if window_inits.get("SPIRE", 0) > 0 or window_inits.get("GREATERSPIRE", 0) > 0:
+        return MacroAction.TECH_SPIRE_ANTI_AIR
+    if window_inits.get("HYDRALISKDEN", 0) > 0 or window_inits.get("LURKERDENMP", 0) > 0:
+        return MacroAction.TECH_HYDRA_LURKER
+    if window_inits.get("BANELINGNEST", 0) > 0:
+        return MacroAction.TECH_LING_BANE
+    if window_inits.get("ROACHWARREN", 0) > 0 or window_inits.get("LAIR", 0) > 0:
+        return MacroAction.TECH_LAIR_ROACH
+
+    # 3. Larva spending mix (prioritize actual unit production before fallback)
+    drones = window_births.get("DRONE", 0)
+    lings = window_births.get("ZERGLING", 0) + window_births.get("BANELING", 0) * 2
+    roaches = window_births.get("ROACH", 0) + window_births.get("RAVAGER", 0)
+    hydras = window_births.get("HYDRALISK", 0) + window_births.get("LURKERMP", 0)
+    air = window_births.get("MUTALISK", 0) + window_births.get("CORRUPTOR", 0)
+
+    if air >= 1 and snap.has_lair:
+        return MacroAction.TECH_SPIRE_ANTI_AIR
+    if hydras >= 1 and (snap.has_hydra_den or snap.has_roach_warren):
+        return MacroAction.ARMY_ROACH_HYDRA
+    if roaches >= 1 and snap.has_roach_warren:
+        return MacroAction.ARMY_ROACH_RAVAGER
+    if lings >= 2 and snap.has_pool:
+        return MacroAction.ARMY_LING_BANE
+    if drones >= 2:
+        return MacroAction.DRONE_GREED if snap.workers < 66 else MacroAction.DRONE_SAFE
+
+    # 4. Active offensive engagement only when not actively producing units
+    if had_remote_enemy_deaths and snap.own_army_value >= 1400.0:
+        return MacroAction.ATTACK_TIMING
+    if drones >= 1:
+        return MacroAction.DRONE_SAFE
+    return MacroAction.ARMY_ROACH_HYDRA if snap.has_hydra_den else (
+        MacroAction.ARMY_ROACH_RAVAGER if snap.has_roach_warren else MacroAction.DRONE_SAFE
+    )
+
+
+def _extract_players(replay: Any) -> list[dict]:
+    """Extract [{pid, name, race, won}] from replay.details (works on AI Arena load_level=3)."""
+    details = replay.raw_data.get("replay.details", {})
+    raw_players = details.get("players", [])
+    out: list[dict] = []
+    for idx, pl in enumerate(raw_players, start=1):
+        res = pl.get("result")
+        if res not in (1, 2):
+            continue
+        race = str(pl.get("race", "")).strip()
+        if race not in ("Zerg", "Terran", "Protoss"):
+            continue
+        out.append(
+            {
+                "pid": idx,
+                "name": str(pl.get("name", f"p{idx}")),
+                "race": race,
+                "won": res == 1,
+            }
+        )
+    return out
+
+
+def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0) -> list[dict]:
+    """Convert one SC2Replay into 0, 1, or 2 Zerg trajectory dicts (2 in ZvZ)."""
+    replay = sc2reader_mod.load_replay(str(replay_path), load_level=3)
+    players = _extract_players(replay)
+    if len(players) != 2:
+        return []
+    if not any(p["won"] for p in players):
+        return []
+
+    # Collect tracker events sorted by second
+    events = sorted(replay.tracker_events, key=lambda e: getattr(e, "second", 0))
+    if not events:
+        return []
+    duration = float(getattr(events[-1], "second", 0))
+    if duration < 90.0:
+        return []
+
+    # Track unit lifecycle per pid: unit_id -> (name, pos, is_done)
+    alive: dict[int, dict[int, tuple[str, tuple[float, float], bool]]] = {1: {}, 2: {}}
+    stats: dict[int, dict[str, float]] = {
+        1: {"minerals": 50.0, "vespene": 0.0, "supply_used": 12.0, "supply_cap": 14.0},
+        2: {"minerals": 50.0, "vespene": 0.0, "supply_used": 12.0, "supply_cap": 14.0},
+    }
+    upgrades: dict[int, int] = {1: 0, 2: 0}
+    home_pos: dict[int, tuple[float, float]] = {1: (0.0, 0.0), 2: (0.0, 0.0)}
+
+    # Pre-index events by 10-second bucket
+    max_t = int(duration // step_sec) * int(step_sec)
+    ev_idx = 0
+    num_ev = len(events)
+
+    per_pid_snaps: dict[int, list[MacroSnapshot]] = {1: [], 2: []}
+    per_pid_births: dict[int, list[dict[str, int]]] = {1: [], 2: []}
+    per_pid_inits: dict[int, list[dict[str, int]]] = {1: [], 2: []}
+    per_pid_remote_kills: dict[int, list[bool]] = {1: [], 2: []}
+
+    for t in range(0, max_t + 1, int(step_sec)):
+        births: dict[int, dict[str, int]] = {1: {}, 2: {}}
+        inits: dict[int, dict[str, int]] = {1: {}, 2: {}}
+        remote_kills: dict[int, bool] = {1: False, 2: False}
+
+        while ev_idx < num_ev and getattr(events[ev_idx], "second", 0) <= t:
+            ev = events[ev_idx]
+            ev_idx += 1
+            ename = ev.name
+
+            if ename == "PlayerStatsEvent" and ev.pid in (1, 2):
+                stats[ev.pid] = {
+                    "minerals": float(getattr(ev, "minerals_current", 0)),
+                    "vespene": float(getattr(ev, "vespene_current", 0)),
+                    "supply_used": float(getattr(ev, "food_used", 12)),
+                    "supply_cap": float(getattr(ev, "food_made", 14)),
+                }
+            elif ename == "UnitBornEvent" and ev.control_pid in (1, 2):
+                pid = ev.control_pid
+                uname = str(ev.unit_type_name).upper()
+                pos = (float(getattr(ev, "x", 0)), float(getattr(ev, "y", 0)))
+                alive[pid][ev.unit_id] = (uname, pos, True)
+                if uname in TOWNHALLS and home_pos[pid] == (0.0, 0.0):
+                    home_pos[pid] = pos
+                if t > 0:
+                    births[pid][uname] = births[pid].get(uname, 0) + 1
+            elif ename == "UnitInitEvent" and ev.control_pid in (1, 2):
+                pid = ev.control_pid
+                uname = str(ev.unit_type_name).upper()
+                pos = (float(getattr(ev, "x", 0)), float(getattr(ev, "y", 0)))
+                alive[pid][ev.unit_id] = (uname, pos, False)
+                inits[pid][uname] = inits[pid].get(uname, 0) + 1
+            elif ename == "UnitDoneEvent":
+                for pid in (1, 2):
+                    if ev.unit_id in alive[pid]:
+                        uname, pos, _ = alive[pid][ev.unit_id]
+                        alive[pid][ev.unit_id] = (uname, pos, True)
+            elif ename == "UnitTypeChangeEvent":
+                new_name = str(ev.unit_type_name).upper()
+                for pid in (1, 2):
+                    if ev.unit_id in alive[pid]:
+                        _, pos, done = alive[pid][ev.unit_id]
+                        alive[pid][ev.unit_id] = (new_name, pos, done)
+                        if new_name in ("LAIR", "HIVE", "RAVAGER", "BANELING", "LURKERMP"):
+                            inits[pid][new_name] = inits[pid].get(new_name, 0) + 1
+            elif ename == "UnitDiedEvent":
+                pos = (float(getattr(ev, "x", 0)), float(getattr(ev, "y", 0)))
+                for pid in (1, 2):
+                    if ev.unit_id in alive[pid]:
+                        uname, _, _ = alive[pid].pop(ev.unit_id)
+                        other = 2 if pid == 1 else 1
+                        if uname not in NON_ARMY and _dist(pos, home_pos[other]) > 35.0:
+                            remote_kills[other] = True
+            elif ename == "UpgradeCompleteEvent" and ev.pid in (1, 2):
+                if not str(getattr(ev, "upgrade_type_name", "")).startswith("Spray"):
+                    upgrades[ev.pid] += 1
+
+        # Build snapshot for each Zerg player at timestamp t
+        for p in players:
+            if p["race"] != "Zerg":
+                continue
+            pid = p["pid"]
+            opp_pid = 2 if pid == 1 else 1
+            opp_player = next(op for op in players if op["pid"] == opp_pid)
+
+            own_units = alive[pid].values()
+            opp_units = alive[opp_pid].values()
+
+            workers = sum(1 for n, _, d in own_units if n == "DRONE" and d)
+            bases = sum(1 for n, _, d in own_units if n in ("HATCHERY", "LAIR", "HIVE") and d)
+            extractors = sum(1 for n, _, d in own_units if n == "EXTRACTOR" and d)
+            queens = sum(1 for n, _, d in own_units if n == "QUEEN" and d)
+            static_def = sum(1 for n, _, d in own_units if n in ("SPINECRAWLER", "SPORECRAWLER") and d)
+
+            ready_names = {n for n, _, d in own_units if d}
+            own_val = ling_v = roach_v = hydra_v = air_v = 0.0
+            for n, _, d in own_units:
+                if not d or n in NON_ARMY or n not in UNIT_VALUES:
+                    continue
+                v = UNIT_VALUES[n]
+                own_val += v
+                if n in ("ZERGLING", "BANELING"):
+                    ling_v += v
+                elif n in ("ROACH", "RAVAGER"):
+                    roach_v += v
+                elif n in ("HYDRALISK", "LURKERMP", "LURKERMPBURROWED"):
+                    hydra_v += v
+                elif n in AIR_UNITS:
+                    air_v += v
+
+            opp_bases = max(1, sum(1 for n, _, d in opp_units if n in TOWNHALLS and d))
+            opp_val = opp_air = opp_light = opp_arm = threat_home = 0.0
+            for n, pos, d in opp_units:
+                if not d or n in NON_ARMY or n not in UNIT_VALUES:
+                    continue
+                v = UNIT_VALUES[n]
+                opp_val += v
+                if n in AIR_UNITS:
+                    opp_air += v
+                if n in LIGHT_UNITS:
+                    opp_light += v
+                if n in ARMORED_UNITS:
+                    opp_arm += v
+                if _dist(pos, home_pos[pid]) <= 36.0:
+                    threat_home += v
+
+            rush_sig = 0.0
+            if t < 300:
+                if threat_home >= 200.0:
+                    rush_sig = min(1.0, threat_home / 600.0)
+                elif opp_val >= 500.0 and opp_bases <= 1:
+                    rush_sig = 0.75
+
+            st = stats[pid]
+            snap = MacroSnapshot(
+                game_time=float(t),
+                enemy_race=opp_player["race"].lower(),
+                workers=workers,
+                bases=max(1, bases),
+                minerals=int(st["minerals"]),
+                vespene=int(st["vespene"]),
+                supply_used=int(st["supply_used"]),
+                supply_cap=int(st["supply_cap"]),
+                larva=max(0, bases * 3),
+                queens=queens,
+                ideal_workers=max(16, bases * 16 + extractors * 3),
+                has_pool="SPAWNINGPOOL" in ready_names,
+                has_lair=("LAIR" in ready_names or "HIVE" in ready_names),
+                has_hive="HIVE" in ready_names,
+                has_roach_warren="ROACHWARREN" in ready_names,
+                has_bane_nest="BANELINGNEST" in ready_names,
+                has_hydra_den="HYDRALISKDEN" in ready_names,
+                has_spire=("SPIRE" in ready_names or "GREATERSPIRE" in ready_names),
+                has_lurker_den="LURKERDENMP" in ready_names,
+                static_defense=static_def,
+                own_army_value=own_val,
+                own_ling_ratio=ling_v / max(1.0, own_val),
+                own_roach_ravager_ratio=roach_v / max(1.0, own_val),
+                own_hydra_ratio=hydra_v / max(1.0, own_val),
+                own_air_ratio=air_v / max(1.0, own_val),
+                own_upgrade_count=upgrades[pid],
+                enemy_bases_est=opp_bases,
+                enemy_army_value=opp_val,
+                enemy_air_ratio=opp_air / max(1.0, opp_val),
+                enemy_light_ratio=opp_light / max(1.0, opp_val),
+                enemy_armored_ratio=opp_arm / max(1.0, opp_val),
+                enemy_threat_at_home=threat_home,
+                enemy_rush_signal=rush_sig,
+            )
+            per_pid_snaps[pid].append(snap)
+            per_pid_births[pid].append(births[pid])
+            per_pid_inits[pid].append(inits[pid])
+            per_pid_remote_kills[pid].append(remote_kills[pid])
+
+    trajectories: list[dict] = []
+    map_name = str(replay.raw_data.get("replay.details", {}).get("map_name", "unknown"))
+    for p in players:
+        if p["race"] != "Zerg":
+            continue
+        pid = p["pid"]
+        snaps = per_pid_snaps[pid]
+        if len(snaps) < 6:
+            continue
+        won = bool(p["won"])
+        terminal_r = 1.0 if won else -1.0
+        opp_player = next(op for op in players if op["pid"] != pid)
+
+        steps: list[dict] = []
+        for i in range(len(snaps) - 1):
+            curr = snaps[i]
+            nxt = snaps[i + 1]
+            # Action executed between snaps[i] and snaps[i+1] is recorded in bucket i+1
+            act = _infer_action(
+                per_pid_births[pid][i + 1],
+                per_pid_inits[pid][i + 1],
+                curr,
+                per_pid_remote_kills[pid][i + 1],
+            )
+            mask = valid_action_mask(curr)
+            if not mask[int(act)]:
+                act = MacroAction.DRONE_SAFE
+            r = compute_step_reward(curr, nxt)
+            steps.append(
+                {
+                    "t": round(curr.game_time, 1),
+                    "s": curr.to_vector().astype(float).tolist(),
+                    "a": int(act),
+                    "mask": mask.astype(int).tolist(),
+                    "r": round(r, 5),
+                    "s_next": nxt.to_vector().astype(float).tolist(),
+                    "done": False,
+                    "v_est": 0.0,
+                }
+            )
+        # Terminal transition
+        last = snaps[-1]
+        last_vec = last.to_vector().astype(float).tolist()
+        steps.append(
+            {
+                "t": round(last.game_time, 1),
+                "s": last_vec,
+                "a": int(MacroAction.ATTACK_TIMING if won else MacroAction.DEFEND_RUSH),
+                "mask": valid_action_mask(last).astype(int).tolist(),
+                "r": terminal_r,
+                "s_next": last_vec,
+                "done": True,
+                "v_est": 0.0,
+            }
+        )
+
+        trajectories.append(
+            {
+                "game_id": f"bootstrap_{replay_path.stem}_p{pid}",
+                "policy_version": f"replay:{p['name']}",
+                "opponent_id": opp_player["name"],
+                "enemy_race": opp_player["race"].lower(),
+                "map_name": map_name,
+                "result": "Result.Victory" if won else "Result.Defeat",
+                "terminal_reward": terminal_r,
+                "num_steps": len(steps),
+                "num_skirmishes": 0,
+                "steps": steps,
+                "skirmishes": [],
+            }
+        )
+    return trajectories
+
+
+def cmd_download(args: argparse.Namespace) -> int:
+    import requests
+
+    token = os.environ.get("AIARENA_API_TOKEN")
+    if not token:
+        raise SystemExit("Set AIARENA_API_TOKEN to download AI Arena replays.")
+
+    REPLAY_DIR.mkdir(parents=True, exist_ok=True)
+    api = requests.Session()
+    api.headers["Authorization"] = f"Token {token}"
+    s3 = requests.Session()  # omit Authorization for S3 presigned URLs
+
+    bot_ids = [int(x.strip()) for x in args.bot_ids.split(",") if x.strip()]
+    downloaded = 0
+    for bid in bot_ids:
+        url = f"https://aiarena.net/api/match-participations/?bot={bid}&ordering=-match&limit={args.limit_per_bot * 2}"
+        r = api.get(url, timeout=30)
+        r.raise_for_status()
+        parts = r.json().get("results", [])
+        got_for_bot = 0
+        for part in parts:
+            if got_for_bot >= args.limit_per_bot:
+                break
+            res_str = str(part.get("result", "")).lower()
+            if args.wins_only and res_str != "win":
+                continue
+            mid = part.get("match")
+            out_path = REPLAY_DIR / f"match_{mid}.SC2Replay"
+            if out_path.is_file():
+                got_for_bot += 1
+                continue
+            mr = api.get(f"https://aiarena.net/api/matches/{mid}/", timeout=30)
+            if mr.status_code != 200:
+                continue
+            mdata = mr.json()
+            result_obj = mdata.get("result") or {}
+            replay_url = result_obj.get("replay_file") if isinstance(result_obj, dict) else None
+            if not replay_url:
+                continue
+            dl = s3.get(replay_url, timeout=60)
+            if dl.status_code == 200 and len(dl.content) > 1000:
+                out_path.write_bytes(dl.content)
+                downloaded += 1
+                got_for_bot += 1
+                print(f"  [bot {bid}] downloaded match_{mid}.SC2Replay ({res_str})", flush=True)
+    print(f"Downloaded {downloaded} new replays into {REPLAY_DIR}", flush=True)
+    return 0
+
+
+def cmd_convert(args: argparse.Namespace) -> int:
+    sc2reader_mod = _patch_sc2reader()
+    TRAJ_DIR.mkdir(parents=True, exist_ok=True)
+    replays = sorted(Path(args.replay_dir).glob("*.SC2Replay"))
+    if not replays:
+        raise SystemExit(f"No .SC2Replay files found in {args.replay_dir}")
+
+    converted_games = 0
+    total_steps = 0
+    errors = 0
+    for rp in replays:
+        try:
+            trajs = convert_replay(rp, sc2reader_mod)
+        except Exception as exc:
+            errors += 1
+            print(f"  skip {rp.name}: {exc}", flush=True)
+            continue
+        for tr in trajs:
+            if args.wins_only and tr["terminal_reward"] <= 0:
+                continue
+            out = TRAJ_DIR / f"{tr['game_id']}.jsonl"
+            out.write_text(json.dumps(tr) + "\n")
+            converted_games += 1
+            total_steps += tr["num_steps"]
+    print(
+        f"Converted {converted_games} Zerg trajectories ({total_steps} steps, {errors} parse errors) -> {TRAJ_DIR}",
+        flush=True,
+    )
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Bootstrap OvermindBot from AI Arena Zerg replays")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_dl = sub.add_parser("download", help="Download AI Arena replays for top Zerg bots")
+    p_dl.add_argument("--bot-ids", required=True, help="Comma-separated AI Arena Zerg bot IDs")
+    p_dl.add_argument("--limit-per-bot", type=int, default=15)
+    p_dl.add_argument("--wins-only", action="store_true")
+
+    p_cv = sub.add_parser("convert", help="Convert .SC2Replay files into OvermindBot JSONL trajectories")
+    p_cv.add_argument("--replay-dir", type=Path, default=REPLAY_DIR)
+    p_cv.add_argument("--wins-only", action="store_true")
+
+    args = parser.parse_args()
+    if args.cmd == "download":
+        return cmd_download(args)
+    return cmd_convert(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
