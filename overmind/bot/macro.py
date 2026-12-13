@@ -24,13 +24,14 @@ class ZergMacroExecutor:
         from sc2.ids.buff_id import BuffId
         from sc2.ids.unit_typeid import UnitTypeId
 
-        # 1. Always keep workers mining, Queens injecting, and supply unblocked
+        # 1. Always keep workers mining, Queens injecting/creeping, and supply unblocked
         await self._manage_workers(bot, iteration)
-        self._inject_hatcheries(bot, AbilityId, BuffId, UnitTypeId)
+        self._inject_and_creep(bot, AbilityId, BuffId, UnitTypeId)
         self._ensure_overlords(bot, UnitTypeId)
         await self._ensure_base_infrastructure(bot, action, UnitTypeId)
         await self._execute_tech_and_upgrades(bot, action, UnitTypeId)
         self._train_queens(bot, action, UnitTypeId)
+        self._morph_ravagers_and_banes(bot, AbilityId, UnitTypeId)
         self._spend_larva(bot, action, UnitTypeId)
 
     async def _manage_workers(self, bot: Any, iteration: int) -> None:
@@ -51,7 +52,7 @@ class ZergMacroExecutor:
             self._last_distribute_iter = iteration
             await bot.distribute_workers()
 
-    def _inject_hatcheries(
+    def _inject_and_creep(
         self, bot: Any, AbilityId: Any, BuffId: Any, UnitTypeId: Any
     ) -> None:
         queens = [q for q in bot.units(UnitTypeId.QUEEN) if q.energy >= 25 and q.is_idle]
@@ -68,6 +69,34 @@ class ZergMacroExecutor:
             if queen.distance_to(th) < 25.0:
                 queen(AbilityId.EFFECT_INJECTLARVA, th)
                 used.add(queen.tag)
+
+        # Extra idle Queens with >= 50 energy drop a creep tumor toward map center
+        for q in queens:
+            if q.tag in used or q.energy < 50:
+                continue
+            target = q.position.towards(bot.game_info.map_center, 5.0)
+            q(AbilityId.BUILD_CREEPTUMOR_QUEEN, target)
+            used.add(q.tag)
+
+    def _morph_ravagers_and_banes(
+        self, bot: Any, AbilityId: Any, UnitTypeId: Any
+    ) -> None:
+        """Convert surplus vespene into Ravagers (and Banelings if Nest ready)."""
+        if bot.vespene >= 125 and bot.can_afford(UnitTypeId.RAVAGER):
+            roaches = bot.units(UnitTypeId.ROACH)
+            ravagers = bot.units(UnitTypeId.RAVAGER).amount + bot.already_pending(UnitTypeId.RAVAGER)
+            if roaches.amount >= 4 and ravagers < max(2, roaches.amount // 3):
+                roaches.first(AbilityId.MORPHTORAVAGER_RAVAGER)
+
+        if (
+            bot.structures(UnitTypeId.BANELINGNEST).ready.exists
+            and bot.vespene >= 100
+            and bot.can_afford(UnitTypeId.BANELING)
+        ):
+            lings = bot.units(UnitTypeId.ZERGLING)
+            banes = bot.units(UnitTypeId.BANELING).amount + bot.already_pending(UnitTypeId.BANELING)
+            if lings.amount >= 8 and banes < max(3, lings.amount // 4):
+                lings.first(AbilityId.MORPHZERGLINGTOBANELING_BANELING)
 
     def _ensure_overlords(self, bot: Any, UnitTypeId: Any) -> None:
         if bot.supply_cap >= 200:
@@ -299,6 +328,18 @@ class ZergMacroExecutor:
         for larva in bot.larva:
             if bot.supply_left < 2:
                 break
+
+            # Always train 4 safety Zerglings as soon as Pool finishes (prevents 2:30 proxy/zealot deaths)
+            if (
+                pool_ready
+                and bot.time < 220.0
+                and bot.units(UnitTypeId.ZERGLING).amount
+                + bot.already_pending(UnitTypeId.ZERGLING) * 2
+                < 4
+                and bot.can_afford(UnitTypeId.ZERGLING)
+            ):
+                larva.train(UnitTypeId.ZERGLING)
+                continue
 
             # Pure drone / macro modes
             if action in (MacroAction.DRONE_GREED, MacroAction.DRONE_SAFE, MacroAction.EXPAND_MACRO):

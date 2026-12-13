@@ -36,7 +36,7 @@ class ZergCombatExecutor:
             }
         )
 
-        # Pull Queens to defend home threats too
+        # Pull Queens (and emergency Drones on fatal early rush) to defend home threats
         home_threats = bot.enemy_units.filter(
             lambda e: any(e.distance_to(th) < 26.0 for th in bot.townhalls)
         )
@@ -50,6 +50,19 @@ class ZergCombatExecutor:
                         continue
                 if q.distance_to(focus_home) < 24.0:
                     q.attack(focus_home)
+
+            # Early-game emergency drone pull if enemies are right on a Hatchery and army is tiny
+            if bot.time < 260.0 and army.amount < 8:
+                close_threats = home_threats.filter(
+                    lambda e: any(e.distance_to(th) < 12.0 for th in bot.townhalls)
+                )
+                if close_threats.exists and bot.workers.amount >= 10:
+                    pull_n = min(8, bot.workers.amount // 2)
+                    defenders = bot.workers.filter(lambda w: w.health_percentage > 0.45).closest_n_units(
+                        close_threats.first, pull_n
+                    )
+                    for d in defenders:
+                        d.attack(close_threats.closest_to(d))
 
         if not army:
             return CombatSnapshot()
@@ -76,7 +89,7 @@ class ZergCombatExecutor:
             combat_snap = intel.build_combat_snapshot(bot, army, home_threats)
             focus = home_threats.closest_to(army.center)
             for u in army:
-                self._micro_unit(u, focus, rally, engage=True, UnitTypeId=UnitTypeId)
+                self._micro_unit(u, focus, rally, engage=True, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
             return combat_snap
 
         # Local skirmish evaluation
@@ -96,7 +109,7 @@ class ZergCombatExecutor:
                 u.move(rally)
             elif nearby_enemies.exists and (attacking or win_prob >= self.ENGAGE_THRESHOLD):
                 target = nearby_enemies.closest_to(u)
-                self._micro_unit(u, target, rally, engage=True, UnitTypeId=UnitTypeId)
+                self._micro_unit(u, target, rally, engage=True, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
             elif attacking:
                 u.attack(enemy_target)
             else:
@@ -111,11 +124,14 @@ class ZergCombatExecutor:
         target: Any,
         retreat_pos: Any,
         engage: bool,
+        AbilityId: Any,
         UnitTypeId: Any,
     ) -> None:
         if not engage:
             unit.move(retreat_pos)
             return
+        if unit.type_id == UnitTypeId.RAVAGER and unit.distance_to(target) <= 9.0:
+            unit(AbilityId.EFFECT_CORROSIVEBILE, target.position)
         if unit.type_id in (UnitTypeId.ROACH, UnitTypeId.HYDRALISK, UnitTypeId.RAVAGER):
             if unit.health_percentage < 0.25:
                 unit.move(retreat_pos)

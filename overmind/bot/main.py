@@ -62,6 +62,12 @@ class OvermindBot(AresBot):
             map_name=getattr(self.game_info, "map_name", "unknown"),
             enabled=log_enabled,
         )
+        # Send opening Overlord toward enemy natural to spot early pressure/missing expand
+        from sc2.ids.unit_typeid import UnitTypeId
+        if self.units(UnitTypeId.OVERLORD).exists and self.enemy_start_locations:
+            ov = self.units(UnitTypeId.OVERLORD).first
+            scout_pos = self.enemy_start_locations[0].towards(self.game_info.map_center, 16.0)
+            ov.move(scout_pos)
 
     async def on_step(self, iteration: int) -> None:
         await super().on_step(iteration)
