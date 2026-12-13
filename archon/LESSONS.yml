@@ -957,11 +957,23 @@ lessons:
     date: "2026-12-12"
     source: "Online 34-Loss Audit (teancum x2 proxy Zealots, StandT 15 Marauders, Mulebot 25 Marines+Bunker)"
     layer: intel
-    symptom: "Greedy Natural+Robo died to 1-2 base rushes because no early scout read enemy expansion/production."
-    root_cause: "ScoutController only dispatched Observers (>=180s), with zero early Probe scouting."
+    symptom: "Duplicate Probe scout in ScoutController hijacked ares-sc2's built-in 14 worker_scout (archon/protoss_builds.yml) away from enemy Main to Natural, blinding 12-Pool detection."
+    root_cause: "archon/protoss_builds.yml already dispatches `14 worker_scout` at 0:18; adding a second Probe scout in ScoutController pulled that exact Probe off its enemy-Main path."
     safeguards:
-      - "archon/bot/scout.py::_step_early_probe_scout (budgeted 1-Probe scout at 50s-155s to enemy Natural & Main)"
+      - "archon/bot/scout.py (reverted duplicate _step_early_probe_scout; rely on protoss_builds.yml 14 worker_scout)"
+    status: reverted
+
+  - id: L086
+    date: "2026-12-12"
+    source: "Full-Field Gauntlet v2.25 (12PoolBot 95s loss: 1 powered Gateway & 425m trained 0 units for 60s)"
+    layer: macro
+    symptom: "Idle powered non-Warpgate Gateway trained 0 Zealots/Adepts for 60s during HOLD_LING_FLOOD despite 320-590m."
+    root_cause: "Gateway training relied exclusively on ares-sc2 SpawnController instead of direct gate.train(u) before Warpgate finished, while L085 diverted the 14 worker_scout away from enemy Main."
+    safeguards:
+      - "archon/bot/macro.py::MacroController (directly call gate.train(u) on idle powered Gateways before falling back to SpawnController for Warpgates)"
+      - "archon/bot/scout.py (reverted L085 duplicate early Probe scout so ares 14 worker_scout reaches enemy Main uninterrupted)"
     status: codified
+
 
 
 

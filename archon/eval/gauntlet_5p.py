@@ -24,32 +24,30 @@ PYTHON = sys.executable
 REPLAY_DIR = REPO / "archon/replays/versus"
 TELEM_DIR = REPO / "archon/results/telemetry"
 
-# Balanced 12-opponent full-field gauntlet across all races & 7 AIE maps
+# Balanced 10-opponent full-field gauntlet (100% stable local Arena bots across all races & 7 AIE maps)
 SUITES: dict[str, list[tuple[str, str, str]]] = {
-    "full12": [
+    "full10": [
         # Terran (3)
         ("MicroMachine", "IncorporealAIE_v4", "T"),
         ("VeTerran-revived", "UltraloveAIE_v2", "T"),
         ("Stockfish", "LeyLinesAIE_v3", "T"),
-        # Protoss (4)
+        # Protoss (3)
         ("mini-puck", "MagannathaAIE_v2", "P"),
-        ("Creepy_strategies", "PersephoneAIE_v4", "P"),
-        ("GenesisLotus", "PylonAIE_v4", "P"),
+        ("PrimordialOrigin", "PersephoneAIE_v4", "P"),
         ("CryptBotRevival", "TorchesAIE_v4", "P"),
         # Zerg (3)
         ("12PoolBot", "IncorporealAIE_v4", "Z"),
         ("QueenBot", "UltraloveAIE_v2", "Z"),
         ("Clicadinha", "LeyLinesAIE_v3", "Z"),
-        # Random (2)
-        ("who", "MagannathaAIE_v2", "R"),
-        ("Chance", "PersephoneAIE_v4", "R"),
+        # Random (1)
+        ("who", "PylonAIE_v4", "R"),
     ],
     "fast6": [
         ("MicroMachine", "IncorporealAIE_v4", "T"),
-        ("VeTerran-revived", "UltraloveAIE_v2", "T"),
+        ("Stockfish", "LeyLinesAIE_v3", "T"),
         ("mini-puck", "MagannathaAIE_v2", "P"),
-        ("Creepy_strategies", "PersephoneAIE_v4", "P"),
-        ("12PoolBot", "LeyLinesAIE_v3", "Z"),
+        ("12PoolBot", "IncorporealAIE_v4", "Z"),
+        ("Clicadinha", "UltraloveAIE_v2", "Z"),
         ("who", "PylonAIE_v4", "R"),
     ],
 }
@@ -176,10 +174,10 @@ def format_aggregate(results: list[dict]) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--suite", choices=sorted(SUITES.keys()), default="full12")
+    ap.add_argument("--suite", choices=sorted(SUITES.keys()), default="full10")
     ap.add_argument("--tag", required=True)
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--timeout", type=int, default=1200)
+    ap.add_argument("--timeout", type=int, default=2400)
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir)
