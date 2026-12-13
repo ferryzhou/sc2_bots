@@ -1,0 +1,525 @@
+"""Render a StarCraft II .SC2Replay into a 2D tactical MP4 video locally.
+
+Uses the headless Linux SC2 4.10 engine via python-sc2's run_replay() to read
+exact per-step unit positions, health/shields, terrain height, and bases for
+both players, renders frames with numpy, and pipes raw RGB frames into ffmpeg.
+
+Usage:
+    ~/venv/bin/python analysis/render_replay_video.py <replay.SC2Replay> [output.mp4]
+    ~/venv/bin/python analysis/render_replay_video.py <replay.SC2Replay> --speed 8 --fps 30
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+from s2clientprotocol import sc2api_pb2 as sc_pb
+from sc2.bot_ai import BotAI
+from sc2.controller import Controller
+from sc2.ids.unit_typeid import UnitTypeId
+from sc2.main import run_replay
+
+# Minimal 5x7 uppercase/digit/symbol bitmap font (pure numpy, no Pillow needed)
+FONT_5X7: dict[str, list[str]] = {
+    "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
+    "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+    "2": ["01110", "10001", "00001", "00110", "01000", "10000", "11111"],
+    "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
+    "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+    "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+    "6": ["01110", "10000", "11110", "10001", "10001", "10001", "01110"],
+    "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+    "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+    "9": ["01110", "10001", "10001", "01111", "00001", "00001", "01110"],
+    "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "B": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+    "C": ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
+    "D": ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+    "E": ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+    "F": ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+    "G": ["01110", "10001", "10000", "10111", "10001", "10001", "01110"],
+    "H": ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "I": ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
+    "J": ["00111", "00010", "00010", "00010", "10010", "10010", "01100"],
+    "K": ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+    "L": ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+    "M": ["10001", "11011", "10101", "10001", "10001", "10001", "10001"],
+    "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+    "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+    "P": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+    "Q": ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
+    "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+    "S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+    "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+    "U": ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+    "V": ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+    "W": ["10001", "10001", "10001", "10001", "10101", "11011", "10001"],
+    "X": ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
+    "Y": ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+    "Z": ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
+    ":": ["00000", "00100", "00100", "00000", "00100", "00100", "00000"],
+    "/": ["00001", "00010", "00010", "00100", "01000", "01000", "10000"],
+    "-": ["00000", "00000", "00000", "11111", "00000", "00000", "00000"],
+    ".": ["00000", "00000", "00000", "00000", "00000", "00100", "00100"],
+    "|": ["00100", "00100", "00100", "00100", "00100", "00100", "00100"],
+    " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+}
+
+WORKER_TYPES = {UnitTypeId.PROBE, UnitTypeId.SCV, UnitTypeId.DRONE}
+TOWN_HALL_TYPES = {
+    UnitTypeId.NEXUS,
+    UnitTypeId.COMMANDCENTER,
+    UnitTypeId.ORBITALCOMMAND,
+    UnitTypeId.PLANETARYFORTRESS,
+    UnitTypeId.HATCHERY,
+    UnitTypeId.LAIR,
+    UnitTypeId.HIVE,
+}
+IGNORE_TYPES = {
+    UnitTypeId.LARVA,
+    UnitTypeId.EGG,
+    UnitTypeId.BROODLING,
+    UnitTypeId.INTERCEPTOR,
+}
+
+
+def draw_text(
+    img: np.ndarray,
+    text: str,
+    x: int,
+    y: int,
+    color: tuple[int, int, int],
+    scale: int = 2,
+) -> None:
+    h, w, _ = img.shape
+    cx = x
+    for ch in text.upper():
+        glyph = FONT_5X7.get(ch, FONT_5X7[" "])
+        for gy, row in enumerate(glyph):
+            for gx, bit in enumerate(row):
+                if bit == "1":
+                    y0 = y + gy * scale
+                    x0 = cx + gx * scale
+                    y1 = min(h, y0 + scale)
+                    x1 = min(w, x0 + scale)
+                    if y0 >= 0 and x0 >= 0 and y0 < h and x0 < w:
+                        img[y0:y1, x0:x1] = color
+        cx += 6 * scale
+
+
+def draw_filled_circle(
+    img: np.ndarray,
+    cx: int,
+    cy: int,
+    r: int,
+    color: tuple[int, int, int],
+    border: tuple[int, int, int] | None = None,
+) -> None:
+    h, w, _ = img.shape
+    y0 = max(0, cy - r)
+    y1 = min(h, cy + r + 1)
+    x0 = max(0, cx - r)
+    x1 = min(w, cx + r + 1)
+    if y0 >= y1 or x0 >= x1:
+        return
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    dist2 = (xx - cx) ** 2 + (yy - cy) ** 2
+    mask = dist2 <= r * r
+    img[y0:y1, x0:x1][mask] = color
+    if border is not None and r >= 3:
+        ring = mask & (dist2 >= (r - 1) ** 2)
+        img[y0:y1, x0:x1][ring] = border
+
+
+def draw_filled_rect(
+    img: np.ndarray,
+    cx: int,
+    cy: int,
+    half: int,
+    color: tuple[int, int, int],
+    border: tuple[int, int, int] | None = None,
+) -> None:
+    h, w, _ = img.shape
+    y0 = max(0, cy - half)
+    y1 = min(h, cy + half + 1)
+    x0 = max(0, cx - half)
+    x1 = min(w, cx + half + 1)
+    if y0 >= y1 or x0 >= x1:
+        return
+    img[y0:y1, x0:x1] = color
+    if border is not None and (y1 - y0) >= 3 and (x1 - x0) >= 3:
+        img[y0, x0:x1] = border
+        img[y1 - 1, x0:x1] = border
+        img[y0:y1, x0] = border
+        img[y0:y1, x1 - 1] = border
+
+
+def draw_diamond(
+    img: np.ndarray,
+    cx: int,
+    cy: int,
+    r: int,
+    color: tuple[int, int, int],
+) -> None:
+    h, w, _ = img.shape
+    y0 = max(0, cy - r)
+    y1 = min(h, cy + r + 1)
+    x0 = max(0, cx - r)
+    x1 = min(w, cx + r + 1)
+    if y0 >= y1 or x0 >= x1:
+        return
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    mask = (np.abs(xx - cx) + np.abs(yy - cy)) <= r
+    img[y0:y1, x0:x1][mask] = color
+    if 0 <= cy < h and 0 <= cx < w:
+        img[cy, cx] = (255, 255, 255)
+
+
+class ReplayVideoRenderer(BotAI):
+    def __init__(
+        self,
+        output_path: str,
+        fps: int = 30,
+        speed: float = 8.0,
+        map_pixels: int = 960,
+        title: str = "SC2 REPLAY",
+    ):
+        super().__init__()
+        self.output_path = output_path
+        self.fps = fps
+        self.speed = speed
+        self.map_pixels = map_pixels
+        self.title = title
+        self.hud_height = 72
+        self.ffmpeg_proc: subprocess.Popen | None = None
+        self.base_canvas: np.ndarray | None = None
+        self.frame_w = 0
+        self.frame_h = 0
+        self.x0 = 0
+        self.y0 = 0
+        self.map_w = 1
+        self.map_h = 1
+        self.scale = 1.0
+        self.frames_written = 0
+        self.next_render_time = 0.0
+        # Game time between successive rendered video frames
+        self.game_dt = speed / float(fps)
+
+    async def on_start(self):
+        area = self.game_info.playable_area
+        self.x0 = int(area.x)
+        self.y0 = int(area.y)
+        self.map_w = max(1, int(area.width))
+        self.map_h = max(1, int(area.height))
+
+        # Scale playable area to fit within map_pixels while preserving aspect ratio
+        self.scale = self.map_pixels / float(max(self.map_w, self.map_h))
+        pw = int(round(self.map_w * self.scale))
+        ph = int(round(self.map_h * self.scale))
+        # Ensure even dimensions for yuv420p H.264
+        pw += pw % 2
+        ph += ph % 2
+        self.frame_w = pw
+        self.frame_h = ph + self.hud_height
+        if self.frame_h % 2:
+            self.hud_height += 1
+            self.frame_h += 1
+
+        # Build terrain background from terrain_height and pathing_grid
+        th = self.game_info.terrain_height.data_numpy  # shape (H, W)
+        pg = self.game_info.pathing_grid.data_numpy  # shape (H, W), 1=pathable
+
+        # Slice playable area and flip vertically so SC2 y-up matches image y-down
+        th_crop = th[self.y0 : self.y0 + self.map_h, self.x0 : self.x0 + self.map_w][::-1, :]
+        pg_crop = pg[self.y0 : self.y0 + self.map_h, self.x0 : self.x0 + self.map_w][::-1, :]
+
+        # Nearest-neighbor upsample to (ph, pw)
+        ys = np.clip((np.arange(ph) / self.scale).astype(int), 0, self.map_h - 1)
+        xs = np.clip((np.arange(pw) / self.scale).astype(int), 0, self.map_w - 1)
+        th_up = th_crop[np.ix_(ys, xs)].astype(np.float32)
+        pg_up = pg_crop[np.ix_(ys, xs)]
+
+        # Normalize terrain height for clean contrast
+        t_min, t_max = float(th_up.min()), float(th_up.max())
+        t_norm = (th_up - t_min) / max(1.0, (t_max - t_min))
+
+        bg = np.zeros((ph, pw, 3), dtype=np.uint8)
+        # Playable terrain: slate blue-gray shaded by elevation
+        playable = pg_up > 0
+        bg[playable, 0] = np.clip(24 + t_norm[playable] * 34, 0, 255).astype(np.uint8)
+        bg[playable, 1] = np.clip(32 + t_norm[playable] * 42, 0, 255).astype(np.uint8)
+        bg[playable, 2] = np.clip(42 + t_norm[playable] * 50, 0, 255).astype(np.uint8)
+        # Unpathable cliffs/void: darker
+        unplayable = ~playable
+        bg[unplayable, 0] = np.clip(12 + t_norm[unplayable] * 14, 0, 255).astype(np.uint8)
+        bg[unplayable, 1] = np.clip(16 + t_norm[unplayable] * 16, 0, 255).astype(np.uint8)
+        bg[unplayable, 2] = np.clip(22 + t_norm[unplayable] * 20, 0, 255).astype(np.uint8)
+
+        # Subtle 16-tile grid
+        grid_step = int(round(16 * self.scale))
+        if grid_step > 8:
+            bg[::grid_step, :, :] = np.clip(bg[::grid_step, :, :].astype(np.int16) + 8, 0, 255).astype(np.uint8)
+            bg[:, ::grid_step, :] = np.clip(bg[:, ::grid_step, :].astype(np.int16) + 8, 0, 255).astype(np.uint8)
+
+        self.base_canvas = np.zeros((self.frame_h, self.frame_w, 3), dtype=np.uint8)
+        self.base_canvas[: self.hud_height, :, :] = (14, 18, 26)
+        self.base_canvas[self.hud_height - 2 : self.hud_height, :, :] = (45, 58, 78)
+        self.base_canvas[self.hud_height :, :, :] = bg
+
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-vcodec",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-s",
+            f"{self.frame_w}x{self.frame_h}",
+            "-r",
+            str(self.fps),
+            "-i",
+            "-",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            self.output_path,
+        ]
+        self.ffmpeg_proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        print(
+            f"Rendering {self.frame_w}x{self.frame_h} @ {self.fps}fps "
+            f"({self.speed:g}x game speed) -> {self.output_path}"
+        )
+
+    def _world_to_px(self, wx: float, wy: float) -> tuple[int, int]:
+        px = int(round((wx - self.x0) * self.scale))
+        py = self.hud_height + int(round((self.map_h - (wy - self.y0)) * self.scale))
+        return px, py
+
+    def _render_frame(self) -> np.ndarray:
+        frame = self.base_canvas.copy()
+
+        # Neutral resources
+        for mf in self.mineral_field:
+            px, py = self._world_to_px(mf.position.x, mf.position.y)
+            draw_filled_rect(frame, px, py, max(2, int(0.45 * self.scale)), (75, 195, 255))
+        for vg in self.vespene_geyser:
+            px, py = self._world_to_px(vg.position.x, vg.position.y)
+            draw_filled_rect(frame, px, py, max(3, int(0.8 * self.scale)), (40, 195, 130))
+
+        p1_workers = p1_army = p1_bases = 0
+        p2_workers = p2_army = p2_bases = 0
+
+        # Draw structures first, then ground units, then air units
+        structures = []
+        ground = []
+        air = []
+
+        for u in self.all_units:
+            owner = u.owner_id
+            if owner not in (1, 2):
+                continue
+            if u.type_id in IGNORE_TYPES:
+                continue
+            if u.is_structure:
+                structures.append(u)
+                if u.type_id in TOWN_HALL_TYPES and u.is_ready:
+                    if owner == 1:
+                        p1_bases += 1
+                    else:
+                        p2_bases += 1
+            else:
+                if u.type_id in WORKER_TYPES:
+                    if owner == 1:
+                        p1_workers += 1
+                    else:
+                        p2_workers += 1
+                else:
+                    if owner == 1:
+                        p1_army += 1
+                    else:
+                        p2_army += 1
+                if u.is_flying:
+                    air.append(u)
+                else:
+                    ground.append(u)
+
+        # Palette: Player 1 = Cyan/Blue (Protoss), Player 2 = Orange/Red (Zerg)
+        for u in structures:
+            px, py = self._world_to_px(u.position.x, u.position.y)
+            half = max(3, int(round(u.radius * self.scale)))
+            if u.owner_id == 1:
+                col = (14, 116, 178) if u.is_ready else (12, 68, 108)
+                brd = (125, 211, 252) if u.type_id in TOWN_HALL_TYPES else (56, 189, 248)
+            else:
+                col = (170, 42, 36) if u.is_ready else (105, 30, 28)
+                brd = (253, 186, 116) if u.type_id in TOWN_HALL_TYPES else (248, 113, 113)
+            draw_filled_rect(frame, px, py, half, col, brd)
+            self._draw_hp_bar(frame, px, py - half - 3, max(6, half * 2), u)
+
+        for u in ground:
+            px, py = self._world_to_px(u.position.x, u.position.y)
+            is_worker = u.type_id in WORKER_TYPES
+            r = max(2 if is_worker else 3, int(round(u.radius * self.scale * 1.15)))
+            if u.owner_id == 1:
+                col = (90, 175, 225) if is_worker else (56, 205, 255)
+                brd = None if is_worker else (224, 242, 254)
+            else:
+                col = (210, 120, 75) if is_worker else (255, 85, 65)
+                brd = None if is_worker else (254, 215, 170)
+            if u.weapon_cooldown > 0:
+                brd = (255, 255, 160)
+            draw_filled_circle(frame, px, py, r, col, brd)
+            if not is_worker:
+                self._draw_hp_bar(frame, px, py - r - 2, max(5, r * 2), u)
+
+        for u in air:
+            px, py = self._world_to_px(u.position.x, u.position.y)
+            r = max(4, int(round(u.radius * self.scale * 1.25)))
+            col = (103, 232, 249) if u.owner_id == 1 else (251, 146, 60)
+            draw_diamond(frame, px, py, r, col)
+            self._draw_hp_bar(frame, px, py - r - 2, max(6, r * 2), u)
+
+        # HUD top bar
+        draw_text(frame, f"TIME {self.time_formatted}  {self.speed:g}X", 16, 12, (235, 242, 250), scale=2)
+        draw_text(
+            frame,
+            f"P1 PHOENIX  B:{p1_bases} W:{p1_workers} A:{p1_army}",
+            16,
+            40,
+            (56, 205, 255),
+            scale=2,
+        )
+        draw_text(
+            frame,
+            f"P2 OPPONENT B:{p2_bases} W:{p2_workers} A:{p2_army}",
+            self.frame_w // 2 + 20,
+            40,
+            (255, 105, 75),
+            scale=2,
+        )
+
+        # Army balance bar in top-right HUD
+        bar_x0 = self.frame_w // 2 + 20
+        bar_x1 = self.frame_w - 20
+        bar_y0, bar_y1 = 14, 28
+        total_army = max(1, p1_army + p2_army)
+        split = bar_x0 + int((bar_x1 - bar_x0) * (p1_army / total_army))
+        frame[bar_y0:bar_y1, bar_x0:bar_x1] = (40, 48, 62)
+        if p1_army > 0:
+            frame[bar_y0:bar_y1, bar_x0:split] = (56, 189, 248)
+        if p2_army > 0:
+            frame[bar_y0:bar_y1, split:bar_x1] = (249, 115, 22)
+
+        return frame
+
+    def _draw_hp_bar(self, frame: np.ndarray, cx: int, y: int, width: int, u) -> None:
+        total_max = u.health_max + u.shield_max
+        if total_max <= 0:
+            return
+        ratio = (u.health + u.shield) / total_max
+        if ratio >= 0.99:
+            return
+        h, w, _ = frame.shape
+        if y < self.hud_height or y + 2 >= h:
+            return
+        x0 = max(0, cx - width // 2)
+        x1 = min(w, x0 + width)
+        if x1 <= x0:
+            return
+        frame[y : y + 2, x0:x1] = (20, 20, 20)
+        fill = x0 + max(1, int((x1 - x0) * ratio))
+        col = (74, 222, 128) if ratio > 0.5 else ((250, 204, 21) if ratio > 0.25 else (239, 68, 68))
+        frame[y : y + 2, x0:fill] = col
+
+    async def on_step(self, iteration: int):
+        if self.ffmpeg_proc is None or self.ffmpeg_proc.stdin is None:
+            return
+        if self.time + 1e-6 >= self.next_render_time:
+            frame = self._render_frame()
+            self.ffmpeg_proc.stdin.write(frame.tobytes())
+            self.frames_written += 1
+            while self.next_render_time <= self.time + 1e-6:
+                self.next_render_time += self.game_dt
+
+    async def on_end(self, game_result):
+        if self.ffmpeg_proc is not None:
+            # Hold the final frame for 1.5 seconds so the ending is easy to see
+            if self.ffmpeg_proc.stdin is not None and self.base_canvas is not None:
+                final_frame = self._render_frame()
+                for _ in range(int(self.fps * 1.5)):
+                    self.ffmpeg_proc.stdin.write(final_frame.tobytes())
+                    self.frames_written += 1
+                self.ffmpeg_proc.stdin.close()
+            self.ffmpeg_proc.wait()
+            print(f"Done: wrote {self.frames_written} frames ({self.frames_written / self.fps:.1f}s) to {self.output_path}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Render a .SC2Replay to a 2D tactical MP4")
+    parser.add_argument("replay", help="Path to .SC2Replay file")
+    parser.add_argument("output", nargs="?", help="Output .mp4 path (default: replay path with .mp4)")
+    parser.add_argument("--fps", type=int, default=30, help="Output video FPS (default: 30)")
+    parser.add_argument("--speed", type=float, default=8.0, help="Game speed multiplier (default: 8.0)")
+    parser.add_argument("--size", type=int, default=960, help="Map render size in pixels (default: 960)")
+    parser.add_argument("--fog", action="store_true", help="Show Player 1 fog of war instead of full observer vision")
+    args = parser.parse_args()
+
+    replay_path = str(Path(args.replay).resolve())
+    if not os.path.isfile(replay_path):
+        sys.exit(f"Replay not found: {replay_path}")
+
+    output_path = args.output or str(Path(replay_path).with_suffix(".mp4"))
+    output_path = str(Path(output_path).resolve())
+
+    if not args.fog:
+        async def _start_replay_no_fog(self, replay_path: str, realtime: bool, observed_id: int = 0):
+            ifopts = sc_pb.InterfaceOptions(
+                raw=True,
+                score=True,
+                show_cloaked=True,
+                show_burrowed_shadows=True,
+                show_placeholders=True,
+                raw_affects_selection=True,
+                raw_crop_to_playable_area=False,
+            )
+            req = sc_pb.RequestStartReplay(
+                replay_data=Path(replay_path).read_bytes(),
+                observed_player_id=observed_id,
+                realtime=realtime,
+                options=ifopts,
+                disable_fog=True,
+            )
+            result = await self._execute(start_replay=req)
+            assert result.status == 4, f"{result.start_replay.error} - {result.start_replay.error_details}"
+            return result
+
+        Controller.start_replay = _start_replay_no_fog
+
+    renderer = ReplayVideoRenderer(
+        output_path=output_path,
+        fps=args.fps,
+        speed=args.speed,
+        map_pixels=args.size,
+        title=Path(replay_path).stem,
+    )
+    run_replay(renderer, replay_path=replay_path, realtime=False, observed_id=1)
+
+
+if __name__ == "__main__":
+    main()

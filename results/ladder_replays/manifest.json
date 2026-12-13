@@ -1,182 +1,20 @@
 [
  {
-  "match": 4876841,
-  "opponent": "oberon",
+  "match": 5189948,
+  "opponent": "BigCheese",
   "result": "loss",
   "cause": "game_rules",
-  "when": "2026-07-15T10:32:15.306126Z",
-  "game_steps": 8113,
-  "file": "loss_oberon_4876841.SC2Replay"
+  "when": "2026-12-10T03:39:55.666937Z",
+  "game_steps": 15169,
+  "file": "loss_BigCheese_5189948.SC2Replay"
  },
  {
-  "match": 4876840,
-  "opponent": "onlyfans",
+  "match": 5189946,
+  "opponent": "taric",
   "result": "loss",
   "cause": "game_rules",
-  "when": "2026-07-15T00:57:26.883026Z",
-  "game_steps": 18562,
-  "file": "loss_onlyfans_4876840.SC2Replay"
- },
- {
-  "match": 4876476,
-  "opponent": "DasyBot",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-14T20:00:10.679618Z",
-  "game_steps": 18306,
-  "file": "loss_DasyBot_4876476.SC2Replay"
- },
- {
-  "match": 4876026,
-  "opponent": "SiriusBot",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-14T23:08:56.539654Z",
-  "game_steps": 17064,
-  "file": "loss_SiriusBot_4876026.SC2Replay"
- },
- {
-  "match": 4875922,
-  "opponent": "KoB",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-14T20:46:41.337340Z",
-  "game_steps": 15728,
-  "file": "loss_KoB_4875922.SC2Replay"
- },
- {
-  "match": 4875438,
-  "opponent": "nida",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-14T08:25:39.650971Z",
-  "game_steps": 21941,
-  "file": "loss_nida_4875438.SC2Replay"
- },
- {
-  "match": 4875437,
-  "opponent": "ZEALOCALYPSE",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-13T22:28:20.763266Z",
-  "game_steps": 10024,
-  "file": "loss_ZEALOCALYPSE_4875437.SC2Replay"
- },
- {
-  "match": 4875408,
-  "opponent": "sharpy_protoss_test1",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-14T00:42:02.262342Z",
-  "game_steps": 15702,
-  "file": "loss_sharpy_protoss_test1_4875408.SC2Replay"
- },
- {
-  "match": 4875403,
-  "opponent": "OneBaseStalkerBot",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-14T01:49:13.787198Z",
-  "game_steps": 12620,
-  "file": "loss_OneBaseStalkerBot_4875403.SC2Replay"
- },
- {
-  "match": 4875380,
-  "opponent": "Horizon",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-13T20:57:21.712207Z",
-  "game_steps": 46458,
-  "file": "loss_Horizon_4875380.SC2Replay"
- },
- {
-  "match": 4875311,
-  "opponent": "zig-reapers",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-14T07:29:21.260396Z",
-  "game_steps": 12796,
-  "file": "loss_zig-reapers_4875311.SC2Replay"
- },
- {
-  "match": 4875284,
-  "opponent": "Asteria",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-14T03:59:56.613516Z",
-  "game_steps": 20536,
-  "file": "loss_Asteria_4875284.SC2Replay"
- },
- {
-  "match": 4875201,
-  "opponent": "Persephone",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-14T11:37:12.916730Z",
-  "game_steps": 13938,
-  "file": "loss_Persephone_4875201.SC2Replay"
- },
- {
-  "match": 4875176,
-  "opponent": "Klakinn",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-13T23:46:39.371033Z",
-  "game_steps": 15245,
-  "file": "loss_Klakinn_4875176.SC2Replay"
- },
- {
-  "match": 4874976,
-  "opponent": "Lissy",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-14T12:02:20.293839Z",
-  "game_steps": 19604,
-  "file": "loss_Lissy_4874976.SC2Replay"
- },
- {
-  "match": 4874532,
-  "opponent": "StarK234_0001",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-13T23:11:02.386868Z",
-  "game_steps": 14820,
-  "file": "loss_StarK234_0001_4874532.SC2Replay"
- },
- {
-  "match": 4874515,
-  "opponent": "Terranosaur",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-14T09:14:02.041227Z",
-  "game_steps": 24944,
-  "file": "loss_Terranosaur_4874515.SC2Replay"
- },
- {
-  "match": 4874028,
-  "opponent": "sharpy_protoss_test1",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-13T02:49:26.657575Z",
-  "game_steps": 16370,
-  "file": "loss_sharpy_protoss_test1_4874028.SC2Replay"
- },
- {
-  "match": 4873955,
-  "opponent": "Asteria",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-13T05:20:08.177590Z",
-  "game_steps": 19786,
-  "file": "loss_Asteria_4873955.SC2Replay"
- },
- {
-  "match": 4873909,
-  "opponent": "Hestia",
-  "result": "loss",
-  "cause": "game_rules",
-  "when": "2026-07-13T04:16:18.927240Z",
-  "game_steps": 25898,
-  "file": "loss_Hestia_4873909.SC2Replay"
+  "when": "2026-12-10T03:39:32.235291Z",
+  "game_steps": 15094,
+  "file": "loss_taric_5189946.SC2Replay"
  }
 ]
