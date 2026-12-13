@@ -2086,6 +2086,19 @@ def test_iter65_two_base_robobay_vs_swarmhost_and_spine_guard():
     assert UnitID.ROBOTICSBAY in queued
 
 
+def test_version_logging_and_release_metadata():
+    """PhoenixBot exposes non-empty BOT_VERSION / BOT_ITER / GIT_SHA and logs it in on_start."""
+    from bot.version import BOT_ITER, BOT_VERSION, GIT_SHA
+    import inspect
+    from bot.main import PhoenixBot
+
+    assert isinstance(BOT_ITER, int) and BOT_ITER >= 65
+    assert isinstance(GIT_SHA, str) and len(GIT_SHA) >= 7
+    assert BOT_VERSION == f"iter{BOT_ITER}-{GIT_SHA}"
+    src = inspect.getsource(PhoenixBot.on_start)
+    assert "BOT_VERSION" in src and "Tag:phoenix_" in src
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

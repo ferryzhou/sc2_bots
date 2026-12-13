@@ -1,0 +1,3 @@
+{"uploaded_at":"2026-12-08T08:00:00Z","iter":56,"version":"iter56-27730a9","git_sha":"27730a9","git_tag":"phoenix-iter56","bot_id":772,"zip_md5":null,"notes":"Peak 1722 ELO era (Dec 8 21:00 UTC, on_start:108)"}
+{"uploaded_at":null,"iter":62,"version":"iter62-0cea4d2","git_sha":"0cea4d2","git_tag":"phoenix-iter62","bot_id":772,"zip_md5":null,"notes":"All-time MicroMachine records (15:45, 9625 killed); Sentry Guardian Shield + HT Feedback"}
+{"uploaded_at":"2026-12-10T03:59:38Z","iter":65,"version":"iter65-50631cd","git_sha":"50631cd","git_tag":"phoenix-iter65","bot_id":772,"zip_md5":"51645c2abd094690ce9c0490dfc5d0e0","notes":"Current live AI Arena upload (on_start:110); Iter 63-65 Anti-Siege Tempests, 1-base release, 2-base SwarmHost RoboBay"}

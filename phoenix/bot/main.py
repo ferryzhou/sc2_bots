@@ -33,6 +33,7 @@ from bot.macro import MacroMixin
 from bot.micro import MicroMixin
 from bot.production import ProductionMixin
 from bot.strategy import StrategyMixin
+from bot.version import BOT_ITER, BOT_VERSION, GIT_SHA
 from bot.tuning import Tuner
 
 
@@ -107,6 +108,10 @@ class PhoenixBot(
             UnitID.STALKER: {"proportion": round(1.0 - z, 3), "priority": 0},
             UnitID.ZEALOT: {"proportion": round(z, 3), "priority": 1},
         }
+        logger.info(
+            f"PhoenixBot version: {BOT_VERSION} (iter={BOT_ITER}, sha={GIT_SHA})"
+        )
+        await self.chat_send(f"Tag:phoenix_{BOT_VERSION}", team_only=True)
         logger.info(
             f"tuning sample: { {k: round(v, 2) for k, v in p.items()} }"
         )
