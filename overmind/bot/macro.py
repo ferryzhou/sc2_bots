@@ -1,0 +1,386 @@
+"""Symbolic Zerg macro executor driven by OvermindBot's MacroAction.
+
+Translates high-level Offline-RL decisions (DRONE_GREED, EXPAND_MACRO,
+TECH_LAIR_ROACH, ARMY_ROACH_HYDRA, DEFEND_RUSH, etc.) into clean Zerg
+production: injects, Overlords, Hatcheries, tech structures, upgrades,
+gas saturation, macro hatches, and larva spending.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .rl_schema import MacroAction
+
+
+class ZergMacroExecutor:
+    """Executes concrete Zerg macro orders for the currently active MacroAction."""
+
+    def __init__(self) -> None:
+        self._last_distribute_iter: int = -100
+
+    async def execute(self, bot: Any, action: MacroAction, iteration: int = 0) -> None:
+        from sc2.ids.ability_id import AbilityId
+        from sc2.ids.buff_id import BuffId
+        from sc2.ids.unit_typeid import UnitTypeId
+
+        # 1. Always keep workers mining, Queens injecting/creeping, and supply unblocked
+        await self._manage_workers(bot, iteration)
+        self._inject_and_creep(bot, AbilityId, BuffId, UnitTypeId)
+        self._ensure_overlords(bot, UnitTypeId)
+        await self._ensure_base_infrastructure(bot, action, UnitTypeId)
+        await self._execute_tech_and_upgrades(bot, action, UnitTypeId)
+        self._train_queens(bot, action, UnitTypeId)
+        self._morph_ravagers_and_banes(bot, AbilityId, UnitTypeId)
+        self._spend_larva(bot, action, UnitTypeId)
+
+    async def _manage_workers(self, bot: Any, iteration: int) -> None:
+        """Eliminate idle-drone bleed and rebalance mineral/gas saturation."""
+        if bot.workers.idle.exists and bot.mineral_field.exists:
+            for drone in bot.workers.idle:
+                target_mf = None
+                if bot.townhalls.ready.exists:
+                    th = bot.townhalls.ready.closest_to(drone)
+                    near_mfs = bot.mineral_field.closer_than(10.0, th)
+                    if near_mfs.exists:
+                        target_mf = near_mfs.closest_to(drone)
+                if target_mf is None:
+                    target_mf = bot.mineral_field.closest_to(drone)
+                drone.gather(target_mf)
+
+        if iteration - self._last_distribute_iter >= 16:
+            self._last_distribute_iter = iteration
+            await bot.distribute_workers()
+
+    def _inject_and_creep(
+        self, bot: Any, AbilityId: Any, BuffId: Any, UnitTypeId: Any
+    ) -> None:
+        queens = [q for q in bot.units(UnitTypeId.QUEEN) if q.energy >= 25 and q.is_idle]
+        if not queens:
+            return
+        used: set[int] = set()
+        for th in bot.townhalls.ready:
+            if th.has_buff(BuffId.QUEENSPAWNLARVATIMER):
+                continue
+            avail = [q for q in queens if q.tag not in used]
+            if not avail:
+                break
+            queen = min(avail, key=lambda q: q.distance_to(th))
+            if queen.distance_to(th) < 25.0:
+                queen(AbilityId.EFFECT_INJECTLARVA, th)
+                used.add(queen.tag)
+
+        # Extra idle Queens with >= 50 energy drop a creep tumor toward map center
+        for q in queens:
+            if q.tag in used or q.energy < 50:
+                continue
+            target = q.position.towards(bot.game_info.map_center, 5.0)
+            q(AbilityId.BUILD_CREEPTUMOR_QUEEN, target)
+            used.add(q.tag)
+
+    def _morph_ravagers_and_banes(
+        self, bot: Any, AbilityId: Any, UnitTypeId: Any
+    ) -> None:
+        """Convert surplus vespene into Ravagers (and Banelings if Nest ready)."""
+        if bot.vespene >= 125 and bot.can_afford(UnitTypeId.RAVAGER):
+            roaches = bot.units(UnitTypeId.ROACH)
+            ravagers = bot.units(UnitTypeId.RAVAGER).amount + bot.already_pending(UnitTypeId.RAVAGER)
+            if roaches.amount >= 4 and ravagers < max(2, roaches.amount // 3):
+                roaches.first(AbilityId.MORPHTORAVAGER_RAVAGER)
+
+        if (
+            bot.structures(UnitTypeId.BANELINGNEST).ready.exists
+            and bot.vespene >= 100
+            and bot.can_afford(UnitTypeId.BANELING)
+        ):
+            lings = bot.units(UnitTypeId.ZERGLING)
+            banes = bot.units(UnitTypeId.BANELING).amount + bot.already_pending(UnitTypeId.BANELING)
+            if lings.amount >= 8 and banes < max(3, lings.amount // 4):
+                lings.first(AbilityId.MORPHZERGLINGTOBANELING_BANELING)
+
+    def _ensure_overlords(self, bot: Any, UnitTypeId: Any) -> None:
+        if bot.supply_cap >= 200:
+            return
+        pending_ov = bot.already_pending(UnitTypeId.OVERLORD)
+        if bot.supply_used < 36:
+            buffer = 4
+        elif bot.supply_used < 90:
+            buffer = 8
+        else:
+            buffer = 14
+        if bot.supply_left + pending_ov * 8 <= buffer:
+            if bot.larva.exists and bot.can_afford(UnitTypeId.OVERLORD):
+                bot.larva.first.train(UnitTypeId.OVERLORD)
+
+    async def _ensure_base_infrastructure(
+        self, bot: Any, action: MacroAction, UnitTypeId: Any
+    ) -> None:
+        # Always ensure Spawning Pool by 17 supply
+        if (
+            bot.supply_used >= 16
+            and not bot.structures(UnitTypeId.SPAWNINGPOOL).exists
+            and not bot.already_pending(UnitTypeId.SPAWNINGPOOL)
+            and bot.can_afford(UnitTypeId.SPAWNINGPOOL)
+        ):
+            pos = bot.start_location.towards(bot.game_info.map_center, 5.0)
+            await bot.build(UnitTypeId.SPAWNINGPOOL, near=pos)
+            return
+
+        # Expansion policy + macro hatch when floating minerals
+        desired_bases = min(5, max(2, bot.workers.amount // 16 + 1))
+        if action in (MacroAction.EXPAND_MACRO, MacroAction.DRONE_GREED):
+            desired_bases = min(6, bot.townhalls.amount + 1)
+        elif action == MacroAction.DEFEND_RUSH:
+            desired_bases = bot.townhalls.amount
+
+        total_hatches = bot.townhalls.amount + bot.already_pending(UnitTypeId.HATCHERY)
+        if total_hatches < desired_bases and bot.can_afford(UnitTypeId.HATCHERY):
+            await bot.expand_now()
+            return
+
+        # Macro hatch if floating > 900 minerals and low on larva
+        if (
+            bot.minerals >= 900
+            and bot.larva.amount <= 4
+            and bot.already_pending(UnitTypeId.HATCHERY) == 0
+            and bot.townhalls.amount >= 2
+            and bot.can_afford(UnitTypeId.HATCHERY)
+        ):
+            pos = bot.start_location.towards(bot.game_info.map_center, 7.0)
+            await bot.build(UnitTypeId.HATCHERY, near=pos)
+            return
+
+        # Extractors: never starve minerals by over-taking gas early
+        if bot.workers.amount < 28:
+            desired_gas = 1
+        elif bot.workers.amount < 40:
+            desired_gas = 2
+        elif bot.workers.amount < 52:
+            desired_gas = 3
+        else:
+            desired_gas = min(bot.townhalls.amount * 2, 5)
+        if bot.vespene >= 450:
+            desired_gas = min(desired_gas, bot.gas_buildings.amount)
+
+        if (
+            bot.structures(UnitTypeId.SPAWNINGPOOL).exists
+            and bot.workers.amount >= 18
+            and bot.gas_buildings.amount + bot.already_pending(UnitTypeId.EXTRACTOR) < desired_gas
+            and bot.can_afford(UnitTypeId.EXTRACTOR)
+        ):
+            for th in bot.townhalls.ready:
+                geysers = bot.vespene_geyser.closer_than(10.0, th)
+                for geyser in geysers:
+                    if not bot.gas_buildings.closer_than(1.0, geyser).exists:
+                        drone = bot.workers.closest_to(geyser)
+                        if drone:
+                            drone.build_gas(geyser)
+                            return
+
+        # Static defense when defending rush
+        if (
+            action == MacroAction.DEFEND_RUSH
+            and bot.townhalls.exists
+            and bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists
+            and bot.structures(UnitTypeId.SPINECRAWLER).amount
+            + bot.already_pending(UnitTypeId.SPINECRAWLER)
+            < 2
+            and bot.can_afford(UnitTypeId.SPINECRAWLER)
+        ):
+            anchor = bot.townhalls.closest_to(bot.game_info.map_center).position
+            await bot.build(
+                UnitTypeId.SPINECRAWLER,
+                near=anchor.towards(bot.game_info.map_center, 4.0),
+            )
+
+    async def _execute_tech_and_upgrades(
+        self, bot: Any, action: MacroAction, UnitTypeId: Any
+    ) -> None:
+        from sc2.ids.upgrade_id import UpgradeId
+
+        if not bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists:
+            return
+
+        # Lair
+        has_lair = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).exists
+        if (
+            (
+                action in (
+                    MacroAction.TECH_LAIR_ROACH,
+                    MacroAction.TECH_HYDRA_LURKER,
+                    MacroAction.TECH_SPIRE_ANTI_AIR,
+                )
+                or bot.workers.amount >= 38
+            )
+            and not has_lair
+            and not bot.already_pending(UnitTypeId.LAIR)
+            and bot.can_afford(UnitTypeId.LAIR)
+            and bot.townhalls(UnitTypeId.HATCHERY).ready.idle.exists
+        ):
+            bot.townhalls(UnitTypeId.HATCHERY).ready.idle.first.build(UnitTypeId.LAIR)
+
+        # Roach Warren
+        if (
+            (action in (MacroAction.TECH_LAIR_ROACH, MacroAction.ARMY_ROACH_RAVAGER) or bot.workers.amount >= 30)
+            and not bot.structures(UnitTypeId.ROACHWARREN).exists
+            and not bot.already_pending(UnitTypeId.ROACHWARREN)
+            and bot.can_afford(UnitTypeId.ROACHWARREN)
+        ):
+            pos = bot.start_location.towards(bot.game_info.map_center, 6.0)
+            await bot.build(UnitTypeId.ROACHWARREN, near=pos)
+
+        # Baneling Nest
+        if (
+            action in (MacroAction.TECH_LING_BANE, MacroAction.ARMY_LING_BANE)
+            and not bot.structures(UnitTypeId.BANELINGNEST).exists
+            and not bot.already_pending(UnitTypeId.BANELINGNEST)
+            and bot.can_afford(UnitTypeId.BANELINGNEST)
+        ):
+            pos = bot.start_location.towards(bot.game_info.map_center, 6.0)
+            await bot.build(UnitTypeId.BANELINGNEST, near=pos)
+
+        # Evolution Chamber for +1/+2 ranged & carapace
+        if (
+            bot.workers.amount >= 36
+            and bot.structures(UnitTypeId.EVOLUTIONCHAMBER).amount
+            + bot.already_pending(UnitTypeId.EVOLUTIONCHAMBER)
+            < 1
+            and bot.can_afford(UnitTypeId.EVOLUTIONCHAMBER)
+        ):
+            pos = bot.start_location.towards(bot.game_info.map_center, 5.0)
+            await bot.build(UnitTypeId.EVOLUTIONCHAMBER, near=pos)
+
+        # Hydralisk Den
+        lair_ready = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).ready.exists
+        if (
+            lair_ready
+            and (action in (MacroAction.TECH_HYDRA_LURKER, MacroAction.ARMY_ROACH_HYDRA) or bot.workers.amount >= 48)
+            and not bot.structures(UnitTypeId.HYDRALISKDEN).exists
+            and not bot.already_pending(UnitTypeId.HYDRALISKDEN)
+            and bot.can_afford(UnitTypeId.HYDRALISKDEN)
+        ):
+            pos = bot.start_location.towards(bot.game_info.map_center, 6.0)
+            await bot.build(UnitTypeId.HYDRALISKDEN, near=pos)
+
+        # Spire
+        if (
+            lair_ready
+            and action == MacroAction.TECH_SPIRE_ANTI_AIR
+            and not bot.structures({UnitTypeId.SPIRE, UnitTypeId.GREATERSPIRE}).exists
+            and not bot.already_pending(UnitTypeId.SPIRE)
+            and bot.can_afford(UnitTypeId.SPIRE)
+        ):
+            pos = bot.start_location.towards(bot.game_info.map_center, 6.0)
+            await bot.build(UnitTypeId.SPIRE, near=pos)
+
+        # Key upgrades
+        pool = bot.structures(UnitTypeId.SPAWNINGPOOL).ready.idle
+        if pool.exists and bot.already_pending_upgrade(UpgradeId.ZERGLINGMOVEMENTSPEED) == 0:
+            if bot.can_afford(UpgradeId.ZERGLINGMOVEMENTSPEED):
+                pool.first.research(UpgradeId.ZERGLINGMOVEMENTSPEED)
+
+        rw = bot.structures(UnitTypeId.ROACHWARREN).ready.idle
+        if lair_ready and rw.exists and bot.already_pending_upgrade(UpgradeId.GLIALRECONSTITUTION) == 0:
+            if bot.can_afford(UpgradeId.GLIALRECONSTITUTION):
+                rw.first.research(UpgradeId.GLIALRECONSTITUTION)
+
+        hd = bot.structures(UnitTypeId.HYDRALISKDEN).ready.idle
+        if hd.exists:
+            for upg in (UpgradeId.EVOLVEGROOVEDSPINES, UpgradeId.EVOLVEMUSCULARAUGMENTS):
+                if bot.already_pending_upgrade(upg) == 0 and bot.can_afford(upg):
+                    hd.first.research(upg)
+                    break
+
+        evo = bot.structures(UnitTypeId.EVOLUTIONCHAMBER).ready.idle
+        if evo.exists:
+            for upg in (
+                UpgradeId.ZERGMISSILEWEAPONSLEVEL1,
+                UpgradeId.ZERGGROUNDARMORSLEVEL1,
+                UpgradeId.ZERGMISSILEWEAPONSLEVEL2,
+                UpgradeId.ZERGGROUNDARMORSLEVEL2,
+            ):
+                if bot.already_pending_upgrade(upg) == 0 and bot.can_afford(upg):
+                    evo.first.research(upg)
+                    break
+
+    def _train_queens(self, bot: Any, action: MacroAction, UnitTypeId: Any) -> None:
+        if not bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists:
+            return
+        target_queens = min(8, bot.townhalls.amount + (2 if action == MacroAction.DEFEND_RUSH else 1))
+        total_queens = bot.units(UnitTypeId.QUEEN).amount + bot.already_pending(UnitTypeId.QUEEN)
+        if total_queens >= target_queens:
+            return
+        for th in bot.townhalls.ready.idle:
+            if bot.can_afford(UnitTypeId.QUEEN):
+                th.train(UnitTypeId.QUEEN)
+                break
+
+    def _spend_larva(self, bot: Any, action: MacroAction, UnitTypeId: Any) -> None:
+        if not bot.larva.exists:
+            return
+
+        pool_ready = bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists
+        rw_ready = bot.structures(UnitTypeId.ROACHWARREN).ready.exists
+        hd_ready = bot.structures(UnitTypeId.HYDRALISKDEN).ready.exists
+        spire_ready = bot.structures({UnitTypeId.SPIRE, UnitTypeId.GREATERSPIRE}).ready.exists
+        worker_cap = 75 if action == MacroAction.DRONE_GREED else 66
+
+        for larva in bot.larva:
+            if bot.supply_left < 2:
+                break
+
+            # Always train 4 safety Zerglings as soon as Pool finishes (prevents 2:30 proxy/zealot deaths)
+            if (
+                pool_ready
+                and bot.time < 220.0
+                and bot.units(UnitTypeId.ZERGLING).amount
+                + bot.already_pending(UnitTypeId.ZERGLING) * 2
+                < 4
+                and bot.can_afford(UnitTypeId.ZERGLING)
+            ):
+                larva.train(UnitTypeId.ZERGLING)
+                continue
+
+            # Pure drone / macro modes
+            if action in (MacroAction.DRONE_GREED, MacroAction.DRONE_SAFE, MacroAction.EXPAND_MACRO):
+                if (
+                    bot.workers.amount + bot.already_pending(UnitTypeId.DRONE) < worker_cap
+                    and bot.can_afford(UnitTypeId.DRONE)
+                ):
+                    larva.train(UnitTypeId.DRONE)
+                    continue
+
+            # Anti-air Spire mode
+            if action == MacroAction.TECH_SPIRE_ANTI_AIR and spire_ready:
+                if bot.can_afford(UnitTypeId.CORRUPTOR):
+                    larva.train(UnitTypeId.CORRUPTOR)
+                    continue
+
+            # Roach / Hydra mix
+            if action in (
+                MacroAction.ARMY_ROACH_HYDRA,
+                MacroAction.TECH_HYDRA_LURKER,
+                MacroAction.ATTACK_TIMING,
+            ):
+                hydras = bot.units(UnitTypeId.HYDRALISK).amount
+                roaches = bot.units(UnitTypeId.ROACH).amount
+                if hd_ready and hydras <= roaches * 1.2 and bot.can_afford(UnitTypeId.HYDRALISK):
+                    larva.train(UnitTypeId.HYDRALISK)
+                    continue
+                if rw_ready and bot.can_afford(UnitTypeId.ROACH):
+                    larva.train(UnitTypeId.ROACH)
+                    continue
+
+            # Roach / Ravager mode
+            if action in (MacroAction.ARMY_ROACH_RAVAGER, MacroAction.TECH_LAIR_ROACH) and rw_ready:
+                if bot.can_afford(UnitTypeId.ROACH):
+                    larva.train(UnitTypeId.ROACH)
+                    continue
+
+            # Ling / Bane or mineral dump fallback
+            if pool_ready and bot.can_afford(UnitTypeId.ZERGLING):
+                larva.train(UnitTypeId.ZERGLING)
+                continue
+
+            if bot.workers.amount < worker_cap and bot.can_afford(UnitTypeId.DRONE):
+                larva.train(UnitTypeId.DRONE)

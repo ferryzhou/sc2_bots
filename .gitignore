@@ -22,6 +22,7 @@ venv/
 # Training history
 training_history/
 models/
+!overmind/models/
 
 # Log files
 *.log
@@ -32,10 +33,12 @@ replays/
 # ares-sc2 runtime data (build winrate history, logs)
 phoenix/data/
 archon/data/
+overmind/data/
 
 # AI Arena ladder zips (build artifacts)
 PhoenixBot.zip
 ArchonBot.zip
+OvermindBot.zip
 results/versus_logs/
 
 # Ladder replay binaries (regenerable via harness/ladder_replays.py; keep manifest)

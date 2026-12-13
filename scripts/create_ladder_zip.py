@@ -26,6 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BOT_REGISTRY = {
     "phoenix": ("PhoenixBot", "protoss_builds.yml"),
     "archon": ("ArchonBot", "protoss_builds.yml"),
+    "overmind": ("OvermindBot", "zerg_builds.yml"),
 }
 
 BOT_FILES = ["run.py", "ladder.py", "config.yml"]
@@ -92,6 +93,8 @@ def main() -> None:
         for name in [*BOT_FILES, builds_yml]:
             shutil.copy2(bot_dir / name, staging / name)
         copy_package(bot_dir / BOT_PACKAGE, staging / BOT_PACKAGE, args.py_tag)
+        if (bot_dir / "models").is_dir():
+            shutil.copytree(bot_dir / "models", staging / "models")
         for dst_name, rel_src in DEPENDENCIES.items():
             copy_package(sp / rel_src, staging / dst_name, args.py_tag)
 
