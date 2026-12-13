@@ -126,9 +126,30 @@ PLAYER_FEATURE_KEYS = [
     "recent_trade_60s",
     "prod_idle_sec",
     "third_base_delay",
+    # v4 spatial & map-control features (normalized by spawn_dist)
+    "home_deaths_60s",
+    "enemy_base_pressure_60s",
+    "frontline_pos_60s",
+    "frontline_pos_all",
+    "proxy_closeness",
+    "exp_spread",
+    # v4 peak-to-current drawdown features
+    "army_drawdown",
+    "worker_drawdown",
+    "income_drawdown",
+    "supply_drawdown",
     "is_protoss",
     "is_terran",
     "is_zerg",
+]
+
+# Symmetric context keys (invariant to P1 <-> P2 swap, used by time/matchup-aware GBDT).
+CONTEXT_KEYS = [
+    "game_time_sec",
+    "is_mirror",
+    "has_protoss",
+    "has_terran",
+    "has_zerg",
 ]
 
 # Scale-invariant, exact-antisymmetric P1 vs P2 log-ratio features.
@@ -199,6 +220,9 @@ def load_replay_events(path: str | Path) -> dict[str, Any] | None:
     units: dict[int, list[Any]] = {}  # unit_id -> [owner_pid, name, born, died]
     init_by_pid: dict[int, list[tuple[int, str]]] = defaultdict(list)
     born_by_pid: dict[int, list[tuple[int, str]]] = defaultdict(list)
+    init_locs: dict[int, list[tuple[int, str, float, float]]] = defaultdict(list)
+    death_events: list[tuple[int, int, str, float, float]] = []  # (sec, owner_pid, name, x, y)
+    main_loc: dict[int, tuple[float, float]] = {}
     stats: dict[int, list[Any]] = defaultdict(list)
     upgrades: dict[int, list[tuple[int, str]]] = defaultdict(list)
 
@@ -210,12 +234,19 @@ def load_replay_events(path: str | Path) -> dict[str, Any] | None:
             if owner and name:
                 units.setdefault(e.unit_id, [owner, name, e.second, None])
                 init_by_pid[owner].append((e.second, name))
+                ex, ey = getattr(e, "x", None), getattr(e, "y", None)
+                if ex is not None and ey is not None:
+                    init_locs[owner].append((e.second, name, float(ex), float(ey)))
         elif ename == "UnitBornEvent":
             owner = getattr(e, "control_pid", None)
             name = getattr(getattr(e, "unit", None), "name", None) or getattr(e, "unit_type_name", None)
             if owner and name:
                 units.setdefault(e.unit_id, [owner, name, e.second, None])
                 born_by_pid[owner].append((e.second, name))
+                if owner in (1, 2) and owner not in main_loc and name in TH_NAMES and e.second <= 10:
+                    ex, ey = getattr(e, "x", None), getattr(e, "y", None)
+                    if ex is not None and ey is not None:
+                        main_loc[owner] = (float(ex), float(ey))
         elif ename == "UnitTypeChangeEvent":
             if e.unit_id in units:
                 new_name = getattr(e, "unit_type_name", None)
@@ -224,6 +255,11 @@ def load_replay_events(path: str | Path) -> dict[str, Any] | None:
         elif ename == "UnitDiedEvent":
             if e.unit_id in units:
                 units[e.unit_id][3] = e.second
+                ex, ey = getattr(e, "x", None), getattr(e, "y", None)
+                if ex is not None and ey is not None:
+                    owner, uname = units[e.unit_id][0], units[e.unit_id][1]
+                    if owner in (1, 2):
+                        death_events.append((e.second, owner, uname, float(ex), float(ey)))
         elif ename == "PlayerStatsEvent":
             stats[e.pid].append(e)
         elif ename == "UpgradeCompleteEvent":
@@ -269,6 +305,9 @@ def load_replay_events(path: str | Path) -> dict[str, Any] | None:
         "units": units,
         "init_by_pid": init_by_pid,
         "born_by_pid": born_by_pid,
+        "init_locs": init_locs,
+        "death_events": death_events,
+        "main_loc": main_loc,
         "stats": stats,
         "upgrades": upgrades,
     }
@@ -476,6 +515,88 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
     else:
         third_base_delay = 0.0
 
+    # v4 peak-to-current drawdowns up to cutoff (catches sudden army/worker collapses).
+    peak_army = max(
+        (
+            float(getattr(e, "minerals_used_active_forces", 0) + getattr(e, "vespene_used_active_forces", 0))
+            for e in stats[pid]
+            if e.second <= cutoff
+        ),
+        default=0.0,
+    )
+    peak_workers = max((float(getattr(e, "workers_active_count", 0)) for e in stats[pid] if e.second <= cutoff), default=0.0)
+    peak_income = max(
+        (
+            float(getattr(e, "minerals_collection_rate", 0) + getattr(e, "vespene_collection_rate", 0))
+            for e in stats[pid]
+            if e.second <= cutoff
+        ),
+        default=0.0,
+    )
+    peak_supply = max((float(getattr(e, "food_used", 0)) for e in stats[pid] if e.second <= cutoff), default=0.0)
+    army_drawdown = active_army / max(200.0, peak_army)
+    worker_drawdown = workers / max(12.0, peak_workers)
+    income_drawdown = income / max(400.0, peak_income)
+    supply_drawdown = food_used / max(15.0, peak_supply)
+
+    # v4 spatial fight location, home-defense pressure, proxy closeness & expansion spread.
+    home_deaths_60s = 0.0
+    enemy_base_pressure_60s = 0.0
+    frontline_pos_60s = 0.5
+    frontline_pos_all = 0.5
+    proxy_closeness = 0.0
+    exp_spread = 0.0
+
+    main_loc = parsed.get("main_loc") or {}
+    if pid in main_loc and enemy in main_loc:
+        mx, my = main_loc[pid]
+        ex, ey = main_loc[enemy]
+        spawn_dist = max(20.0, math.hypot(ex - mx, ey - my))
+        home_r = 0.28 * spawn_dist
+
+        w_sum_60 = pos_sum_60 = 0.0
+        w_sum_all = pos_sum_all = 0.0
+        for d_sec, d_owner, d_name, dx, dy in parsed.get("death_events") or ():
+            if d_sec > cutoff:
+                break
+            dv = float(val(d_name))
+            if dv <= 0.0:
+                continue
+            d_own = math.hypot(dx - mx, dy - my)
+            d_en = math.hypot(dx - ex, dy - ey)
+            # Normalized position along own_main (0.0) -> enemy_main (1.0)
+            pos = d_own / max(1.0, d_own + d_en)
+            w_sum_all += dv
+            pos_sum_all += dv * pos
+            if d_sec > cutoff - 60:
+                w_sum_60 += dv
+                pos_sum_60 += dv * pos
+                if d_owner == pid and d_own <= home_r:
+                    home_deaths_60s += dv
+                elif d_owner == enemy and d_en <= home_r:
+                    enemy_base_pressure_60s += dv
+        if w_sum_60 > 0.0:
+            frontline_pos_60s = pos_sum_60 / w_sum_60
+        if w_sum_all > 0.0:
+            frontline_pos_all = pos_sum_all / w_sum_all
+
+        # Proxy closeness: earliest forward structure built closer than mid-map to enemy main before 5:00
+        min_en_ratio = 1.0
+        max_exp_ratio = 0.0
+        for i_sec, i_name, ix, iy in (parsed.get("init_locs") or {}).get(pid, ()):
+            if i_sec > cutoff:
+                break
+            if i_sec <= 300:
+                r_en = math.hypot(ix - ex, iy - ey) / spawn_dist
+                if r_en < min_en_ratio:
+                    min_en_ratio = r_en
+            if i_name in TH_NAMES:
+                r_own = math.hypot(ix - mx, iy - my) / spawn_dist
+                if r_own > max_exp_ratio:
+                    max_exp_ratio = r_own
+        proxy_closeness = max(0.0, 0.55 - min_en_ratio)
+        exp_spread = max_exp_ratio
+
     return {
         "workers": workers,
         "bases": bases,
@@ -525,6 +646,16 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
         "recent_trade_60s": recent_trade_60s,
         "prod_idle_sec": prod_idle,
         "third_base_delay": third_base_delay,
+        "home_deaths_60s": home_deaths_60s,
+        "enemy_base_pressure_60s": enemy_base_pressure_60s,
+        "frontline_pos_60s": frontline_pos_60s,
+        "frontline_pos_all": frontline_pos_all,
+        "proxy_closeness": proxy_closeness,
+        "exp_spread": exp_spread,
+        "army_drawdown": army_drawdown,
+        "worker_drawdown": worker_drawdown,
+        "income_drawdown": income_drawdown,
+        "supply_drawdown": supply_drawdown,
         "is_protoss": 1.0 if race == "P" else 0.0,
         "is_terran": 1.0 if race == "T" else 0.0,
         "is_zerg": 1.0 if race == "Z" else 0.0,
@@ -612,6 +743,16 @@ def extract_pair_at(parsed: dict[str, Any], cutoff: int) -> dict[str, Any]:
     diff["log_splash_ratio"] = _log_ratio(s1["splash_val"], s2["splash_val"], 250.0)
     diff["log_air_ratio"] = _log_ratio(s1["air_army_val"], s2["air_army_val"], 250.0)
 
+    r1 = (parsed["players"].get(1) or {}).get("race", "?")
+    r2 = (parsed["players"].get(2) or {}).get("race", "?")
+    context = {
+        "game_time_sec": float(cutoff),
+        "is_mirror": 1.0 if r1 == r2 else 0.0,
+        "has_protoss": 1.0 if "P" in (r1, r2) else 0.0,
+        "has_terran": 1.0 if "T" in (r1, r2) else 0.0,
+        "has_zerg": 1.0 if "Z" in (r1, r2) else 0.0,
+    }
+
     return {
         "cutoff": cutoff,
         "p1": s1,
@@ -621,5 +762,6 @@ def extract_pair_at(parsed: dict[str, Any], cutoff: int) -> dict[str, Any]:
         "q1": q1,
         "q2": q2,
         "diff": diff,
+        "context": context,
         "flag_diff": {k: float(f1[k] - f2[k]) for k in FLAG_KEYS},
     }

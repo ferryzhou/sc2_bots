@@ -49,6 +49,7 @@ if _ANALYSIS_DIR not in sys.path:
     sys.path.insert(0, _ANALYSIS_DIR)
 
 from replay_features import (
+    CONTEXT_KEYS,
     FEATURE_KEYS,
     FLAG_KEYS,
     compute_player_flags,
@@ -206,8 +207,15 @@ def _eval_logistic(
     return auc, acc, brier, probs, coefs
 
 
-def _eval_gbdt(X: np.ndarray, y: np.ndarray) -> tuple[float, float, float, np.ndarray]:
-    """5-fold stratified CV with antisymmetry-augmented HistGradientBoostingClassifier."""
+def _eval_gbdt(
+    X: np.ndarray, y: np.ndarray, X_ctx: np.ndarray | None = None
+) -> tuple[float, float, float, np.ndarray]:
+    """5-fold stratified CV with antisymmetry-augmented HistGradientBoostingClassifier.
+
+    When `X_ctx` (symmetric context such as game time and matchup flags) is given,
+    it is concatenated unchanged on both `(X, ctx)` and `(-X, ctx)` so GBDT learns
+    time- and matchup-conditioned interactions while preserving exact antisymmetry.
+    """
     n_pos = int(y.sum())
     n_neg = int(len(y) - n_pos)
     n_splits = min(5, n_pos, n_neg)
@@ -217,22 +225,27 @@ def _eval_gbdt(X: np.ndarray, y: np.ndarray) -> tuple[float, float, float, np.nd
     cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
     probs = np.zeros(len(y), dtype=float)
     for tr, va in cv.split(X, y):
-        # Antisymmetric augmentation inside training fold ONLY (zero leakage):
-        # swapping P1 <-> P2 negates X and flips y.
-        X_tr = np.vstack([X[tr], -X[tr]])
+        if X_ctx is not None:
+            X_tr_pos = np.hstack([X[tr], X_ctx[tr]])
+            X_tr_neg = np.hstack([-X[tr], X_ctx[tr]])
+            X_va_pos = np.hstack([X[va], X_ctx[va]])
+            X_va_neg = np.hstack([-X[va], X_ctx[va]])
+        else:
+            X_tr_pos, X_tr_neg = X[tr], -X[tr]
+            X_va_pos, X_va_neg = X[va], -X[va]
+        X_tr = np.vstack([X_tr_pos, X_tr_neg])
         y_tr = np.concatenate([y[tr], 1 - y[tr]])
         gb = HistGradientBoostingClassifier(
-            max_depth=3,
-            learning_rate=0.05,
-            max_iter=120,
+            max_depth=4,
+            learning_rate=0.04,
+            max_iter=180,
             min_samples_leaf=15,
-            l2_regularization=2.0,
+            l2_regularization=2.5,
             random_state=42,
         )
         gb.fit(X_tr, y_tr)
-        # Symmetrized prediction: 0.5 * (P(y=1|x) + (1 - P(y=1|-x)))
-        p_pos = gb.predict_proba(X[va])[:, 1]
-        p_neg = gb.predict_proba(-X[va])[:, 1]
+        p_pos = gb.predict_proba(X_va_pos)[:, 1]
+        p_neg = gb.predict_proba(X_va_neg)[:, 1]
         probs[va] = 0.5 * (p_pos + (1.0 - p_neg))
 
     auc = float(roc_auc_score(y, probs))
@@ -261,6 +274,13 @@ def _check_symmetry(sample_paths: list[str]) -> tuple[int, float]:
         swapped["players"] = {1: parsed["players"][2], 2: parsed["players"][1]}
         swapped["init_by_pid"] = {1: parsed["init_by_pid"][2], 2: parsed["init_by_pid"][1]}
         swapped["born_by_pid"] = {1: parsed["born_by_pid"][2], 2: parsed["born_by_pid"][1]}
+        swapped["init_locs"] = {1: parsed["init_locs"][2], 2: parsed["init_locs"][1]}
+        ml = parsed.get("main_loc") or {}
+        swapped["main_loc"] = {k: ml[2 if k == 1 else 1] for k in ml if (2 if k == 1 else 1) in ml}
+        swapped["death_events"] = [
+            (s, 2 if o == 1 else (1 if o == 2 else o), n, x, y)
+            for s, o, n, x, y in (parsed.get("death_events") or ())
+        ]
         swapped["stats"] = {1: parsed["stats"][2], 2: parsed["stats"][1]}
         swapped["upgrades"] = {1: parsed["upgrades"][2], 2: parsed["upgrades"][1]}
         rev = extract_pair_at(swapped, cutoff)
@@ -577,12 +597,13 @@ def main() -> None:
         # local pools where pid=1 loses 90% cannot bias StandardScaler means.
         signs = np.array([1.0 if i % 2 == 0 else -1.0 for i in range(len(sub))], dtype=float)
         X_full = np.array([[r["snaps"][h_key]["diff"][k] for k in FEATURE_KEYS] for r in sub], dtype=float) * signs[:, None]
+        X_ctx = np.array([[r["snaps"][h_key]["context"][k] for k in CONTEXT_KEYS] for r in sub], dtype=float)
         X_flag = np.array([[r["snaps"][h_key]["flag_diff"][k] for k in FLAG_KEYS] for r in sub], dtype=float) * signs[:, None]
         y_raw = np.array([1 if r["winner_pid"] == 1 else 0 for r in sub], dtype=int)
         y = np.where(signs > 0, y_raw, 1 - y_raw)
 
         auc, acc, brier, probs_signed, coefs = _eval_logistic(X_full, y)
-        g_auc, g_acc, g_brier, g_probs_signed = _eval_gbdt(X_full, y)
+        g_auc, g_acc, g_brier, g_probs_signed = _eval_gbdt(X_full, y, X_ctx=X_ctx)
         ens_signed = 0.5 * (probs_signed + g_probs_signed)
         e_auc = float(roc_auc_score(y, ens_signed))
         e_acc = float(((ens_signed >= 0.5).astype(int) == y).mean())
