@@ -33,8 +33,8 @@ from bot.macro import MacroMixin
 from bot.micro import MicroMixin
 from bot.production import ProductionMixin
 from bot.strategy import StrategyMixin
-from bot.version import BOT_ITER, BOT_VERSION, GIT_SHA
 from bot.tuning import Tuner
+from bot.version import BOT_ITER, BOT_VERSION, GIT_SHA
 
 
 class PhoenixBot(
@@ -74,8 +74,6 @@ class PhoenixBot(
         self._robo_save_cooldown_until: float = 0.0
         self._stargate_save_since: float = 0.0
         self._stargate_save_cooldown_until: float = 0.0
-        self._proxy_seen_until: float = 0.0
-        self._seen_mass_siege: bool = False
 
     async def on_start(self) -> None:
         await super(PhoenixBot, self).on_start()
@@ -137,7 +135,7 @@ class PhoenixBot(
 
     async def on_unit_created(self, unit: Unit) -> None:
         await super(PhoenixBot, self).on_unit_created(unit)
-        if unit.type_id in (UnitID.OBSERVER, UnitID.HIGHTEMPLAR, UnitID.SENTRY):
+        if unit.type_id in (UnitID.OBSERVER, UnitID.HIGHTEMPLAR):
             return
         if unit.type_id not in WORKER_TYPES:
             self.mediator.assign_role(tag=unit.tag, role=UnitRole.ATTACKING)
@@ -161,24 +159,18 @@ class PhoenixBot(
             and self.time < 450.0
             and not self._enemy_has_expanded
             and not (
-                self.time >= 210.0
-                and not self._serious_home_threat()
-                and (
-                    self._army_supply() >= 14.0
-                    or (
-                        self._army_supply() >= 4.0
-                        and not self._enemy_proxy_aggression()
-                    )
-                )
+                self.time >= 270.0
+                and self._army_supply() >= 14.0
+                and not self._home_threat()
             )
         )
         if self._defense_opening:
             self._all_in_read = True
         self._update_emergency()
         self._counter_proxy_structures()
-        self._macro()
         if not self._defend_early_worker_rush():
             self._evacuate_harassed_probes()
+        self._macro()
         await self._fallback_build_robo()
 
         all_forces: Units = self.mediator.get_units_from_role(
@@ -187,8 +179,6 @@ class PhoenixBot(
         forces: Units = all_forces
         forces_supply: float = self.get_total_supply(forces)
 
-        self._micro_high_templars(all_forces)
-        self._micro_sentries(all_forces)
         if threat := self._home_threat():
             handled, forces, forces_supply = self._defend_home_threat(
                 threat, all_forces, forces, forces_supply

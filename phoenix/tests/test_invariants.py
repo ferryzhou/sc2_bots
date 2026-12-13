@@ -1514,13 +1514,8 @@ def test_two_gate_zealot_and_worker_rush_defense():
         enemy_units=invaders,
     )
     bot2.workers = FakeUnits(probes)
-    bot2.worker_type = UnitID.PROBE
-    assigned: list = []
-    bot2.mediator.get_units_from_role = lambda **kw: FakeUnits([])
-    bot2.mediator.assign_role = lambda tag, role: assigned.append((tag, role))
     assert bot2._defend_early_worker_rush() is True
     assert sum(1 for p in probes if p.attack.called) >= 10
-    assert len(assigned) >= 10
 
     # 3. _enemy_all_in must expire by 07:30 (450s) so tech/expansions are never frozen until 11:00
     bot3 = make_bot(time=460.0, enemy_race=Race.Terran, townhalls=[th], supply_workers=22)
@@ -1714,7 +1709,7 @@ def test_iter55_macro_acceleration_and_fog_colossus():
     from ares.behaviors.macro import BuildStructure, MacroPlan
     from bot.consts import CHARGELOT_MIXED_COMP
 
-    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(4)]
+    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(3)]
     bot4 = make_bot(
         time=600.0,
         enemy_race=Race.Terran,
@@ -1755,7 +1750,7 @@ def test_iter56_phoenix_dispatch_robo_fallback_and_third_nexus() -> None:
     th = make_unit(UnitID.NEXUS, is_ready=True)
     robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
     sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
-    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(4)]
+    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(2)]
 
     # 1. _train_priority_units must actually dispatch Phoenixes even when VOIDRAY not in comp
     bot1 = make_bot(
@@ -1801,362 +1796,17 @@ def test_iter56_phoenix_dispatch_robo_fallback_and_third_nexus() -> None:
     assert bot3._desired_bases(army_supply=14.0) == 3
 
 
-def test_iter57_pvt_charge_default_phoenix_colossus_balance() -> None:
-    """Iter 57/58: PvT keeps Blink first vs Banshee/Cyclone openings,
-    and after 2 anti-Banshee Phoenixes, Robo (Colossus/Immortal) trains ahead of Phoenix #3+."""
-    from bot.consts import CHARGELOT_MIXED_COMP
-
-    th = make_unit(UnitID.NEXUS, is_ready=True)
-    # 1. PvT with Siege Tank prioritizes Charge even with a Banshee; pure Banshee+Cyclone keeps Blink first
-    bot1 = make_bot(
-        time=300.0,
-        enemy_race=Race.Terran,
-        townhalls=[th, th],
-        enemy_army_dict={
-            UnitID.BANSHEE: [make_unit(UnitID.BANSHEE, is_flying=True)],
-            UnitID.SIEGETANKSIEGED: [make_unit(UnitID.SIEGETANKSIEGED)],
-        },
-    )
-    bot1._enemy_air_supply = lambda: 3.0
-    bot1._enemy_armored_light_supply = lambda: (3.0, 0.0)
-    assert bot1._next_twilight_upgrade() == UpgradeId.CHARGE
-
-    bot1b = make_bot(
-        time=300.0,
-        enemy_race=Race.Terran,
-        townhalls=[th, th],
-        enemy_army_dict={
-            UnitID.BANSHEE: [make_unit(UnitID.BANSHEE, is_flying=True)],
-            UnitID.CYCLONE: [make_unit(UnitID.CYCLONE), make_unit(UnitID.CYCLONE)],
-        },
-    )
-    bot1b._enemy_air_supply = lambda: 3.0
-    bot1b._enemy_armored_light_supply = lambda: (3.0, 0.0)
-    assert bot1b._next_twilight_upgrade() == UpgradeId.BLINKTECH
-
-    # 2. Once 2 Phoenixes exist, Robo trains Colossus ahead of Phoenix #3
-    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
-    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
-    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
-    phxs = [make_unit(UnitID.PHOENIX, is_flying=True) for _ in range(2)]
-    stalkers = [make_unit(UnitID.STALKER) for _ in range(8)]
-    banshees = [make_unit(UnitID.BANSHEE, is_flying=True) for _ in range(3)]
-    bot2 = make_bot(
-        time=420.0,
-        enemy_race=Race.Terran,
-        minerals=350,
-        vespene=225,
-        townhalls=[th, th, th],
-        structures=[th, th, th, robo, bay, sg],
-        units=phxs + stalkers,
-        enemy_army_dict={UnitID.BANSHEE: banshees},
-    )
-    bot2._train_observers = lambda urgent_only=True: (0, 0)
-    bot2._enemy_air_supply = lambda: 9.0
-    bot2._enemy_armored_light_supply = lambda: (6.0, 12.0)
-    bot2._train_priority_units(CHARGELOT_MIXED_COMP)
-    robo.train.assert_called_with(UnitID.COLOSSUS)
-
-    # 3. Proxy Barracks/Bunker stays latched through fog-of-war until army >= 16
-    proxy_rax = make_unit(UnitID.BARRACKS, (30.0, 20.0))
-    bot3 = make_bot(
-        time=90.0,
-        enemy_race=Race.Terran,
-        townhalls=[th],
-        enemy_structures=[proxy_rax],
-    )
-    bot3._army_supply = lambda: 4.0
-    bot3.mediator.get_is_proxy_zealot = False
-    assert bot3._enemy_proxy_aggression() is True
-    # Scout dies / leaves vision -> enemy_structures empty, must remain latched
-    bot3.enemy_structures = FakeUnits([])
-    assert bot3._enemy_proxy_aggression() is True
-
-    # 4. 0-supply Locusts must count as 1.5 effective supply each in home defense
-    locusts = [make_unit(UnitID.LOCUSTMP) for _ in range(12)]
-    assert bot3._effective_threat_supply(locusts) == 18.0
-
-
-def test_iter58_heavy_armored_immortal_priority() -> None:
-    """Iter 58: Against heavy armored mech (Thor+Marauder+Tank, armored >= 1.8x light),
-    Robo prioritizes Immortals ahead of Colossus #1 and skips the Archon gas-sink."""
-    from bot.consts import CHARGELOT_MIXED_COMP
-
-    th = make_unit(UnitID.NEXUS, is_ready=True)
-    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
-    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
-    stalkers = [make_unit(UnitID.STALKER) for _ in range(8)]
-    bot = make_bot(
-        time=420.0,
-        enemy_race=Race.Terran,
-        minerals=350,
-        vespene=225,
-        townhalls=[th, th, th],
-        structures=[th, th, th, robo, bay],
-        units=stalkers,
-    )
-    bot._enemy_air_supply = lambda: 4.0
-    bot._enemy_armored_light_supply = lambda: (36.0, 6.0)
-    bot._train_robo_units(CHARGELOT_MIXED_COMP)
-    robo.train.assert_called_with(UnitID.IMMORTAL)
-
-
-def test_iter59_fallback_colossus_and_bc_sg_trigger() -> None:
-    """Iter 59: Fallback Colossus reserves at 50g (not 120g) and 1st Battlecruiser
-    triggers capital-air transition immediately when a Stargate is already ready."""
-    from bot.consts import ARMY_COMP
-
-    th = make_unit(UnitID.NEXUS, is_ready=True)
-    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
-    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
-    stalkers = [make_unit(UnitID.STALKER) for _ in range(8)]
-    bot1 = make_bot(
-        time=450.0,
-        enemy_race=Race.Terran,
-        minerals=250,
-        vespene=60,
-        townhalls=[th, th, th],
-        structures=[th, th, th, robo, bay],
-        units=stalkers,
-    )
-    bot1._enemy_air_supply = lambda: 9.0
-    bot1._enemy_armored_light_supply = lambda: (6.0, 10.0)
-    res_m, res_g = bot1._train_robo_units(ARMY_COMP)
-    assert (res_m, res_g) == (300, 200)
-
-    sg = make_unit(UnitID.STARGATE, is_ready=True)
-    bot2 = make_bot(
-        time=600.0,
-        enemy_race=Race.Terran,
-        townhalls=[th, th, th],
-        structures=[th, th, th, sg],
-    )
-    assert bot2._needs_capital_air_transition(bot2.mediator.get_enemy_army_dict, 6.0, 30.0) is True
-
-
-def test_iter61_bay_colossus_priority_for_bio_and_swarmhost():
-    """Ready RoboticsBay builds Colossi in Immortal/AA comp vs Bio (>=8 light) or SwarmHost/Locusts."""
-    from bot.consts import CHARGELOT_IMMORTAL_COMP
-
-    th = make_unit(UnitID.NEXUS, is_ready=True)
-    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
-    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
-    stalkers = [make_unit(UnitID.STALKER) for _ in range(8)]
-    bot1 = make_bot(
-        time=420.0,
-        enemy_race=Race.Terran,
-        minerals=200,
-        vespene=200,
-        townhalls=[th, th, th],
-        structures=[th, th, th, robo, bay],
-        units=stalkers,
-    )
-    bot1._enemy_air_supply = lambda: 12.0
-    bot1._enemy_armored_light_supply = lambda: (12.0, 8.0)
-    assert bot1._train_robo_units(CHARGELOT_IMMORTAL_COMP) == (300, 200)
-
-    bot2 = make_bot(
-        time=420.0,
-        enemy_race=Race.Zerg,
-        minerals=200,
-        vespene=200,
-        townhalls=[th, th, th],
-        structures=[th, th, th, robo, bay],
-        units=stalkers,
-        enemy_army_dict={UnitID.SWARMHOSTMP: [make_unit(UnitID.SWARMHOSTMP)]},
-    )
-    bot2._enemy_air_supply = lambda: 0.0
-    bot2._enemy_armored_light_supply = lambda: (0.0, 0.0)
-    assert bot2._bay_wants_colossus(0.0, 0.0, 0) is True
-
-
-def test_iter62_sentry_storm_feedback_and_colossus_after_2_immortals():
-    """Iter 62: Ready RoboticsBay trains Colossus after 2 Immortals vs light>=4; Sentry injected when CyberCore ready."""
-    from bot.consts import ARMY_COMP
-
-    th = make_unit(UnitID.NEXUS, is_ready=True)
-    cyber = make_unit(UnitID.CYBERNETICSCORE, is_ready=True)
-    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
-    bay = make_unit(UnitID.ROBOTICSBAY, is_ready=True)
-    imms = [make_unit(UnitID.IMMORTAL) for _ in range(2)]
-    stalkers = [make_unit(UnitID.STALKER) for _ in range(6)]
-    bot1 = make_bot(
-        time=400.0,
-        enemy_race=Race.Terran,
-        minerals=200,
-        vespene=200,
-        townhalls=[th, th, th],
-        structures=[th, th, th, cyber, robo, bay],
-        units=stalkers + imms,
-    )
-    bot1._enemy_air_supply = lambda: 0.0
-    bot1._enemy_armored_light_supply = lambda: (12.0, 5.0)
-    assert bot1._bay_wants_colossus(12.0, 5.0, 0) is True
-    spawn_comp = bot1._build_gateway_spawn_comp(ARMY_COMP, 0, 0, 150)
-    assert UnitID.SENTRY in spawn_comp
-
-
-def test_iter63_anti_siege_tempests_and_gas_float_colossus():
-    """Iter 63: Mass Siege Tanks on 3 bases train Tempests (zero VoidRays) without switching comp."""
-    from bot.consts import CHARGELOT_MIXED_COMP
-
-    th = make_unit(UnitID.NEXUS, is_ready=True)
-    sg = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
-    fb = make_unit(UnitID.FLEETBEACON, is_ready=True)
-    stalkers = [make_unit(UnitID.STALKER) for _ in range(6)]
-    tanks = [make_unit(UnitID.SIEGETANKSIEGED) for _ in range(4)]
-
-    # With FleetBeacon ready + 4 Siege Tanks on 3 bases @ 07:00+: trains Tempest (not VoidRay)
-    bot = make_bot(
-        time=450.0,
-        enemy_race=Race.Terran,
-        minerals=300,
-        vespene=250,
-        supply_used=90,
-        supply_cap=110,
-        townhalls=[th, th, th],
-        structures=[th, th, th, sg, fb],
-        units=stalkers,
-        enemy_army_dict={UnitID.SIEGETANKSIEGED: tanks},
-    )
-    assert bot._want_anti_siege_tempests() is True
-    assert bot._train_stargate_units(CHARGELOT_MIXED_COMP) == (0, 0)
-    sg.train.assert_called_once_with(UnitID.TEMPEST)
-
-    # Without FleetBeacon ready: does NOT train VoidRays from idle Stargate
-    sg2 = make_unit(UnitID.STARGATE, is_ready=True, is_idle=True)
-    bot2 = make_bot(
-        time=450.0,
-        enemy_race=Race.Terran,
-        minerals=300,
-        vespene=250,
-        supply_used=90,
-        supply_cap=110,
-        townhalls=[th, th, th],
-        structures=[th, th, th, sg2],
-        units=stalkers,
-        enemy_army_dict={UnitID.SIEGETANKSIEGED: tanks},
-    )
-    assert bot2._train_stargate_units(CHARGELOT_MIXED_COMP) == (0, 0)
-    sg2.train.assert_not_called()
-
-
-def test_iter64_onebase_emergency_release_after_worker_rush_hold():
-    """Iter 64: Release 1-base emergency lockdown after holding a worker rush when home is clear."""
-    th = make_unit(UnitID.NEXUS, is_ready=True)
-    bot = make_bot(
-        time=210.0,
-        townhalls=[th],
-        structures=[th],
-        units=[make_unit(UnitID.STALKER), make_unit(UnitID.ZEALOT)],
-    )
-    bot._emergency = True
-    bot._serious_home_threat = lambda: False
-    bot._enemy_proxy_aggression = lambda: False
-    assert bot._should_release_emergency(4.0, 0.0) is True
-    # Still stays locked if enemy has >8 combat supply scouted
-    assert bot._should_release_emergency(4.0, 10.0) is False
-
-
-def test_iter65_two_base_robobay_vs_swarmhost_and_spine_guard():
-    """Iter 65: Unlock 2-base RoboticsBay vs SwarmHosts and keep <8-range ground out of >=3 Spines."""
-    from bot.consts import CAPITAL_AIR_COMP
-
-    th = make_unit(UnitID.NEXUS, is_ready=True)
-    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True)
-    sg = make_unit(UnitID.STARGATE, is_ready=True)
-    fb = make_unit(UnitID.FLEETBEACON, is_ready=True)
-    bot = make_bot(
-        time=420.0,
-        enemy_race=Race.Zerg,
-        minerals=200,
-        vespene=200,
-        townhalls=[th, th],
-        structures=[th, th, robo, sg, fb],
-        units=[make_unit(UnitID.STALKER) for _ in range(8)],
-        enemy_army_dict={UnitID.SWARMHOSTMP: [make_unit(UnitID.SWARMHOSTMP)]},
-    )
-    bot._seen_capital_air = True
-    mp = MagicMock()
-    queued = []
-    bot._queue_structure = lambda _mp, _base, uid, **kw: queued.append(uid)
-    bot._plan_primary_tech_branch(
-        mp, CAPITAL_AIR_COMP, Point2((40, 40)), True, True, True, 0, 0
-    )
-    assert UnitID.ROBOTICSBAY in queued
-
-
 def test_version_logging_and_release_metadata():
     """PhoenixBot exposes non-empty BOT_VERSION / BOT_ITER / GIT_SHA and logs it in on_start."""
     from bot.version import BOT_ITER, BOT_VERSION, GIT_SHA
     import inspect
     from bot.main import PhoenixBot
 
-    assert isinstance(BOT_ITER, int) and BOT_ITER >= 65
+    assert isinstance(BOT_ITER, int) and BOT_ITER >= 56
     assert isinstance(GIT_SHA, str) and len(GIT_SHA) >= 7
     assert BOT_VERSION == f"iter{BOT_ITER}-{GIT_SHA}"
     src = inspect.getsource(PhoenixBot.on_start)
     assert "BOT_VERSION" in src and "Tag:phoenix_" in src
-
-
-def test_iter66_pvp_archon_morph_immortal_reserve_and_no_early_sentry():
-    """Iter 66: PvP morphs HTs straight into Archons (<4), skips early Sentry, and reserves Immortal at 50g."""
-    from bot.consts import ARMY_COMP
-
-    # 1. PvP morphs HT pairs into Archons even when Psi Storm is researched (<4 Archons)
-    hts = []
-    for i in range(4):
-        ht = make_unit(UnitID.HIGHTEMPLAR, is_ready=True)
-        ht.energy = 100
-        ht.tag = 100 + i
-        ht.is_using_ability = lambda _ab: False
-        hts.append(ht)
-    bot_pvp = make_bot(
-        time=480.0,
-        enemy_race=Race.Protoss,
-        units=hts,
-        upgrades={UpgradeId.PSISTORMTECH},
-    )
-    bot_pvp._morph_archons(Point2((40, 40)))
-    assert all(ht.called for ht in hts), "All 4 PvP HTs should morph into Archons when <4 Archons"
-
-    # 2. PvP skips early Sentry in _build_gateway_spawn_comp, while PvT keeps it
-    cc = make_unit(UnitID.CYBERNETICSCORE, is_ready=True)
-    stalkers = [make_unit(UnitID.STALKER, is_ready=True) for _ in range(8)]
-    bot_pvp_s = make_bot(
-        time=260.0,
-        enemy_race=Race.Protoss,
-        structures=[cc],
-        units=stalkers,
-    )
-    comp_pvp = bot_pvp_s._build_gateway_spawn_comp(ARMY_COMP, 0, 0, 120)
-    assert UnitID.SENTRY not in comp_pvp
-
-    bot_pvt_s = make_bot(
-        time=260.0,
-        enemy_race=Race.Terran,
-        structures=[cc],
-        units=stalkers,
-    )
-    comp_pvt = bot_pvt_s._build_gateway_spawn_comp(ARMY_COMP, 0, 0, 120)
-    assert UnitID.SENTRY in comp_pvt
-
-    # 3. _train_fallback_immortal reserves (275, 100) at 50g in PvP so Stalkers cannot starve Robo
-    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
-    bot_imm = make_bot(
-        time=260.0,
-        enemy_race=Race.Protoss,
-        minerals=200,
-        vespene=60,
-        supply_used=40,
-        supply_cap=54,
-        structures=[robo],
-        units=stalkers,
-    )
-    res = bot_imm._train_fallback_immortal(
-        bot_imm.structures(UnitID.ROBOTICSFACILITY).ready.idle, ARMY_COMP, 8, 0
-    )
-    assert res == (275, 100), f"Expected (275, 100) reserve at 60g in PvP, got {res}"
 
 
 if __name__ == "__main__":

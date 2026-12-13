@@ -95,12 +95,7 @@ class IntelMixin:
         )
         if (
             gates >= 3
-            or (
-                gates >= ONE_BASE_MIN_GATES
-                and p_gas == 0
-                and not self.enemy_structures(UnitID.CYBERNETICSCORE)
-                and 85.0 <= self.time < 150.0
-            )
+            or (gates >= ONE_BASE_MIN_GATES and p_gas == 0 and self.time < 150.0)
             or (
                 gates >= ONE_BASE_MIN_GATES
                 and p_gas >= ONE_BASE_MIN_GAS
@@ -112,20 +107,11 @@ class IntelMixin:
         return False
 
     def _enemy_proxy_aggression(self) -> bool:
-        """Forward proxy structure tell near our start location (latched through fog)."""
-        visible = self.mediator.get_is_proxy_zealot or any(
+        """Forward proxy structure tell near our start location."""
+        return self.mediator.get_is_proxy_zealot or any(
             s.type_id in PROXY_AGGRESSION_STRUCTURES
             and s.distance_to(self.start_location) < 65.0
             for s in self.enemy_structures
-        )
-        if visible:
-            self._proxy_seen_until = max(
-                getattr(self, "_proxy_seen_until", 0.0), self.time + 150.0
-            )
-            return True
-        return (
-            self.time < getattr(self, "_proxy_seen_until", 0.0)
-            and self._army_supply() < 16.0
         )
 
     def _maybe_switch_to_defense(self) -> None:
@@ -363,7 +349,7 @@ class IntelMixin:
         threats = self._home_threat_units(include_workers=False)
         if not threats:
             return False
-        threat_sup = self._effective_threat_supply(threats)
+        threat_sup = sum(self.calculate_supply_cost(u.type_id) for u in threats)
         army_sup = self._army_supply()
         if (
             army_sup >= 24.0
@@ -398,16 +384,8 @@ class IntelMixin:
             s.distance_to(self.start_location) < 50.0
             for s in self.enemy_structures
         )
-        reapers = sum(
-            1
-            for u in self.enemy_units
-            if not u.is_memory
-            and u.type_id == UnitID.REAPER
-            and u.distance_to(self.start_location) < 50.0
-        )
         return (
             combat >= 3
-            or reapers >= 2
             or proxy
             or pulled_workers >= 5
             or (pulled_workers >= 3 and combat >= 1)
@@ -568,15 +546,6 @@ class IntelMixin:
         if self._won_the_hold():
             return True
         if (
-            self.time >= 210.0
-            and len(self.townhalls) == 1
-            and not self._serious_home_threat()
-            and not self._enemy_proxy_aggression()
-            and army_supply >= 4.0
-            and scouted_enemy <= 8.0
-        ):
-            return True
-        if (
             self.time >= 300.0
             and len(self.townhalls.ready) >= 2
             and army_supply >= 16.0
@@ -614,7 +583,6 @@ class IntelMixin:
             + self._fortified_static_supply(self.start_location, 46.0)
         )
         if self._should_release_emergency(army_supply, scouted_enemy):
-            self._all_in_read = False
             if self._emergency:
                 self._emergency = False
                 logger.warning(
