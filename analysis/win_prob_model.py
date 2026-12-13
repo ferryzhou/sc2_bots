@@ -25,11 +25,13 @@ _ANALYSIS_DIR = str(Path(__file__).resolve().parent)
 if _ANALYSIS_DIR not in sys.path:
     sys.path.insert(0, _ANALYSIS_DIR)
 
-from replay_features import FEATURE_KEYS, FLAG_KEYS, extract_pair_at, extract_player_snapshot, load_replay_events
+from replay_features import CONTEXT_KEYS, FEATURE_KEYS, FLAG_KEYS, extract_pair_at, extract_player_snapshot, load_replay_events
 from loss_analysis import TH_NAMES, WORKERS, alive_army, deaths_in, mmss
 
 WEIGHTS_PATH = Path(__file__).resolve().parent / "win_prob_weights.json"
+GBDT_PATH = Path(__file__).resolve().parent / "win_prob_gbdt.joblib"
 _CACHED_WEIGHTS: dict[str, Any] | None = None
+_CACHED_GBDT: Any = "__UNLOADED__"
 
 # Exact mutually-exclusive mapping of every feature in FEATURE_KEYS -> causal SC2 pillar.
 FEATURE_PILLARS: dict[str, str] = {
@@ -274,8 +276,7 @@ def explain_game_reasons(
     for t in range(120, length + 1, step):
         pair = extract_pair_at(parsed, t)
         z, pz, fz = decompose_log_odds(pair["diff"], our_pid=our_pid, weights=w)
-        z_c = max(-20.0, min(20.0, z))
-        p = 1.0 / (1.0 + math.exp(-z_c))
+        p = predict_win_prob(pair["diff"], our_pid=our_pid, weights=w, context=pair["context"])
         dp = p - prev_p
         dpz = {k: pz[k] - prev_pz[k] for k in CAUSAL_PILLARS}
         flags = pair["f1"] if our_pid == 1 else pair["f2"]
@@ -327,7 +328,7 @@ def explain_game_reasons(
     pre75 = max(120, min(int(length * 0.75), length - 60))
     p75_pair = extract_pair_at(parsed, pre75)
     p75_z, p75_pz, p75_fz = decompose_log_odds(p75_pair["diff"], our_pid=our_pid, weights=w)
-    p75_prob = 1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, p75_z))))
+    p75_prob = predict_win_prob(p75_pair["diff"], our_pid=our_pid, weights=w, context=p75_pair["context"])
     own_s = p75_pair["p1"] if our_pid == 1 else p75_pair["p2"]
     en_s = p75_pair["p2"] if our_pid == 1 else p75_pair["p1"]
     p75_flags = [k for k in FLAG_KEYS if (p75_pair["f1"] if our_pid == 1 else p75_pair["f2"]).get(k)]
@@ -488,19 +489,69 @@ def load_weights(path: Path = WEIGHTS_PATH) -> dict[str, Any] | None:
     return data
 
 
-def predict_win_prob(pair_diff: dict[str, float], our_pid: int = 1, weights: dict[str, Any] | None = None) -> float:
-    """Return P(our_pid wins) in [0, 1] from an antisymmetric P1-P2 diff dict."""
+def load_gbdt(path: Path = GBDT_PATH) -> dict[str, Any] | None:
+    global _CACHED_GBDT
+    if _CACHED_GBDT != "__UNLOADED__" and path == GBDT_PATH:
+        return _CACHED_GBDT
+    if not path.is_file():
+        if path == GBDT_PATH:
+            _CACHED_GBDT = None
+        return None
+    try:
+        import joblib
+
+        bundle = joblib.load(path)
+    except Exception:
+        bundle = None
+    if path == GBDT_PATH:
+        _CACHED_GBDT = bundle
+    return bundle
+
+
+def predict_win_prob(
+    pair_diff: dict[str, float],
+    our_pid: int = 1,
+    weights: dict[str, Any] | None = None,
+    context: dict[str, float] | None = None,
+    gbdt_bundle: dict[str, Any] | None = None,
+) -> float:
+    """Return P(our_pid wins) in [0, 1] using exact-antisymmetric Logistic+GBDT ensemble."""
     w = weights or load_weights()
-    if w is None:
-        return 0.5
     sign = 1.0 if our_pid == 1 else -1.0
-    z = 0.0
-    for key, scale, coef in zip(w["features"], w["scales"], w["coefs"]):
-        val = float(pair_diff.get(key, 0.0)) * sign
-        if scale > 1e-12:
-            z += (val / scale) * coef
-    z = max(-20.0, min(20.0, z))
-    return 1.0 / (1.0 + math.exp(-z))
+
+    p_log = 0.5
+    if w is not None:
+        z = 0.0
+        for key, scale, coef in zip(w["features"], w["scales"], w["coefs"]):
+            val = float(pair_diff.get(key, 0.0)) * sign
+            if scale > 1e-12:
+                z += (val / scale) * coef
+        z = max(-20.0, min(20.0, z))
+        p_log = 1.0 / (1.0 + math.exp(-z))
+
+    gb = gbdt_bundle if gbdt_bundle is not None else load_gbdt()
+    if gb is not None and context is not None:
+        try:
+            import numpy as np
+
+            feats = gb["features"]
+            ctxs = gb["context_keys"]
+            x_pos = np.array(
+                [[float(pair_diff.get(k, 0.0)) * sign for k in feats] + [float(context.get(c, 0.0)) for c in ctxs]],
+                dtype=float,
+            )
+            x_neg = np.array(
+                [[-float(pair_diff.get(k, 0.0)) * sign for k in feats] + [float(context.get(c, 0.0)) for c in ctxs]],
+                dtype=float,
+            )
+            model = gb["model"]
+            p_pos = float(model.predict_proba(x_pos)[0, 1])
+            p_neg = float(model.predict_proba(x_neg)[0, 1])
+            p_gbdt = 0.5 * (p_pos + (1.0 - p_neg))
+            return 0.5 * (p_log + p_gbdt)
+        except Exception:
+            pass
+    return p_log
 
 
 def analyze_replay_trajectory(
@@ -520,7 +571,7 @@ def analyze_replay_trajectory(
 
     for t in range(120, length + 1, step):
         pair = extract_pair_at(parsed, t)
-        p = predict_win_prob(pair["diff"], our_pid=our_pid, weights=w)
+        p = predict_win_prob(pair["diff"], our_pid=our_pid, weights=w, context=pair["context"])
         flags = pair["f1"] if our_pid == 1 else pair["f2"]
         active_flags = [k for k in FLAG_KEYS if flags.get(k)]
         dp = p - prev_p
@@ -538,7 +589,7 @@ def analyze_replay_trajectory(
 
     pre75 = max(120, min(int(length * 0.75), length - 60))
     p75_pair = extract_pair_at(parsed, pre75)
-    p75_prob = predict_win_prob(p75_pair["diff"], our_pid=our_pid, weights=w)
+    p75_prob = predict_win_prob(p75_pair["diff"], our_pid=our_pid, weights=w, context=p75_pair["context"])
     p75_flags = [k for k in FLAG_KEYS if (p75_pair["f1"] if our_pid == 1 else p75_pair["f2"]).get(k)]
     own_snap = p75_pair["p1"] if our_pid == 1 else p75_pair["p2"]
 
@@ -566,10 +617,13 @@ def analyze_replay_trajectory(
     }
 
 
-def _train_worker(args: tuple[str, dict[str, dict]]) -> list[tuple[list[float], int]] | None:
+def _train_worker(args: tuple[str, dict[str, dict]]) -> list[tuple[list[float], list[float], int]] | None:
     path_str, aa_meta = args
     parsed = load_replay_events(path_str)
     if parsed is None:
+        return None
+    # Skip built-in Blizzard computer A.I. practice games
+    if any(parsed["players"][pid]["name"].startswith("A.I.") for pid in (1, 2)):
         return None
     winner_pid = parsed["winner_pid"]
     fname = parsed["filename"]
@@ -583,7 +637,6 @@ def _train_worker(args: tuple[str, dict[str, dict]]) -> list[tuple[list[float], 
 
     length = parsed["length"]
     y = 1 if winner_pid == 1 else 0
-    # Sample multiple pre-collapse horizons so one model calibrates across game phases
     cutoffs = sorted({
         t for t in [240, 360, 480, 600, max(120, min(int(length * 0.75), length - 60)), max(120, length - 60)]
         if 120 <= t <= length - 45
@@ -592,12 +645,20 @@ def _train_worker(args: tuple[str, dict[str, dict]]) -> list[tuple[list[float], 
     for c in cutoffs:
         pair = extract_pair_at(parsed, c)
         x = [float(pair["diff"][k]) for k in FEATURE_KEYS]
-        rows.append((x, y))
+        ctx = [float(pair["context"][k]) for k in CONTEXT_KEYS]
+        rows.append((x, ctx, y))
     return rows
 
 
-def train_and_save(pool_dirs: list[Path], out_path: Path = WEIGHTS_PATH, workers: int = 6) -> None:
+def train_and_save(
+    pool_dirs: list[Path],
+    out_path: Path = WEIGHTS_PATH,
+    gbdt_path: Path = GBDT_PATH,
+    workers: int = 6,
+) -> None:
+    import joblib
     import numpy as np
+    from sklearn.ensemble import HistGradientBoostingClassifier
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import roc_auc_score
 
@@ -612,40 +673,70 @@ def train_and_save(pool_dirs: list[Path], out_path: Path = WEIGHTS_PATH, workers
             tasks.append((str(rp), aa_meta))
 
     X_list: list[list[float]] = []
+    X_gb_list: list[list[float]] = []
     y_list: list[int] = []
+    used_replays = 0
     with ProcessPoolExecutor(max_workers=workers) as ex:
         for res in ex.map(_train_worker, tasks):
             if res:
-                for x, y in res:
-                    # Exact antisymmetric augmentation: (x, y) and (-x, 1-y)
+                used_replays += 1
+                for x, ctx, y in res:
+                    # Exact antisymmetric augmentation: (x, ctx, y) and (-x, ctx, 1-y)
                     X_list.append(x)
+                    X_gb_list.append(x + ctx)
                     y_list.append(y)
-                    X_list.append([-v for v in x])
+                    neg_x = [-v for v in x]
+                    X_list.append(neg_x)
+                    X_gb_list.append(neg_x + ctx)
                     y_list.append(1 - y)
 
     X = np.array(X_list, dtype=float)
+    X_gb = np.array(X_gb_list, dtype=float)
     y = np.array(y_list, dtype=int)
-    # Zero-mean by antisymmetry; scale by std only so sign flips remain exact
     scales = np.std(X, axis=0)
     scales = np.where(scales < 1e-9, 1.0, scales)
     X_scaled = X / scales
 
     clf = LogisticRegression(C=0.15, fit_intercept=False, max_iter=1000)
     clf.fit(X_scaled, y)
-    probs = clf.predict_proba(X_scaled)[:, 1]
-    auc = float(roc_auc_score(y, probs))
+    p_log = clf.predict_proba(X_scaled)[:, 1]
+    log_auc = float(roc_auc_score(y, p_log))
+
+    gb = HistGradientBoostingClassifier(
+        max_depth=4,
+        learning_rate=0.04,
+        max_iter=180,
+        min_samples_leaf=15,
+        l2_regularization=2.5,
+        random_state=42,
+    )
+    gb.fit(X_gb, y)
+    p_gb = gb.predict_proba(X_gb)[:, 1]
+    gb_auc = float(roc_auc_score(y, p_gb))
+    ens_auc = float(roc_auc_score(y, 0.5 * (p_log + p_gb)))
 
     payload = {
-        "version": "v3",
-        "n_replays": len(tasks),
+        "version": "v4",
+        "n_replays": used_replays,
         "n_snapshots": len(X_list) // 2,
-        "train_auc": round(auc, 4),
+        "train_auc": round(log_auc, 4),
+        "gbdt_train_auc": round(gb_auc, 4),
+        "ensemble_train_auc": round(ens_auc, 4),
         "features": FEATURE_KEYS,
         "scales": [round(float(s), 6) for s in scales],
         "coefs": [round(float(c), 6) for c in clf.coef_[0]],
     }
     out_path.write_text(json.dumps(payload, indent=2) + "\n")
-    print(f"Trained win_prob_model on {len(tasks)} replays ({len(X_list)//2} snapshots), train AUC={auc:.3f} -> {out_path}")
+    joblib.dump(
+        {"version": "v4", "features": FEATURE_KEYS, "context_keys": CONTEXT_KEYS, "model": gb},
+        gbdt_path,
+        compress=3,
+    )
+    print(
+        f"Trained on {used_replays} clean replays ({len(X_list)//2} snapshots): "
+        f"Log AUC={log_auc:.3f} | GBDT AUC={gb_auc:.3f} | Ens AUC={ens_auc:.3f}\n"
+        f"  saved {out_path} & {gbdt_path} ({gbdt_path.stat().st_size // 1024} KB)"
+    )
 
 
 def main() -> None:

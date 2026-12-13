@@ -310,7 +310,7 @@ def main():
             if args.plot == "__AUTO__"
             else args.plot
         )
-        _save_metrics_plot(r, units, stats, ours, theirs, length, out_png)
+        _save_metrics_plot(r, units, stats, ours, theirs, length, out_png, replay_path=path)
 
 
 ROBO_UNITS = {"Immortal", "Colossus", "Observer", "WarpPrism", "Disruptor"}
@@ -578,10 +578,11 @@ def _print_why_chain_and_fixes(
         print(f"  {i}. {fix}")
 
 
-def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png):
+def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png, replay_path=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.gridspec import GridSpec
 
     ts = list(range(30, length + 1, 30))
     mins = [t / 60.0 for t in ts]
@@ -602,16 +603,68 @@ def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png):
     cum_lost = [deaths_in(units, ours, 0, t)[0] for t in ts]
     cum_killed = [deaths_in(units, theirs, 0, t)[0] for t in ts]
 
+    # Compute v4 Ensemble win-probability curve (every 30s) when replay_path is available
+    wp_exp = None
+    if replay_path:
+        try:
+            from win_prob_model import explain_game_reasons
+
+            wp_exp = explain_game_reasons(replay_path, our_pid=ours, step=30)
+        except Exception:
+            wp_exp = None
+
     plt.style.use("dark_background")
-    fig, axes = plt.subplots(3, 2, figsize=(14, 11), dpi=130)
+    fig = plt.figure(figsize=(14, 13.5 if wp_exp else 11), dpi=130)
     fig.patch.set_facecolor("#0f172a")
-    for ax in axes.flat:
+    if wp_exp:
+        gs = GridSpec(4, 2, figure=fig, height_ratios=[1.05, 1, 1, 1])
+        ax_wp = fig.add_subplot(gs[0, :])
+        axes = [[fig.add_subplot(gs[row + 1, col]) for col in range(2)] for row in range(3)]
+        all_axes = [ax_wp] + [ax for row in axes for ax in row]
+    else:
+        gs = GridSpec(3, 2, figure=fig)
+        ax_wp = None
+        axes = [[fig.add_subplot(gs[row, col]) for col in range(2)] for row in range(3)]
+        all_axes = [ax for row in axes for ax in row]
+
+    for ax in all_axes:
         ax.set_facecolor("#1e293b")
         ax.grid(True, alpha=0.2, color="#94a3b8")
 
+    # 0. Win Probability Curve (Full-width top banner)
+    if ax_wp is not None and wp_exp is not None:
+        wp_mins = [pt["t"] / 60.0 for pt in wp_exp["timeline"]]
+        wp_pct = [pt["win_prob"] * 100.0 for pt in wp_exp["timeline"]]
+        ax_wp.plot(wp_mins, wp_pct, color="#e2e8f0", lw=2.4, label="Win Probability (v4 Log+GBDT Ensemble)")
+        ax_wp.axhline(50.0, color="#94a3b8", ls="--", lw=1.1, alpha=0.8)
+        ax_wp.fill_between(wp_mins, wp_pct, 50.0, where=[v >= 50.0 for v in wp_pct], color="#22c55e", alpha=0.22)
+        ax_wp.fill_between(wp_mins, wp_pct, 50.0, where=[v < 50.0 for v in wp_pct], color="#ef4444", alpha=0.22)
+        wd = wp_exp.get("worst_drop")
+        if wd and wd["delta_p"] <= -0.08:
+            t_m = wd["t"] / 60.0
+            y_p = wd["to_p"] * 100.0
+            fx = wd.get("forensics") or {}
+            short_v = (fx.get("verdict") or "turning point").split("(")[0].strip()
+            ax_wp.scatter([t_m], [y_p], color="#f87171", s=55, zorder=5)
+            ax_wp.annotate(
+                f"Drop {wd['delta_p']:+.0%} @ {mmss(wd['t'])}\n{short_v}",
+                xy=(t_m, y_p),
+                xytext=(max(0.5, t_m - 2.2), min(88.0, y_p + 18.0)),
+                fontsize=8,
+                color="#fecaca",
+                arrowprops={"arrowstyle": "->", "color": "#f87171", "lw": 1.2},
+            )
+        ax_wp.set_ylim(0, 100)
+        ax_wp.set_ylabel("Win %")
+        ax_wp.set_title(
+            f"Win Probability Over Time  |  pre-75%: {wp_exp['pre75_win_prob']:.0%}  |  "
+            f"Flags: {', '.join(wp_exp['pre75_flags']) or 'NONE'}"
+        )
+        ax_wp.legend(loc="upper left", fontsize=8)
+
     # 1. Army Value
-    ax = axes[0, 0]
-    ax.plot(mins, our_army, color="#38bdf8", lw=2.2, label="PhoenixBot")
+    ax = axes[0][0]
+    ax.plot(mins, our_army, color="#38bdf8", lw=2.2, label="Our Army")
     ax.plot(mins, en_army, color="#f97316", lw=2.2, label="Opponent")
     ax.fill_between(mins, our_army, en_army, where=[a >= b for a, b in zip(our_army, en_army)], color="#38bdf8", alpha=0.15)
     ax.fill_between(mins, our_army, en_army, where=[a < b for a, b in zip(our_army, en_army)], color="#f97316", alpha=0.15)
@@ -619,7 +672,7 @@ def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png):
     ax.legend(loc="upper left", fontsize=8)
 
     # 2. Workers & Bases
-    ax = axes[0, 1]
+    ax = axes[0][1]
     ax.plot(mins, our_wkrs, color="#38bdf8", lw=2.2, label="Our Workers")
     ax.plot(mins, en_wkrs, color="#f97316", lw=2.2, label="Enemy Workers")
     ax2 = ax.twinx()
@@ -630,14 +683,14 @@ def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png):
     ax.legend(loc="upper left", fontsize=8)
 
     # 3. Collection Rate
-    ax = axes[1, 0]
+    ax = axes[1][0]
     ax.plot(mins, our_inc, color="#38bdf8", lw=2.2, label="Our Income/min")
     ax.plot(mins, en_inc, color="#f97316", lw=2.2, label="Enemy Income/min")
     ax.set_title("Total Collection Rate (Min + Gas / min)")
     ax.legend(loc="upper left", fontsize=8)
 
     # 4. Tech / Building Value
-    ax = axes[1, 1]
+    ax = axes[1][1]
     ax.plot(mins, our_tech, color="#a78bfa", lw=2.2, label="Our Tech/Buildings")
     ax.plot(mins, en_tech, color="#fb923c", lw=2.2, label="Enemy Tech/Buildings")
     ax.fill_between(mins, our_tech, en_tech, where=[a >= b + 500 for a, b in zip(our_tech, en_tech)], color="#ef4444", alpha=0.22, label="Tech Sprawl (+500)")
@@ -645,17 +698,17 @@ def _save_metrics_plot(r, units, stats, ours, theirs, length, out_png):
     ax.legend(loc="upper left", fontsize=8)
 
     # 5. Supply Used vs Cap
-    ax = axes[2, 0]
+    ax = axes[2][0]
     ax.plot(mins, our_sup, color="#38bdf8", lw=2.2, label="Our Supply Used")
     ax.plot(mins, our_cap, color="#94a3b8", ls="--", lw=1.6, label="Our Supply Cap")
     ax.plot(mins, en_sup, color="#f97316", lw=1.8, alpha=0.85, label="Enemy Supply Used")
-    ax.fill_between(mins, our_sup, our_cap, where=[(c - u) >= 20 and c < 200 for u, c in zip(our_sup, our_cap)], color="#eab308", alpha=0.2, label="Pylon Overbuild (+20)")
+    ax.fill_between(mins, our_sup, our_cap, where=[(c - u) >= 20 and c < 200 for u, c in zip(our_sup, our_cap)], color="#eab308", alpha=0.2, label="Supply Overbuild (+20)")
     ax.set_title("Supply Used vs Supply Cap")
     ax.set_xlabel("Game Time (min)")
     ax.legend(loc="upper left", fontsize=8)
 
     # 6. Cumulative Trade Efficiency
-    ax = axes[2, 1]
+    ax = axes[2][1]
     ax.plot(mins, cum_killed, color="#4ade80", lw=2.2, label="Enemy Army Killed")
     ax.plot(mins, cum_lost, color="#f87171", lw=2.2, label="Our Army Lost")
     ax.fill_between(mins, cum_killed, cum_lost, where=[k >= l for k, l in zip(cum_killed, cum_lost)], color="#4ade80", alpha=0.15)
