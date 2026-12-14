@@ -143,6 +143,42 @@ CAUSAL_PILLARS = [
     "Map Control & Positioning",
 ]
 
+# Domain-direction sets used only to suppress sign-inverted collinear artifacts
+# in human-readable "What went RIGHT / WRONG" bullets (model & pillar sums stay exact).
+LOWER_IS_BETTER_FEATURES: set[str] = {
+    "bank",
+    "avg_bank",
+    "bases_lost",
+    "workers_lost",
+    "army_lost",
+    "res_lost",
+    "lost_eco",
+    "lost_tech",
+    "recent_lost_60s",
+    "log_res_lost_ratio",
+    "log_eco_lost_ratio",
+    "supply_block_frac",
+    "supply_overbuild_frac",
+    "prod_idle_sec",
+    "third_base_delay",
+    "home_deaths_60s",
+}
+NEUTRAL_DIRECTION_FEATURES: set[str] = {
+    "army_share",
+    "army_supply_frac",
+    "proxy_closeness",
+    "exp_spread",
+}
+
+
+def _is_sign_consistent(key: str, z: float, our_diff: float) -> bool:
+    """Return True if feature contribution `z` matches domain causality given `our_diff`."""
+    if key in NEUTRAL_DIRECTION_FEATURES or abs(our_diff) <= 1e-12:
+        return True
+    if key in LOWER_IS_BETTER_FEATURES:
+        return (z > 0.0 and our_diff < 0.0) or (z < 0.0 and our_diff > 0.0)
+    return (z > 0.0 and our_diff > 0.0) or (z < 0.0 and our_diff < 0.0)
+
 
 def decompose_log_odds(
     pair_diff: dict[str, float], our_pid: int = 1, weights: dict[str, Any] | None = None
@@ -385,13 +421,27 @@ def explain_game_reasons(
         else:
             root_cause = f"CLEAN_ADVANTAGE (led via {pos_pillars[0][0]})"
 
-    # Concrete evidence numbers for top positive & negative features
+    # Concrete evidence numbers for top positive & negative features (sign-consistent only)
+    our_sign = 1.0 if our_pid == 1 else -1.0
+    p75_diff = p75_pair["diff"]
     top_neg_feats = sorted(
-        [(k, v) for k, v in p75_fz.items() if FEATURE_PILLARS.get(k) in CAUSAL_PILLARS and v < -0.08],
+        [
+            (k, v)
+            for k, v in p75_fz.items()
+            if FEATURE_PILLARS.get(k) in CAUSAL_PILLARS
+            and v < -0.08
+            and _is_sign_consistent(k, v, float(p75_diff.get(k, 0.0)) * our_sign)
+        ],
         key=lambda kv: kv[1],
     )[:4]
     top_pos_feats = sorted(
-        [(k, v) for k, v in p75_fz.items() if FEATURE_PILLARS.get(k) in CAUSAL_PILLARS and v > 0.08],
+        [
+            (k, v)
+            for k, v in p75_fz.items()
+            if FEATURE_PILLARS.get(k) in CAUSAL_PILLARS
+            and v > 0.08
+            and _is_sign_consistent(k, v, float(p75_diff.get(k, 0.0)) * our_sign)
+        ],
         key=lambda kv: -kv[1],
     )[:4]
 
