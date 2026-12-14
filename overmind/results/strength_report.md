@@ -1,6 +1,6 @@
 # Strength report: overmind
 
-- run started: 2026-12-14T05:12:50Z  (5 games, 5/56 opponents)
+- run started: 2026-12-14T14:58:10Z  (5 games, 5/56 opponents)
 - **decisive record: 3-2-0 (60% of W+L)**
 - opponent errors (crashes, not counted): 0
 - **Elo estimate: ~1588** (MLE over 5 games vs ranked opponents)
@@ -16,13 +16,13 @@
 
 | result | opponent | elo | race | wall | replay |
 |---|---|---|---|---|---|
-| **W** | Krillin | 1600 | Z | 147s | OvermindBot_vs_Krillin_LeyLinesAIE_v3_Victory_051602.SC2Replay |
-| L | mini-puck | 1590 | P | 406s | OvermindBot_vs_mini-puck_PersephoneAIE_v4_Defeat_052221.SC2Replay |
-| L | Stockfish | 1571 | T | 212s | OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_051839.SC2Replay |
-| **W** | CompetitiveBotTest | 1482 | T | 85s | OvermindBot_vs_CompetitiveBotTest_PersephoneAIE_v4_Victory_051436.SC2Replay |
-| **W** | Chance | 1290 | R | 96s | OvermindBot_vs_Chance_PylonAIE_v4_Victory_051303.SC2Replay |
+| **W** | Krillin | 1600 | Z | 32s | OvermindBot_vs_Krillin_LeyLinesAIE_v3_Victory_150205.SC2Replay |
+| L | mini-puck | 1590 | P | 313s | OvermindBot_vs_mini-puck_PersephoneAIE_v4_Defeat_150753.SC2Replay |
+| L | Stockfish | 1571 | T | 283s | OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_150253.SC2Replay |
+| **W** | CompetitiveBotTest | 1482 | T | 78s | OvermindBot_vs_CompetitiveBotTest_PersephoneAIE_v4_Victory_150046.SC2Replay |
+| **W** | Chance | 1290 | R | 143s | OvermindBot_vs_Chance_PylonAIE_v4_Victory_145827.SC2Replay |
 
 ## Loss replays (feed to analysis/sc2reader_analyzer.py)
 
-- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_051839.SC2Replay
-- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_mini-puck_PersephoneAIE_v4_Defeat_052221.SC2Replay
+- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_150253.SC2Replay
+- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_mini-puck_PersephoneAIE_v4_Defeat_150753.SC2Replay
