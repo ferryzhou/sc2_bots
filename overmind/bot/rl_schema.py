@@ -46,27 +46,29 @@ class Posture(IntEnum):
 
 
 class TechTarget(IntEnum):
-    """Active Zerg tech & army composition track (4 balanced classes)."""
+    """Active Zerg tech & army composition track (5 balanced classes)."""
 
     LING_BANE = 0      # Spawning Pool -> Baneling Nest -> Lair -> Ling/Bane
     ROACH_RAVAGER = 1  # Roach Warren -> Lair -> Roach/Ravager
     ROACH_HYDRA = 2    # Roach Warren -> Lair -> Hydra Den -> Roach/Hydra
     SPIRE = 3          # Lair -> Spire -> Corruptor/Muta anti-air
+    ECONOMY_QUEEN = 4  # Pure Hatch/Pool/Queen/Overlord/Larva macro (no tech buildings yet)
 
 
 NUM_POSTURES = len(Posture)
 NUM_TECH_TARGETS = len(TechTarget)
-# Actor outputs: 3 posture logits + 4 tech_target logits + 1 continuous drone_ratio logit
+NUM_JOINT_ACTIONS = NUM_POSTURES * NUM_TECH_TARGETS
+# Actor outputs: 3 posture logits + 5 tech_target logits + 1 continuous drone_ratio logit
 FACTORIZED_ACTOR_DIM = NUM_POSTURES + NUM_TECH_TARGETS + 1
 
 
 def factorized_to_joint(posture: int, tech_target: int) -> int:
-    """Map (Posture[3], TechTarget[4]) -> joint Q-table index in [0, 11]."""
+    """Map (Posture[3], TechTarget[5]) -> joint Q-table index in [0, 14]."""
     return int(posture) * NUM_TECH_TARGETS + int(tech_target)
 
 
 def joint_to_factorized(joint_idx: int) -> tuple[Posture, TechTarget]:
-    """Invert joint Q-table index in [0, 11] -> (Posture, TechTarget)."""
+    """Invert joint Q-table index in [0, 14] -> (Posture, TechTarget)."""
     p = max(0, min(NUM_POSTURES - 1, int(joint_idx) // NUM_TECH_TARGETS))
     t = max(0, min(NUM_TECH_TARGETS - 1, int(joint_idx) % NUM_TECH_TARGETS))
     return Posture(p), TechTarget(t)
@@ -76,9 +78,11 @@ def legacy_action_to_factorized(action: MacroAction | int) -> tuple[Posture, Tec
     """Map legacy flat 12-action MacroAction into (Posture, TechTarget)."""
     act = MacroAction(int(action))
     if act == MacroAction.DEFEND_RUSH:
-        return Posture.DEFEND, TechTarget.ROACH_RAVAGER
+        return Posture.DEFEND, TechTarget.ECONOMY_QUEEN
     if act == MacroAction.ATTACK_TIMING:
         return Posture.ATTACK, TechTarget.ROACH_HYDRA
+    if act in (MacroAction.DRONE_GREED, MacroAction.DRONE_SAFE, MacroAction.EXPAND_MACRO):
+        return Posture.MACRO_EXPAND, TechTarget.ECONOMY_QUEEN
     if act in (MacroAction.TECH_LING_BANE, MacroAction.ARMY_LING_BANE):
         return Posture.MACRO_EXPAND, TechTarget.LING_BANE
     if act in (MacroAction.TECH_HYDRA_LURKER, MacroAction.ARMY_ROACH_HYDRA):
@@ -159,10 +163,11 @@ class CombatTactic(IntEnum):
     KITE_SKIRMISH = 0     # Focus closest, kite on cooldown, pull low-HP ranged units
     FOCUS_HIGH_VALUE = 1  # Prioritize high-value siege/splash/air threats (Tanks, Banshees, Colossi, etc.)
     SURROUND_ALLIN = 2    # Aggressive surround commit without kiting back
+    PULL_WORKERS = 3      # Pull healthy workers to defend home against worker/early rushes
 
 
 NUM_COMBAT_TACTICS = len(CombatTactic)
-# CombatEvaluator outputs: 1 win_prob logit + 3 CombatTactic logits
+# CombatEvaluator outputs: 1 win_prob logit + 4 CombatTactic logits
 COMBAT_OUT_DIM = 1 + NUM_COMBAT_TACTICS
 
 
@@ -170,8 +175,12 @@ def heuristic_combat_tactic(
     value_ratio_log: float,
     enemy_air_ratio: float,
     enemy_splash_norm: float,
+    own_value_norm: float = 1.0,
+    enemy_value_norm: float = 0.0,
 ) -> CombatTactic:
     """Fallback & historical skirmish tactic labeler from combat snapshot features."""
+    if own_value_norm < 0.08 and enemy_value_norm >= 0.04:
+        return CombatTactic.PULL_WORKERS
     if enemy_splash_norm >= 0.12 or enemy_air_ratio >= 0.25:
         return CombatTactic.FOCUS_HIGH_VALUE
     if value_ratio_log >= 0.25:
