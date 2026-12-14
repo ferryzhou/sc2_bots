@@ -30,6 +30,8 @@ from overmind.bot.rl_schema import (
     Posture,
     TechTarget,
     compute_step_reward,
+    encode_target_bases,
+    encode_target_gas,
     factorized_to_joint,
     valid_action_mask,
 )
@@ -310,6 +312,8 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
     per_pid_births: dict[int, list[dict[str, int]]] = {1: [], 2: []}
     per_pid_inits: dict[int, list[dict[str, int]]] = {1: [], 2: []}
     per_pid_remote_kills: dict[int, list[bool]] = {1: [], 2: []}
+    per_pid_total_bases: dict[int, list[int]] = {1: [], 2: []}
+    per_pid_extractors: dict[int, list[int]] = {1: [], 2: []}
 
     for t in range(0, max_t + 1, int(step_sec)):
         births: dict[int, dict[str, int]] = {1: {}, 2: {}}
@@ -460,10 +464,14 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                 enemy_threat_at_home=threat_home,
                 enemy_rush_signal=rush_sig,
             )
+            total_bases_all = max(1, sum(1 for n, _, _ in own_units if n in ("HATCHERY", "LAIR", "HIVE")))
+            total_ext_all = sum(1 for n, _, _ in own_units if n == "EXTRACTOR")
             per_pid_snaps[pid].append(snap)
             per_pid_births[pid].append(births[pid])
             per_pid_inits[pid].append(inits[pid])
             per_pid_remote_kills[pid].append(remote_kills[pid])
+            per_pid_total_bases[pid].append(total_bases_all)
+            per_pid_extractors[pid].append(total_ext_all)
 
     trajectories: list[dict] = []
     map_name = str(replay.raw_data.get("replay.details", {}).get("map_name", "unknown"))
@@ -493,11 +501,14 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
             # rather than only copying structures that already exist.
             la_inits: dict[str, int] = {}
             la_births: dict[str, int] = {}
-            for k in range(i + 1, min(num_buckets, i + 7)):
+            hi = min(num_buckets, i + 7)
+            for k in range(i + 1, hi):
                 for uname, cnt in per_pid_inits[pid][k].items():
                     la_inits[uname] = la_inits.get(uname, 0) + cnt
                 for uname, cnt in per_pid_births[pid][k].items():
                     la_births[uname] = la_births.get(uname, 0) + cnt
+            la_bases = max(per_pid_total_bases[pid][i:hi])
+            la_gas = max(per_pid_extractors[pid][i:hi])
 
             posture, _ = _infer_factorized_decision(
                 b_next,
@@ -537,6 +548,8 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                     "tech": int(tech),
                     "a": int(joint_a),
                     "dr": round(float(obs_dr), 4),
+                    "tb": round(encode_target_bases(la_bases), 4),
+                    "tg": round(encode_target_gas(la_gas), 4),
                     "mask": mask.astype(int).tolist(),
                     "r": round(r, 5),
                     "s_next": nxt.to_vector().astype(float).tolist(),
@@ -556,6 +569,8 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                 "tech": int(last_tech),
                 "a": int(factorized_to_joint(int(term_p), int(last_tech))),
                 "dr": 0.0 if not won else 0.1,
+                "tb": round(encode_target_bases(per_pid_total_bases[pid][-1]), 4),
+                "tg": round(encode_target_gas(per_pid_extractors[pid][-1]), 4),
                 "mask": valid_action_mask(last).astype(int).tolist(),
                 "r": terminal_r,
                 "s_next": last_vec,

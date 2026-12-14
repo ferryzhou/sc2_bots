@@ -101,6 +101,8 @@ class OvermindBot(AresBot):
                     tech_target=dec.tech_target,
                     drone_ratio=dec.drone_ratio,
                     value_est=dec.value_est,
+                    target_bases=dec.target_bases,
+                    target_gas=dec.target_gas,
                 )
 
         await self.macro.execute(

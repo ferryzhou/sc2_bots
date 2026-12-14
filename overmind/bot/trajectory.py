@@ -16,6 +16,8 @@ from .rl_schema import (
     Posture,
     TechTarget,
     compute_step_reward,
+    encode_target_bases,
+    encode_target_gas,
     factorized_to_joint,
     legacy_action_to_factorized,
     valid_action_mask,
@@ -35,7 +37,7 @@ class PendingSkirmish:
 
 @dataclass
 class TrajectoryRecorder:
-    """Records (s, posture, tech, dr, a, mask, r, s', done) transitions + skirmishes to JSONL."""
+    """Records (s, posture, tech, dr, tb, tg, a, mask, r, s', done) transitions + skirmishes."""
 
     output_dir: Path
     policy_version: str = "scripted"
@@ -54,6 +56,8 @@ class TrajectoryRecorder:
     _prev_tech: Optional[int] = None
     _prev_action: Optional[int] = None
     _prev_drone_ratio: float = 0.5
+    _prev_tb: float = 0.2
+    _prev_tg: float = 0.17
     _active_skirmish: Optional[PendingSkirmish] = None
 
     def record_decision(
@@ -64,6 +68,8 @@ class TrajectoryRecorder:
         drone_ratio: float = 0.5,
         posture: Optional[Posture] = None,
         tech_target: Optional[TechTarget] = None,
+        target_bases: Optional[int] = None,
+        target_gas: Optional[int] = None,
     ) -> None:
         if not self.enabled:
             return
@@ -75,6 +81,8 @@ class TrajectoryRecorder:
         else:
             p, t = Posture(int(posture)), TechTarget(int(tech_target))
         joint_a = factorized_to_joint(int(p), int(t))
+        tb_norm = encode_target_bases(snap.bases if target_bases is None else target_bases)
+        tg_norm = encode_target_gas(1 if target_gas is None else target_gas)
 
         curr_vec = snap.to_vector().astype(float).tolist()
         curr_mask = valid_action_mask(snap).astype(int).tolist()
@@ -95,6 +103,8 @@ class TrajectoryRecorder:
                     "tech": int(self._prev_tech),
                     "a": int(self._prev_action),
                     "dr": round(float(self._prev_drone_ratio), 4),
+                    "tb": round(float(self._prev_tb), 4),
+                    "tg": round(float(self._prev_tg), 4),
                     "mask": self._prev_mask,
                     "r": round(reward, 5),
                     "s_next": curr_vec,
@@ -109,6 +119,8 @@ class TrajectoryRecorder:
         self._prev_tech = int(t)
         self._prev_action = int(joint_a)
         self._prev_drone_ratio = float(drone_ratio)
+        self._prev_tb = float(tb_norm)
+        self._prev_tg = float(tg_norm)
 
     def update_skirmish(self, game_time: float, snap: CombatSnapshot, tactic: int = 0) -> None:
         """Start or resolve a tracked fight with a calibrated trade-efficiency label + tactic."""

@@ -177,12 +177,20 @@ def _eval_split(
     log_p = np.log(np.clip(p_probs[rows, ds.postures], 1e-8, 1.0))
     log_t = np.log(np.clip(t_probs[rows, ds.techs], 1e-8, 1.0))
 
-    dr_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, NUM_POSTURES + NUM_TECH_TARGETS], -30.0, 30.0)))
-    dr_bce = -(
-        ds.drone_ratios * np.log(np.clip(dr_pred, 1e-7, 1.0))
-        + (1.0 - ds.drone_ratios) * np.log(np.clip(1.0 - dr_pred, 1e-7, 1.0))
+    c_idx = NUM_POSTURES + NUM_TECH_TARGETS
+    dr_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx], -30.0, 30.0)))
+    tb_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx + 1], -30.0, 30.0)))
+    tg_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx + 2], -30.0, 30.0)))
+
+    def _sbce(pred: np.ndarray, tgt: np.ndarray) -> np.ndarray:
+        return -(tgt * np.log(np.clip(pred, 1e-7, 1.0)) + (1.0 - tgt) * np.log(np.clip(1.0 - pred, 1e-7, 1.0)))
+
+    cont_loss = 0.25 * (
+        np.mean(norm_w * _sbce(dr_pred, ds.drone_ratios))
+        + np.mean(norm_w * _sbce(tb_pred, ds.target_bases))
+        + np.mean(norm_w * _sbce(tg_pred, ds.target_gas))
     )
-    val_actor_loss = float(-np.mean(norm_w * (log_p + log_t)) + 0.25 * np.mean(norm_w * dr_bce))
+    val_actor_loss = float(-np.mean(norm_w * (log_p + log_t)) + cont_loss)
     return val_v_loss, val_actor_loss
 
 
@@ -251,6 +259,8 @@ def train_iql(
             p_target = train_ds.postures[idx]
             t_target = train_ds.techs[idx]
             dr_target = train_ds.drone_ratios[idx]
+            tb_target = train_ds.target_bases[idx]
+            tg_target = train_ds.target_gas[idx]
             r = train_ds.rewards[idx]
             s_next = train_ds.next_states[idx]
             d = train_ds.dones[idx]
@@ -287,22 +297,28 @@ def train_iql(
             q2_target.copy_from(q2, polyak=0.05)
             last_q = float(0.5 * (np.mean(q1_err**2) + np.mean(q2_err**2)))
 
-            # 3. Advantage-Weighted Factorized Actor update (Posture + TechTarget + drone_ratio)
+            # 3. Advantage-Weighted Factorized Actor update (Posture + TechTarget + dr + tb + tg)
             adv = qt_sa - v_pred_1d
             exp_w = np.minimum(np.exp(np.clip(beta * adv, -10.0, 10.0)), max_weight)
             raw_out, pi_cache = actor.forward(s)
 
+            c_idx = NUM_POSTURES + NUM_TECH_TARGETS
             p_probs = _softmax_rows(raw_out[:, :NUM_POSTURES])
-            t_probs = _softmax_rows(raw_out[:, NUM_POSTURES : NUM_POSTURES + NUM_TECH_TARGETS])
+            t_probs = _softmax_rows(raw_out[:, NUM_POSTURES:c_idx])
             log_p = np.log(np.clip(p_probs[rows, p_target], 1e-8, 1.0))
             log_t = np.log(np.clip(t_probs[rows, t_target], 1e-8, 1.0))
 
-            dr_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, NUM_POSTURES + NUM_TECH_TARGETS], -30.0, 30.0)))
-            dr_bce = -(
-                dr_target * np.log(np.clip(dr_pred, 1e-7, 1.0))
-                + (1.0 - dr_target) * np.log(np.clip(1.0 - dr_pred, 1e-7, 1.0))
+            dr_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx], -30.0, 30.0)))
+            tb_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx + 1], -30.0, 30.0)))
+            tg_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx + 2], -30.0, 30.0)))
+
+            def _sbce_b(pred: np.ndarray, tgt: np.ndarray) -> np.ndarray:
+                return -(tgt * np.log(np.clip(pred, 1e-7, 1.0)) + (1.0 - tgt) * np.log(np.clip(1.0 - pred, 1e-7, 1.0)))
+
+            last_pi = float(
+                -np.mean(exp_w * (log_p + log_t))
+                + 0.25 * np.mean(exp_w * (_sbce_b(dr_pred, dr_target) + _sbce_b(tb_pred, tb_target) + _sbce_b(tg_pred, tg_target)))
             )
-            last_pi = float(-np.mean(exp_w * (log_p + log_t)) + 0.25 * np.mean(exp_w * dr_bce))
 
             d_out = np.zeros_like(raw_out)
             d_p = p_probs.copy()
@@ -311,8 +327,10 @@ def train_iql(
             d_t[rows, t_target] -= 1.0
             scale = (exp_w / bs)[:, None]
             d_out[:, :NUM_POSTURES] = d_p * scale
-            d_out[:, NUM_POSTURES : NUM_POSTURES + NUM_TECH_TARGETS] = d_t * scale
-            d_out[:, NUM_POSTURES + NUM_TECH_TARGETS] = 0.25 * (dr_pred - dr_target) * (exp_w / bs)
+            d_out[:, NUM_POSTURES:c_idx] = d_t * scale
+            d_out[:, c_idx] = 0.25 * (dr_pred - dr_target) * (exp_w / bs)
+            d_out[:, c_idx + 1] = 0.25 * (tb_pred - tb_target) * (exp_w / bs)
+            d_out[:, c_idx + 2] = 0.25 * (tg_pred - tg_target) * (exp_w / bs)
             actor.backward_and_step(d_out, pi_cache)
 
         val_v, val_pi = _eval_split(val_ds, v_net, q1_target, q2_target, actor, expectile, beta, max_weight)

@@ -31,6 +31,8 @@ from .rl_schema import (
     MacroSnapshot,
     Posture,
     TechTarget,
+    decode_target_bases,
+    decode_target_gas,
     heuristic_combat_tactic,
     legacy_action_to_factorized,
     mask_logits,
@@ -46,6 +48,8 @@ class MacroDecision:
     tech_target: TechTarget
     drone_ratio: float
     value_est: float = 0.0
+    target_bases: int = 2
+    target_gas: int = 1
 
 
 def _relu(x: np.ndarray) -> np.ndarray:
@@ -231,7 +235,7 @@ class MacroPolicy:
             self.value_net = NumpyMLP.from_npz(data, prefix="value_")
         assert self.actor.w1.shape[0] == STATE_DIM, "State dim mismatch"
         out_dim = self.actor.b3.shape[0]
-        assert out_dim in (FACTORIZED_ACTOR_DIM, FACTORIZED_ACTOR_DIM - 1, NUM_MACRO_ACTIONS, NUM_MACRO_ACTIONS + 1), (
+        assert out_dim in (FACTORIZED_ACTOR_DIM, 9, 8, NUM_MACRO_ACTIONS, NUM_MACRO_ACTIONS + 1), (
             f"Unexpected actor out_dim={out_dim}"
         )
         self.model_version = str(data["version"]) if "version" in data.files else model_path.stem
@@ -243,9 +247,11 @@ class MacroPolicy:
         return float(out[0])
 
     def select_decision(self, snap: MacroSnapshot) -> MacroDecision:
-        """Return factorized MacroDecision(posture, tech_target, drone_ratio, value_est)."""
+        """Return factorized MacroDecision(posture, tech_target, drone_ratio, target_bases, target_gas)."""
         state_vec = snap.to_vector()
         val_est = self.estimate_value(state_vec)
+        fallback_bases = min(6, max(2, snap.workers // 16 + 1))
+        fallback_gas = min(6, max(0, (snap.workers - 14) // 12))
 
         if self.epsilon > 0.0 and self.rng.random() < self.epsilon:
             posture = Posture(int(self.rng.integers(0, NUM_POSTURES)))
@@ -253,17 +259,34 @@ class MacroPolicy:
                 posture = Posture.MACRO_EXPAND
             tech = TechTarget(int(self.rng.integers(0, NUM_TECH_TARGETS)))
             dr = 0.0 if posture == Posture.DEFEND else float(self.rng.uniform(0.05, 0.85))
-            return MacroDecision(posture=posture, tech_target=tech, drone_ratio=dr, value_est=val_est)
+            tb = max(1, min(6, snap.bases + int(self.rng.integers(0, 2))))
+            tg = int(self.rng.integers(0, min(7, snap.bases * 2 + 1)))
+            return MacroDecision(
+                posture=posture,
+                tech_target=tech,
+                drone_ratio=dr,
+                value_est=val_est,
+                target_bases=tb,
+                target_gas=tg,
+            )
 
         if self.actor is None:
             act = scripted_macro_policy(snap, persona=self.persona)
             posture, tech = legacy_action_to_factorized(act)
             dr = ACTION_DEFAULT_DRONE_RATIO[act]
-            return MacroDecision(posture=posture, tech_target=tech, drone_ratio=dr, value_est=0.0)
+            return MacroDecision(
+                posture=posture,
+                tech_target=tech,
+                drone_ratio=dr,
+                value_est=0.0,
+                target_bases=fallback_bases,
+                target_gas=fallback_gas,
+            )
 
         raw_out = self.actor.forward(state_vec)
-        if len(raw_out) in (FACTORIZED_ACTOR_DIM, FACTORIZED_ACTOR_DIM - 1):
-            n_tech = len(raw_out) - NUM_POSTURES - 1
+        if len(raw_out) in (FACTORIZED_ACTOR_DIM, 9, 8):
+            has_econ_heads = len(raw_out) == FACTORIZED_ACTOR_DIM
+            n_tech = NUM_TECH_TARGETS if has_econ_heads else (len(raw_out) - NUM_POSTURES - 1)
             p_logits = np.asarray(raw_out[:NUM_POSTURES], dtype=np.float64).copy()
             if snap.own_army_value < 500.0:
                 p_logits[int(Posture.ATTACK)] = -1e9
@@ -275,11 +298,18 @@ class MacroPolicy:
                 p_idx = int(np.argmax(p_logits))
                 t_idx = int(np.argmax(t_logits))
             dr = _sigmoid(float(raw_out[NUM_POSTURES + n_tech]))
+            if has_econ_heads:
+                tb = decode_target_bases(_sigmoid(float(raw_out[NUM_POSTURES + n_tech + 1])))
+                tg = decode_target_gas(_sigmoid(float(raw_out[NUM_POSTURES + n_tech + 2])))
+            else:
+                tb, tg = fallback_bases, fallback_gas
             return MacroDecision(
                 posture=Posture(p_idx),
                 tech_target=TechTarget(t_idx),
                 drone_ratio=float(dr),
                 value_est=val_est,
+                target_bases=tb,
+                target_gas=tg,
             )
 
         # Backwards compatibility with legacy 12/13-output weights

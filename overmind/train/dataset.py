@@ -26,7 +26,7 @@ from overmind.bot.rl_schema import (
 @dataclass
 class OfflineMacroDataset:
     states: np.ndarray       # (N, STATE_DIM) float32
-    actions: np.ndarray      # (N,) int64 — joint index posture*4 + tech in [0, 11]
+    actions: np.ndarray      # (N,) int64 — joint index posture*5 + tech in [0, 14]
     rewards: np.ndarray      # (N,) float32
     next_states: np.ndarray  # (N, STATE_DIM) float32
     dones: np.ndarray        # (N,) float32
@@ -34,7 +34,9 @@ class OfflineMacroDataset:
     game_ids: Optional[np.ndarray] = None     # (N,) int64
     drone_ratios: Optional[np.ndarray] = None  # (N,) float32 in [0, 1]
     postures: Optional[np.ndarray] = None     # (N,) int64 in [0, 2]
-    techs: Optional[np.ndarray] = None        # (N,) int64 in [0, 3]
+    techs: Optional[np.ndarray] = None        # (N,) int64 in [0, 4]
+    target_bases: Optional[np.ndarray] = None  # (N,) float32 in [0, 1]
+    target_gas: Optional[np.ndarray] = None    # (N,) float32 in [0, 1]
     num_games: int = 0
 
     def __post_init__(self) -> None:
@@ -53,6 +55,10 @@ class OfflineMacroDataset:
             self.techs = np.asarray(ts, dtype=np.int64)
         if self.drone_ratios is None:
             self.drone_ratios = np.where(self.postures == int(Posture.DEFEND), 0.0, 0.35).astype(np.float32)
+        if self.target_bases is None:
+            self.target_bases = np.full(n, 0.25, dtype=np.float32)
+        if self.target_gas is None:
+            self.target_gas = np.full(n, 0.25, dtype=np.float32)
 
 
 @dataclass
@@ -109,6 +115,8 @@ def split_macro_by_game(
             drone_ratios=ds.drone_ratios[mask],
             postures=ds.postures[mask],
             techs=ds.techs[mask],
+            target_bases=ds.target_bases[mask],
+            target_gas=ds.target_gas[mask],
             num_games=len(np.unique(gids)),
         )
 
@@ -176,6 +184,8 @@ def mix_rehearsal(
         drone_ratios=np.concatenate([live_ds.drone_ratios, boot_ds.drone_ratios[b_mask]], axis=0),
         postures=np.concatenate([live_ds.postures, boot_ds.postures[b_mask]], axis=0),
         techs=np.concatenate([live_ds.techs, boot_ds.techs[b_mask]], axis=0),
+        target_bases=np.concatenate([live_ds.target_bases, boot_ds.target_bases[b_mask]], axis=0),
+        target_gas=np.concatenate([live_ds.target_gas, boot_ds.target_gas[b_mask]], axis=0),
         num_games=len(np.unique(all_gids)),
     )
 
@@ -213,8 +223,8 @@ def split_combat_by_game(
 
 def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
     """Load all macro transitions from `*.jsonl` files under `trajectory_dir`."""
-    states, actions, rewards, next_states, dones, masks, gids, drs, postures, techs = (
-        [], [], [], [], [], [], [], [], [], []
+    states, actions, rewards, next_states, dones, masks, gids, drs, postures, techs, tbs, tgs = (
+        [], [], [], [], [], [], [], [], [], [], [], []
     )
     num_games = 0
     for path in sorted(Path(trajectory_dir).glob("*.jsonl")):
@@ -256,6 +266,8 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
                     drs.append(float(raw_dr))
                 else:
                     drs.append(ACTION_DEFAULT_DRONE_RATIO[MacroAction(raw_a)])
+                tbs.append(float(st.get("tb", 0.25)))
+                tgs.append(float(st.get("tg", 0.25)))
                 gids.append(gid)
 
     if not states:
@@ -270,6 +282,8 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
             drone_ratios=np.zeros((0,), dtype=np.float32),
             postures=np.zeros((0,), dtype=np.int64),
             techs=np.zeros((0,), dtype=np.int64),
+            target_bases=np.zeros((0,), dtype=np.float32),
+            target_gas=np.zeros((0,), dtype=np.float32),
             num_games=0,
         )
 
@@ -284,6 +298,8 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
         drone_ratios=np.asarray(drs, dtype=np.float32),
         postures=np.asarray(postures, dtype=np.int64),
         techs=np.asarray(techs, dtype=np.int64),
+        target_bases=np.asarray(tbs, dtype=np.float32),
+        target_gas=np.asarray(tgs, dtype=np.float32),
         num_games=num_games,
     )
 
