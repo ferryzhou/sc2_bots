@@ -1,14 +1,14 @@
 # Strength report: overmind
 
-- run started: 2026-12-13T15:04:06  (24 games, 10/56 opponents)
-- **decisive record: 9-9-0 (50% of W+L)**
-- opponent errors (crashes, not counted): 6
-- **Elo estimate: ~1555** (MLE over 18 games vs ranked opponents)
+- run started: 2026-12-13T15:04:06  (26 games, 10/56 opponents)
+- **decisive record: 9-10-0 (47% of W+L)**
+- opponent errors (crashes, not counted): 7
+- **Elo estimate: ~1536** (MLE over 19 games vs ranked opponents)
 
 ## By opponent race
 
 - vs P: 2/2
-- vs T: 1/6
+- vs T: 1/7
 - vs Z: 5/8
 - vs R: 1/2
 
@@ -31,6 +31,8 @@
 | L | Stockfish | 1571 | T | 258s | OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_215500.SC2Replay |
 | L | Stockfish | 1571 | T | 289s | OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_232604.SC2Replay |
 | L | Stockfish | 1571 | T | 320s | OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_233049.SC2Replay |
+| L | Stockfish | 1571 | T | 273s | OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_235559.SC2Replay |
+| E | Stockfish | 1571 | T | 394s |  |
 | E | GenesisLotus | 1513 | P | 260s |  |
 | **W** | CompetitiveBotTest | 1482 | T | 72s | OvermindBot_vs_CompetitiveBotTest_PersephoneAIE_v4_Victory_214522.SC2Replay |
 | E | PrimordialOrigin | 1357 | P | 432s |  |
@@ -52,6 +54,7 @@
 - /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_233049.SC2Replay
 - /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Krillin_PylonAIE_v4_Defeat_233606.SC2Replay
 - /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Krillin_PylonAIE_v4_Defeat_233903.SC2Replay
+- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_235559.SC2Replay
 
 ## Opponent errors
 
@@ -63,3 +66,4 @@
 - monsterbot: opponent crashed in-game (rc=None): WARNING:WickedZergBot:SLOW FRAME: 47.80ms (target: 45ms)
 - monsterbot: opponent crashed in-game (rc=None): INFO:StrategyManagerV2:[751s] DEFENSE MODE AUTO-EXIT: No major attack for 120s, retu
 - GenesisLotus: opponent exited at launch (rc=-11): Entered displayExpansions @/__w/GenesisLotusSC2/GenesisLotusSC2/src/auxiliary/hfree(
+- Stockfish: opponent crashed in-game (rc=None): 2026-12-14 00:07:42.264 | 18:34   34ms   28M  549G  26/102U [EnemyArmyPredicter] Pre

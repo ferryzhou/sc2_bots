@@ -81,21 +81,39 @@ class ZergMacroExecutor:
     def _morph_ravagers_and_banes(
         self, bot: Any, AbilityId: Any, UnitTypeId: Any
     ) -> None:
-        """Convert surplus vespene into Ravagers (and Banelings if Nest ready)."""
-        if bot.vespene >= 125 and bot.can_afford(UnitTypeId.RAVAGER):
+        """Convert surplus vespene into Overseers, Ravagers, and Banelings."""
+        # Always maintain 2 Overseers once Lair is ready (detects Banshees, DTs, Mines, Lurkers)
+        lair_ready = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).ready.exists
+        if lair_ready and bot.minerals >= 50 and bot.vespene >= 50:
+            overseers = (
+                bot.units(UnitTypeId.OVERSEER).amount
+                + bot.units(UnitTypeId.OVERLORDCOCOON).amount
+                + bot.already_pending(UnitTypeId.OVERSEER)
+            )
+            if overseers < 2 and bot.units(UnitTypeId.OVERLORD).exists:
+                bot.units(UnitTypeId.OVERLORD).first(AbilityId.MORPH_OVERSEER)
+
+        if bot.minerals >= 25 and bot.vespene >= 75:
             roaches = bot.units(UnitTypeId.ROACH)
-            ravagers = bot.units(UnitTypeId.RAVAGER).amount + bot.already_pending(UnitTypeId.RAVAGER)
-            if roaches.amount >= 4 and ravagers < max(2, roaches.amount // 3):
+            ravagers = (
+                bot.units(UnitTypeId.RAVAGER).amount
+                + bot.units(UnitTypeId.RAVAGERCOCOON).amount
+            )
+            if roaches.amount >= 3 and ravagers < max(3, roaches.amount // 2):
                 roaches.first(AbilityId.MORPHTORAVAGER_RAVAGER)
 
         if (
             bot.structures(UnitTypeId.BANELINGNEST).ready.exists
-            and bot.vespene >= 100
-            and bot.can_afford(UnitTypeId.BANELING)
+            and bot.minerals >= 25
+            and bot.vespene >= 25
         ):
             lings = bot.units(UnitTypeId.ZERGLING)
-            banes = bot.units(UnitTypeId.BANELING).amount + bot.already_pending(UnitTypeId.BANELING)
-            if lings.amount >= 8 and banes < max(3, lings.amount // 4):
+            banes = (
+                bot.units(UnitTypeId.BANELING).amount
+                + bot.units(UnitTypeId.BANELINGCOCOON).amount
+            )
+            cap = max(10, lings.amount // 3) if bot.vespene >= 200 else max(4, lings.amount // 4)
+            if lings.amount >= 6 and banes < cap:
                 lings.first(AbilityId.MORPHZERGLINGTOBANELING_BANELING)
 
     def _ensure_overlords(self, bot: Any, UnitTypeId: Any) -> None:
@@ -229,9 +247,9 @@ class ZergMacroExecutor:
             pos = bot.start_location.towards(bot.game_info.map_center, 6.0)
             await bot.build(UnitTypeId.ROACHWARREN, near=pos)
 
-        # Baneling Nest
+        # Baneling Nest (always add once economy >= 32 workers so excess gas turns into splash vs bio/light)
         if (
-            action in (MacroAction.TECH_LING_BANE, MacroAction.ARMY_LING_BANE)
+            (action in (MacroAction.TECH_LING_BANE, MacroAction.ARMY_LING_BANE) or bot.workers.amount >= 32)
             and not bot.structures(UnitTypeId.BANELINGNEST).exists
             and not bot.already_pending(UnitTypeId.BANELINGNEST)
             and bot.can_afford(UnitTypeId.BANELINGNEST)
@@ -250,17 +268,15 @@ class ZergMacroExecutor:
             pos = bot.start_location.towards(bot.game_info.map_center, 5.0)
             await bot.build(UnitTypeId.EVOLUTIONCHAMBER, near=pos)
 
-        # Hydralisk Den
+        # Hydralisk Den (always build immediately once Lair finishes for reliable anti-air & DPS)
         lair_ready = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).ready.exists
         if (
             lair_ready
-            and (action in (MacroAction.TECH_HYDRA_LURKER, MacroAction.ARMY_ROACH_HYDRA) or bot.workers.amount >= 48)
             and not bot.structures(UnitTypeId.HYDRALISKDEN).exists
             and not bot.already_pending(UnitTypeId.HYDRALISKDEN)
             and bot.can_afford(UnitTypeId.HYDRALISKDEN)
         ):
-            pos = bot.start_location.towards(bot.game_info.map_center, 6.0)
-            await bot.build(UnitTypeId.HYDRALISKDEN, near=pos)
+            await bot.build(UnitTypeId.HYDRALISKDEN, near=bot.start_location)
 
         # Spire
         if (
@@ -374,6 +390,15 @@ class ZergMacroExecutor:
             # Roach / Ravager mode
             if action in (MacroAction.ARMY_ROACH_RAVAGER, MacroAction.TECH_LAIR_ROACH) and rw_ready:
                 if bot.can_afford(UnitTypeId.ROACH):
+                    larva.train(UnitTypeId.ROACH)
+                    continue
+
+            # Spend vespene on Hydralisks/Roaches in army/defense modes (ensures anti-air & prevents gas banking)
+            if bot.vespene >= 150 and action not in (MacroAction.DRONE_GREED, MacroAction.DRONE_SAFE, MacroAction.EXPAND_MACRO):
+                if hd_ready and bot.can_afford(UnitTypeId.HYDRALISK):
+                    larva.train(UnitTypeId.HYDRALISK)
+                    continue
+                if rw_ready and bot.can_afford(UnitTypeId.ROACH):
                     larva.train(UnitTypeId.ROACH)
                     continue
 
