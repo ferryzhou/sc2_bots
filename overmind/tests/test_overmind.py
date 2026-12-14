@@ -238,11 +238,15 @@ def test_combat_evaluator_calibrated_training_and_inference(tmp_path: Path):
     ds = OfflineCombatDataset(features=feats, labels=labels, game_ids=gids, num_games=15)
 
     net, metrics = train_combat_evaluator(ds, epochs=50, batch_size=32, hidden=16, seed=11)
+    assert metrics.best_epoch >= 15
     assert metrics.val_accuracy >= 0.85
     assert metrics.val_brier < 0.08
 
     out = tmp_path / "combat_eval.npz"
     save_combat_evaluator(out, net, version="combat_test")
+    from overmind.train.train_combat import eval_saved_combat_brier
+
+    assert abs(eval_saved_combat_brier(out, ds, seed=11) - metrics.val_brier) < 1e-5
     ev = CombatEvaluator(model_path=out)
     p_win = ev.predict_win_prob(CombatSnapshot(own_value=2400.0, enemy_value=800.0, on_creep=True))
     p_lose = ev.predict_win_prob(CombatSnapshot(own_value=600.0, enemy_value=2400.0, on_creep=False))
