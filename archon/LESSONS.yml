@@ -1054,6 +1054,29 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l091_l092_l093_sprint14_comp_l1_and_late_hold_guard"
     status: codified
 
+  - id: L094
+    date: "2026-12-13"
+    source: "Full-Field 18-Game Gauntlet v2.28 (Clicadinha MagannathaAIE_v2 & UltraloveAIE_v2: 2-base Zerg falsely latched HOLD_LING_FLOOD)"
+    layer: intel
+    symptom: "Probe checking Main before Natural latched seen_ling_flood at t=67s and stayed frozen for 2m even after Natural was seen at t=87s with 0 lings; 10 lings at t=225s froze Robo right before 48 Roaches."
+    root_cause: "seen_ling_flood only unlatched at t>=195s (ignoring seen_bases>=2) and 10-ling latch fired up to 300s even on 2-base Zerg."
+    safeguards:
+      - "archon/bot/intel.py::_update_latches (unlatch seen_ling_flood immediately on seen_bases>=2 with <6 lings & 0 home_threat; require t<210s or seen_bases<=1 for 10-ling latch)"
+      - "archon/tests/test_five_pillars.py::test_l094_l095_sprint15_early_rush_and_proxy_defense"
+    status: codified
+
+  - id: L095
+    date: "2026-12-13"
+    source: "Full-Field 18-Game Gauntlet v2.28 (who #17/#18 proxy 4 Photon Cannons + 6 Batteries finished uncontested at t=76-156s)"
+    layer: combat
+    symptom: "Probes mined passively while enemy Proxy Pylons & Photon Cannons warped in right beside our base, trapping us on 1 base."
+    root_cause: "No early Probe pull existed against warping-in proxy structures, and CombatCoordinator.step returned early when all_army was empty."
+    safeguards:
+      - "archon/bot/combat.py::select_proxy_defense_assignments (pull 4 Probes per warping-in Cannon/Bunker, 3 per Battery, 2 per Pylon within 24 tiles before 04:00, avoiding ready guns)"
+      - "archon/tests/test_five_pillars.py::test_l094_l095_sprint15_early_rush_and_proxy_defense"
+    status: codified
+
+
 
 
 
