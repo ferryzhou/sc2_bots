@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from .rl_schema import MacroAction
+from .policy import MacroDecision
+from .rl_schema import MacroAction, Posture, TechTarget, legacy_action_to_factorized
 
 
 class ZergMacroExecutor:
-    """Executes concrete Zerg macro orders for the currently active MacroAction."""
+    """Executes concrete Zerg macro orders for the currently active MacroDecision."""
 
     def __init__(self) -> None:
         self._last_distribute_iter: int = -100
@@ -22,24 +23,32 @@ class ZergMacroExecutor:
     async def execute(
         self,
         bot: Any,
-        action: MacroAction,
+        decision: MacroDecision | MacroAction,
         iteration: int = 0,
-        drone_ratio: float = 0.5,
+        drone_ratio: float | None = None,
     ) -> None:
         from sc2.ids.ability_id import AbilityId
         from sc2.ids.buff_id import BuffId
         from sc2.ids.unit_typeid import UnitTypeId
+
+        if isinstance(decision, MacroAction):
+            posture, tech_target = legacy_action_to_factorized(decision)
+            dr = 0.5 if drone_ratio is None else float(drone_ratio)
+        else:
+            posture = decision.posture
+            tech_target = decision.tech_target
+            dr = float(decision.drone_ratio if drone_ratio is None else drone_ratio)
 
         # 1. Mechanical invariants: mining, injects, supply headroom
         await self._manage_workers(bot, iteration)
         self._inject_and_creep(bot, AbilityId, BuffId, UnitTypeId)
         self._ensure_overlords(bot, UnitTypeId)
         # 2. Model-directed strategy execution
-        await self._ensure_base_infrastructure(bot, action, UnitTypeId)
-        await self._execute_tech_and_upgrades(bot, action, UnitTypeId)
-        self._train_queens(bot, action, UnitTypeId)
+        await self._ensure_base_infrastructure(bot, posture, UnitTypeId)
+        await self._execute_tech_and_upgrades(bot, posture, tech_target, UnitTypeId)
+        self._train_queens(bot, posture, UnitTypeId)
         self._morph_ravagers_and_banes(bot, AbilityId, UnitTypeId)
-        self._spend_larva(bot, action, UnitTypeId, drone_ratio=drone_ratio)
+        self._spend_larva(bot, posture, tech_target, UnitTypeId, drone_ratio=dr)
 
     async def _manage_workers(self, bot: Any, iteration: int) -> None:
         """Eliminate idle-drone bleed and rebalance mineral/gas saturation."""
@@ -138,7 +147,7 @@ class ZergMacroExecutor:
                 bot.larva.first.train(UnitTypeId.OVERLORD)
 
     async def _ensure_base_infrastructure(
-        self, bot: Any, action: MacroAction, UnitTypeId: Any
+        self, bot: Any, posture: Posture, UnitTypeId: Any
     ) -> None:
         # Always ensure Spawning Pool by 17 supply
         if (
@@ -151,12 +160,13 @@ class ZergMacroExecutor:
             await bot.build(UnitTypeId.SPAWNINGPOOL, near=pos)
             return
 
-        # Expansion policy + macro hatch when floating minerals
-        desired_bases = min(5, max(2, bot.workers.amount // 16 + 1))
-        if action in (MacroAction.EXPAND_MACRO, MacroAction.DRONE_GREED):
-            desired_bases = min(6, bot.townhalls.amount + 1)
-        elif action == MacroAction.DEFEND_RUSH:
+        # Expansion policy directed by Posture
+        if posture == Posture.DEFEND:
             desired_bases = bot.townhalls.amount
+        elif posture == Posture.MACRO_EXPAND:
+            desired_bases = min(6, max(2, bot.workers.amount // 16 + 1))
+        else:
+            desired_bases = min(5, max(2, bot.workers.amount // 18 + 1))
 
         total_hatches = bot.townhalls.amount + bot.already_pending(UnitTypeId.HATCHERY)
         if total_hatches < desired_bases and bot.can_afford(UnitTypeId.HATCHERY):
@@ -204,7 +214,7 @@ class ZergMacroExecutor:
 
         # Static defense when defending rush
         if (
-            action == MacroAction.DEFEND_RUSH
+            posture == Posture.DEFEND
             and bot.townhalls.exists
             and bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists
             and bot.structures(UnitTypeId.SPINECRAWLER).amount
@@ -219,34 +229,24 @@ class ZergMacroExecutor:
             )
 
     async def _execute_tech_and_upgrades(
-        self, bot: Any, action: MacroAction, UnitTypeId: Any
+        self, bot: Any, posture: Posture, tech_target: TechTarget, UnitTypeId: Any
     ) -> None:
         from sc2.ids.upgrade_id import UpgradeId
 
         if not bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists:
             return
         # Strictly obey the model: never spend resources on tech when defending a rush
-        if action == MacroAction.DEFEND_RUSH:
+        if posture == Posture.DEFEND:
             return
 
-        # Lair (model-directed via TECH_* actions)
+        total_hatches = bot.townhalls.amount + bot.already_pending(UnitTypeId.HATCHERY)
         has_lair = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).exists
-        if (
-            action in (
-                MacroAction.TECH_LAIR_ROACH,
-                MacroAction.TECH_HYDRA_LURKER,
-                MacroAction.TECH_SPIRE_ANTI_AIR,
-            )
-            and not has_lair
-            and not bot.already_pending(UnitTypeId.LAIR)
-            and bot.can_afford(UnitTypeId.LAIR)
-            and bot.townhalls(UnitTypeId.HATCHERY).ready.idle.exists
-        ):
-            bot.townhalls(UnitTypeId.HATCHERY).ready.idle.first.build(UnitTypeId.LAIR)
+        lair_ready = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).ready.exists
 
-        # Roach Warren
+        # 1. Prerequisite Tier-1.5 tech structures for the chosen TechTarget
         if (
-            action in (MacroAction.TECH_LAIR_ROACH, MacroAction.ARMY_ROACH_RAVAGER)
+            tech_target in (TechTarget.ROACH_RAVAGER, TechTarget.ROACH_HYDRA)
+            and total_hatches >= 2
             and not bot.structures(UnitTypeId.ROACHWARREN).exists
             and not bot.already_pending(UnitTypeId.ROACHWARREN)
             and bot.can_afford(UnitTypeId.ROACHWARREN)
@@ -254,9 +254,9 @@ class ZergMacroExecutor:
             pos = bot.start_location.towards(bot.game_info.map_center, 6.0)
             await bot.build(UnitTypeId.ROACHWARREN, near=pos)
 
-        # Baneling Nest
         if (
-            action in (MacroAction.TECH_LING_BANE, MacroAction.ARMY_LING_BANE)
+            tech_target == TechTarget.LING_BANE
+            and total_hatches >= 2
             and not bot.structures(UnitTypeId.BANELINGNEST).exists
             and not bot.already_pending(UnitTypeId.BANELINGNEST)
             and bot.can_afford(UnitTypeId.BANELINGNEST)
@@ -264,10 +264,39 @@ class ZergMacroExecutor:
             pos = bot.start_location.towards(bot.game_info.map_center, 4.0)
             await bot.build(UnitTypeId.BANELINGNEST, near=pos)
 
-        # Evolution Chamber (only when model chooses a tech action on 2+ bases)
+        # 2. Lair (required for Overseers, Roach speed, Hydra Den, Spire)
         if (
-            action in (MacroAction.TECH_LAIR_ROACH, MacroAction.TECH_HYDRA_LURKER, MacroAction.TECH_LING_BANE)
-            and bot.townhalls.amount >= 2
+            total_hatches >= 2
+            and not has_lair
+            and not bot.already_pending(UnitTypeId.LAIR)
+            and bot.can_afford(UnitTypeId.LAIR)
+            and bot.townhalls(UnitTypeId.HATCHERY).ready.idle.exists
+        ):
+            bot.townhalls(UnitTypeId.HATCHERY).ready.idle.first.build(UnitTypeId.LAIR)
+
+        # 3. Tier-2 tech structures once Lair is ready
+        if (
+            lair_ready
+            and tech_target == TechTarget.ROACH_HYDRA
+            and not bot.structures(UnitTypeId.HYDRALISKDEN).exists
+            and not bot.already_pending(UnitTypeId.HYDRALISKDEN)
+            and bot.can_afford(UnitTypeId.HYDRALISKDEN)
+        ):
+            await bot.build(UnitTypeId.HYDRALISKDEN, near=bot.start_location)
+
+        if (
+            lair_ready
+            and tech_target == TechTarget.SPIRE
+            and not bot.structures({UnitTypeId.SPIRE, UnitTypeId.GREATERSPIRE}).exists
+            and not bot.already_pending(UnitTypeId.SPIRE)
+            and bot.can_afford(UnitTypeId.SPIRE)
+        ):
+            pos = bot.start_location.towards(bot.game_info.map_center, 6.0)
+            await bot.build(UnitTypeId.SPIRE, near=pos)
+
+        # 4. Evolution Chamber on 2+ bases
+        if (
+            bot.townhalls.amount >= 2
             and bot.structures(UnitTypeId.EVOLUTIONCHAMBER).amount
             + bot.already_pending(UnitTypeId.EVOLUTIONCHAMBER)
             < 1
@@ -276,29 +305,7 @@ class ZergMacroExecutor:
             pos = bot.start_location.towards(bot.game_info.map_center, 5.0)
             await bot.build(UnitTypeId.EVOLUTIONCHAMBER, near=pos)
 
-        # Hydralisk Den (when Lair is ready and model requests Hydra/Air tech or Roach/Hydra army)
-        lair_ready = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).ready.exists
-        if (
-            lair_ready
-            and action in (MacroAction.TECH_HYDRA_LURKER, MacroAction.ARMY_ROACH_HYDRA)
-            and not bot.structures(UnitTypeId.HYDRALISKDEN).exists
-            and not bot.already_pending(UnitTypeId.HYDRALISKDEN)
-            and bot.can_afford(UnitTypeId.HYDRALISKDEN)
-        ):
-            await bot.build(UnitTypeId.HYDRALISKDEN, near=bot.start_location)
-
-        # Spire
-        if (
-            lair_ready
-            and action == MacroAction.TECH_SPIRE_ANTI_AIR
-            and not bot.structures({UnitTypeId.SPIRE, UnitTypeId.GREATERSPIRE}).exists
-            and not bot.already_pending(UnitTypeId.SPIRE)
-            and bot.can_afford(UnitTypeId.SPIRE)
-        ):
-            pos = bot.start_location.towards(bot.game_info.map_center, 6.0)
-            await bot.build(UnitTypeId.SPIRE, near=pos)
-
-        # Key upgrades
+        # 5. Key upgrades
         pool = bot.structures(UnitTypeId.SPAWNINGPOOL).ready.idle
         if pool.exists and bot.already_pending_upgrade(UpgradeId.ZERGLINGMOVEMENTSPEED) == 0:
             if bot.can_afford(UpgradeId.ZERGLINGMOVEMENTSPEED):
@@ -318,20 +325,30 @@ class ZergMacroExecutor:
 
         evo = bot.structures(UnitTypeId.EVOLUTIONCHAMBER).ready.idle
         if evo.exists:
-            for upg in (
-                UpgradeId.ZERGMISSILEWEAPONSLEVEL1,
-                UpgradeId.ZERGGROUNDARMORSLEVEL1,
-                UpgradeId.ZERGMISSILEWEAPONSLEVEL2,
-                UpgradeId.ZERGGROUNDARMORSLEVEL2,
-            ):
+            upgs = (
+                (
+                    UpgradeId.ZERGMELEEWEAPONSLEVEL1,
+                    UpgradeId.ZERGGROUNDARMORSLEVEL1,
+                    UpgradeId.ZERGMELEEWEAPONSLEVEL2,
+                    UpgradeId.ZERGGROUNDARMORSLEVEL2,
+                )
+                if tech_target == TechTarget.LING_BANE
+                else (
+                    UpgradeId.ZERGMISSILEWEAPONSLEVEL1,
+                    UpgradeId.ZERGGROUNDARMORSLEVEL1,
+                    UpgradeId.ZERGMISSILEWEAPONSLEVEL2,
+                    UpgradeId.ZERGGROUNDARMORSLEVEL2,
+                )
+            )
+            for upg in upgs:
                 if bot.already_pending_upgrade(upg) == 0 and bot.can_afford(upg):
                     evo.first.research(upg)
                     break
 
-    def _train_queens(self, bot: Any, action: MacroAction, UnitTypeId: Any) -> None:
+    def _train_queens(self, bot: Any, posture: Posture, UnitTypeId: Any) -> None:
         if not bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists:
             return
-        target_queens = min(8, bot.townhalls.amount + (2 if action == MacroAction.DEFEND_RUSH else 1))
+        target_queens = min(8, bot.townhalls.amount + (2 if posture == Posture.DEFEND else 1))
         total_queens = bot.units(UnitTypeId.QUEEN).amount + bot.already_pending(UnitTypeId.QUEEN)
         if total_queens >= target_queens:
             return
@@ -341,7 +358,12 @@ class ZergMacroExecutor:
                 break
 
     def _spend_larva(
-        self, bot: Any, action: MacroAction, UnitTypeId: Any, drone_ratio: float = 0.5
+        self,
+        bot: Any,
+        posture: Posture,
+        tech_target: TechTarget,
+        UnitTypeId: Any,
+        drone_ratio: float = 0.5,
     ) -> None:
         if not bot.larva.exists:
             return
@@ -351,7 +373,7 @@ class ZergMacroExecutor:
         hd_ready = bot.structures(UnitTypeId.HYDRALISKDEN).ready.exists
         spire_ready = bot.structures({UnitTypeId.SPIRE, UnitTypeId.GREATERSPIRE}).ready.exists
         worker_cap = 75
-        effective_dr = 0.0 if action == MacroAction.DEFEND_RUSH else max(0.0, min(1.0, float(drone_ratio)))
+        effective_dr = 0.0 if posture == Posture.DEFEND else max(0.0, min(1.0, float(drone_ratio)))
 
         larva_list = list(bot.larva)
         n_larva = max(1, len(larva_list))
@@ -381,18 +403,13 @@ class ZergMacroExecutor:
                 larva.train(UnitTypeId.DRONE)
                 continue
 
-            # Anti-air Spire mode
-            if action == MacroAction.TECH_SPIRE_ANTI_AIR and spire_ready:
+            # TechTarget-directed army production
+            if tech_target == TechTarget.SPIRE and spire_ready:
                 if bot.can_afford(UnitTypeId.CORRUPTOR):
                     larva.train(UnitTypeId.CORRUPTOR)
                     continue
 
-            # Roach / Hydra mix
-            if action in (
-                MacroAction.ARMY_ROACH_HYDRA,
-                MacroAction.TECH_HYDRA_LURKER,
-                MacroAction.ATTACK_TIMING,
-            ):
+            if tech_target == TechTarget.ROACH_HYDRA:
                 hydras = bot.units(UnitTypeId.HYDRALISK).amount
                 roaches = bot.units(UnitTypeId.ROACH).amount
                 if hd_ready and hydras <= roaches * 1.2 and bot.can_afford(UnitTypeId.HYDRALISK):
@@ -402,14 +419,13 @@ class ZergMacroExecutor:
                     larva.train(UnitTypeId.ROACH)
                     continue
 
-            # Roach / Ravager mode
-            if action in (MacroAction.ARMY_ROACH_RAVAGER, MacroAction.TECH_LAIR_ROACH) and rw_ready:
+            if tech_target == TechTarget.ROACH_RAVAGER and rw_ready:
                 if bot.can_afford(UnitTypeId.ROACH):
                     larva.train(UnitTypeId.ROACH)
                     continue
 
-            # Spend vespene on available higher-tech units when banking gas in army modes
-            if bot.vespene >= 150:
+            # Spend banked vespene on available higher-tech units when not on Ling/Bane
+            if tech_target != TechTarget.LING_BANE and bot.vespene >= 150:
                 if hd_ready and bot.can_afford(UnitTypeId.HYDRALISK):
                     larva.train(UnitTypeId.HYDRALISK)
                     continue

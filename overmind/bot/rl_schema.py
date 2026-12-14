@@ -36,6 +36,57 @@ class MacroAction(IntEnum):
 
 NUM_MACRO_ACTIONS = len(MacroAction)
 
+
+class Posture(IntEnum):
+    """High-level strategic posture (3 balanced classes)."""
+
+    DEFEND = 0        # Hold home, no expand/tech, drone_ratio=0, pump defense
+    MACRO_EXPAND = 1  # Grow economy, expand, build tech, defend favorably
+    ATTACK = 2        # Commit army to attack and rally reinforcements
+
+
+class TechTarget(IntEnum):
+    """Active Zerg tech & army composition track (4 balanced classes)."""
+
+    LING_BANE = 0      # Spawning Pool -> Baneling Nest -> Lair -> Ling/Bane
+    ROACH_RAVAGER = 1  # Roach Warren -> Lair -> Roach/Ravager
+    ROACH_HYDRA = 2    # Roach Warren -> Lair -> Hydra Den -> Roach/Hydra
+    SPIRE = 3          # Lair -> Spire -> Corruptor/Muta anti-air
+
+
+NUM_POSTURES = len(Posture)
+NUM_TECH_TARGETS = len(TechTarget)
+# Actor outputs: 3 posture logits + 4 tech_target logits + 1 continuous drone_ratio logit
+FACTORIZED_ACTOR_DIM = NUM_POSTURES + NUM_TECH_TARGETS + 1
+
+
+def factorized_to_joint(posture: int, tech_target: int) -> int:
+    """Map (Posture[3], TechTarget[4]) -> joint Q-table index in [0, 11]."""
+    return int(posture) * NUM_TECH_TARGETS + int(tech_target)
+
+
+def joint_to_factorized(joint_idx: int) -> tuple[Posture, TechTarget]:
+    """Invert joint Q-table index in [0, 11] -> (Posture, TechTarget)."""
+    p = max(0, min(NUM_POSTURES - 1, int(joint_idx) // NUM_TECH_TARGETS))
+    t = max(0, min(NUM_TECH_TARGETS - 1, int(joint_idx) % NUM_TECH_TARGETS))
+    return Posture(p), TechTarget(t)
+
+
+def legacy_action_to_factorized(action: MacroAction | int) -> tuple[Posture, TechTarget]:
+    """Map legacy flat 12-action MacroAction into (Posture, TechTarget)."""
+    act = MacroAction(int(action))
+    if act == MacroAction.DEFEND_RUSH:
+        return Posture.DEFEND, TechTarget.ROACH_RAVAGER
+    if act == MacroAction.ATTACK_TIMING:
+        return Posture.ATTACK, TechTarget.ROACH_HYDRA
+    if act in (MacroAction.TECH_LING_BANE, MacroAction.ARMY_LING_BANE):
+        return Posture.MACRO_EXPAND, TechTarget.LING_BANE
+    if act in (MacroAction.TECH_HYDRA_LURKER, MacroAction.ARMY_ROACH_HYDRA):
+        return Posture.MACRO_EXPAND, TechTarget.ROACH_HYDRA
+    if act == MacroAction.TECH_SPIRE_ANTI_AIR:
+        return Posture.MACRO_EXPAND, TechTarget.SPIRE
+    return Posture.MACRO_EXPAND, TechTarget.ROACH_RAVAGER
+
 STATE_FEATURES: tuple[str, ...] = (
     # Clock & matchup (4)
     "game_time_norm",

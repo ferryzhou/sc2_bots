@@ -6,7 +6,7 @@ from typing import Any
 
 from .intel import ZergIntel
 from .policy import CombatEvaluator
-from .rl_schema import CombatSnapshot, MacroAction
+from .rl_schema import CombatSnapshot, MacroAction, Posture, legacy_action_to_factorized
 
 
 class ZergCombatExecutor:
@@ -18,12 +18,15 @@ class ZergCombatExecutor:
     def execute(
         self,
         bot: Any,
-        action: MacroAction,
+        posture: Posture | MacroAction,
         intel: ZergIntel,
         evaluator: CombatEvaluator,
     ) -> CombatSnapshot:
         from sc2.ids.ability_id import AbilityId
         from sc2.ids.unit_typeid import UnitTypeId
+
+        if isinstance(posture, MacroAction):
+            posture, _ = legacy_action_to_factorized(posture)
 
         army = bot.units.filter(
             lambda u: u.type_id not in {
@@ -103,9 +106,9 @@ class ZergCombatExecutor:
         win_prob = evaluator.predict_win_prob(combat_snap)
 
         attacking = (
-            action == MacroAction.ATTACK_TIMING and combat_snap.own_value >= 800.0
+            posture == Posture.ATTACK and combat_snap.own_value >= 800.0
         ) or (
-            action != MacroAction.DEFEND_RUSH
+            posture != Posture.DEFEND
             and win_prob >= 0.52
             and (combat_snap.own_value >= 1200.0 or bot.supply_used >= 145)
         )

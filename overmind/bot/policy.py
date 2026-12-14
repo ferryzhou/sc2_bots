@@ -15,16 +15,34 @@ from typing import Optional
 
 import numpy as np
 
+from dataclasses import dataclass
+
 from .rl_schema import (
     COMBAT_DIM,
+    FACTORIZED_ACTOR_DIM,
     NUM_MACRO_ACTIONS,
+    NUM_POSTURES,
+    NUM_TECH_TARGETS,
     STATE_DIM,
     CombatSnapshot,
     MacroAction,
     MacroSnapshot,
+    Posture,
+    TechTarget,
+    legacy_action_to_factorized,
     mask_logits,
     valid_action_mask,
 )
+
+
+@dataclass(frozen=True)
+class MacroDecision:
+    """Factorized strategic decision produced by MacroPolicy every 10s."""
+
+    posture: Posture
+    tech_target: TechTarget
+    drone_ratio: float
+    value_est: float = 0.0
 
 
 def _relu(x: np.ndarray) -> np.ndarray:
@@ -210,7 +228,9 @@ class MacroPolicy:
             self.value_net = NumpyMLP.from_npz(data, prefix="value_")
         assert self.actor.w1.shape[0] == STATE_DIM, "State dim mismatch"
         out_dim = self.actor.b3.shape[0]
-        assert out_dim in (NUM_MACRO_ACTIONS, NUM_MACRO_ACTIONS + 1), "Action dim mismatch"
+        assert out_dim in (FACTORIZED_ACTOR_DIM, NUM_MACRO_ACTIONS, NUM_MACRO_ACTIONS + 1), (
+            f"Unexpected actor out_dim={out_dim}"
+        )
         self.model_version = str(data["version"]) if "version" in data.files else model_path.stem
 
     def estimate_value(self, state_vec: np.ndarray) -> float:
@@ -219,13 +239,72 @@ class MacroPolicy:
         out = self.value_net.forward(state_vec)
         return float(out[0])
 
+    def select_decision(self, snap: MacroSnapshot) -> MacroDecision:
+        """Return factorized MacroDecision(posture, tech_target, drone_ratio, value_est)."""
+        state_vec = snap.to_vector()
+        val_est = self.estimate_value(state_vec)
+
+        if self.epsilon > 0.0 and self.rng.random() < self.epsilon:
+            posture = Posture(int(self.rng.integers(0, NUM_POSTURES)))
+            if posture == Posture.ATTACK and snap.own_army_value < 500.0:
+                posture = Posture.MACRO_EXPAND
+            tech = TechTarget(int(self.rng.integers(0, NUM_TECH_TARGETS)))
+            dr = 0.0 if posture == Posture.DEFEND else float(self.rng.uniform(0.05, 0.85))
+            return MacroDecision(posture=posture, tech_target=tech, drone_ratio=dr, value_est=val_est)
+
+        if self.actor is None:
+            act = scripted_macro_policy(snap, persona=self.persona)
+            posture, tech = legacy_action_to_factorized(act)
+            dr = ACTION_DEFAULT_DRONE_RATIO[act]
+            return MacroDecision(posture=posture, tech_target=tech, drone_ratio=dr, value_est=0.0)
+
+        raw_out = self.actor.forward(state_vec)
+        if len(raw_out) == FACTORIZED_ACTOR_DIM:
+            p_logits = np.asarray(raw_out[:NUM_POSTURES], dtype=np.float64).copy()
+            if snap.own_army_value < 500.0:
+                p_logits[int(Posture.ATTACK)] = -1e9
+            t_logits = np.asarray(raw_out[NUM_POSTURES : NUM_POSTURES + NUM_TECH_TARGETS], dtype=np.float64)
+            if self.temperature > 0.0:
+                p_idx = int(self.rng.choice(NUM_POSTURES, p=_softmax(p_logits, self.temperature)))
+                t_idx = int(self.rng.choice(NUM_TECH_TARGETS, p=_softmax(t_logits, self.temperature)))
+            else:
+                p_idx = int(np.argmax(p_logits))
+                t_idx = int(np.argmax(t_logits))
+            dr = _sigmoid(float(raw_out[NUM_POSTURES + NUM_TECH_TARGETS]))
+            return MacroDecision(
+                posture=Posture(p_idx),
+                tech_target=TechTarget(t_idx),
+                drone_ratio=float(dr),
+                value_est=val_est,
+            )
+
+        # Backwards compatibility with legacy 12/13-output weights
+        act, v, dr = self.select_action(snap)
+        posture, tech = legacy_action_to_factorized(act)
+        return MacroDecision(posture=posture, tech_target=tech, drone_ratio=dr, value_est=v)
+
     def select_action(self, snap: MacroSnapshot) -> tuple[MacroAction, float, float]:
-        """Return (chosen MacroAction, estimated state value, learned drone_ratio in [0, 1])."""
+        """Legacy 3-tuple helper (delegates to factorized decision when 8-output actor loaded)."""
+        if self.actor is not None and self.actor.b3.shape[0] == FACTORIZED_ACTOR_DIM:
+            dec = self.select_decision(snap)
+            if dec.posture == Posture.DEFEND:
+                act = MacroAction.DEFEND_RUSH
+            elif dec.posture == Posture.ATTACK:
+                act = MacroAction.ATTACK_TIMING
+            elif dec.tech_target == TechTarget.LING_BANE:
+                act = MacroAction.ARMY_LING_BANE
+            elif dec.tech_target == TechTarget.ROACH_HYDRA:
+                act = MacroAction.ARMY_ROACH_HYDRA
+            elif dec.tech_target == TechTarget.SPIRE:
+                act = MacroAction.TECH_SPIRE_ANTI_AIR
+            else:
+                act = MacroAction.ARMY_ROACH_RAVAGER
+            return act, dec.value_est, dec.drone_ratio
+
         state_vec = snap.to_vector()
         mask = valid_action_mask(snap)
         valid_indices = np.flatnonzero(mask)
 
-        # Epsilon exploration for offline dataset collection
         if self.epsilon > 0.0 and len(valid_indices) > 0 and self.rng.random() < self.epsilon:
             idx = int(self.rng.choice(valid_indices))
             act = MacroAction(idx)

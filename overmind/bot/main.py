@@ -11,8 +11,8 @@ from ares import AresBot
 from .combat import ZergCombatExecutor
 from .intel import ZergIntel
 from .macro import ZergMacroExecutor
-from .policy import CombatEvaluator, MacroPolicy
-from .rl_schema import MacroAction
+from .policy import CombatEvaluator, MacroDecision, MacroPolicy
+from .rl_schema import Posture, TechTarget
 from .trajectory import TrajectoryRecorder
 
 BOT_ROOT = Path(__file__).resolve().parent.parent
@@ -57,8 +57,12 @@ class OvermindBot(AresBot):
         )
         self.combat_eval = CombatEvaluator(model_path=combat_path)
 
-        self.current_action: MacroAction = MacroAction.DRONE_SAFE
-        self.current_drone_ratio: float = 0.65
+        self.current_decision = MacroDecision(
+            posture=Posture.MACRO_EXPAND,
+            tech_target=TechTarget.ROACH_RAVAGER,
+            drone_ratio=0.65,
+            value_est=0.0,
+        )
         self._last_decision_time: float = -999.0
         self.recorder: Optional[TrajectoryRecorder] = None
 
@@ -84,23 +88,27 @@ class OvermindBot(AresBot):
         await super().on_step(iteration)
         self.intel.update(self)
 
-        # Sample high-level Offline-RL (MacroAction, value, drone_ratio) every DECISION_INTERVAL_SEC
+        # Sample factorized Offline-RL MacroDecision(posture, tech_target, drone_ratio) every 10s
         if self.time - self._last_decision_time >= self.DECISION_INTERVAL_SEC:
             snap = self.intel.build_macro_snapshot(self)
-            action, value_est, drone_ratio = self.macro_policy.select_action(snap)
-            self.current_action = action
-            self.current_drone_ratio = drone_ratio
+            dec = self.macro_policy.select_decision(snap)
+            self.current_decision = dec
             self._last_decision_time = float(self.time)
             if self.recorder is not None:
-                self.recorder.record_decision(snap, action, value_est=value_est, drone_ratio=drone_ratio)
+                self.recorder.record_decision(
+                    snap,
+                    posture=dec.posture,
+                    tech_target=dec.tech_target,
+                    drone_ratio=dec.drone_ratio,
+                    value_est=dec.value_est,
+                )
 
         await self.macro.execute(
             self,
-            self.current_action,
+            self.current_decision,
             iteration=iteration,
-            drone_ratio=self.current_drone_ratio,
         )
-        combat_snap = self.combat.execute(self, self.current_action, self.intel, self.combat_eval)
+        combat_snap = self.combat.execute(self, self.current_decision.posture, self.intel, self.combat_eval)
         if self.recorder is not None:
             self.recorder.update_skirmish(float(self.time), combat_snap)
 

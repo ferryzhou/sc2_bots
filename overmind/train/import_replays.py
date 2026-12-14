@@ -27,7 +27,10 @@ from overmind.bot.intel import UNIT_VALUES
 from overmind.bot.rl_schema import (
     MacroAction,
     MacroSnapshot,
+    Posture,
+    TechTarget,
     compute_step_reward,
+    factorized_to_joint,
     valid_action_mask,
 )
 
@@ -189,6 +192,64 @@ def _infer_action(
     return MacroAction.ARMY_ROACH_HYDRA if snap.has_hydra_den else (
         MacroAction.ARMY_ROACH_RAVAGER if snap.has_roach_warren else MacroAction.DRONE_SAFE
     )
+
+
+def _infer_factorized_decision(
+    window_births: dict[str, int],
+    window_inits: dict[str, int],
+    snap: MacroSnapshot,
+    had_remote_enemy_deaths: bool,
+    fallback_tech: TechTarget,
+) -> tuple[Posture, TechTarget]:
+    """Infer balanced (Posture[3], TechTarget[4]) on every 10s step."""
+    # 1. Posture (orthogonal to TechTarget)
+    if (
+        window_inits.get("SPINECRAWLER", 0) > 0
+        or window_inits.get("SPORECRAWLER", 0) > 0
+        or (snap.enemy_threat_at_home >= 350.0 and snap.own_army_value < snap.enemy_threat_at_home * 1.25)
+    ):
+        posture = Posture.DEFEND
+    elif had_remote_enemy_deaths and snap.own_army_value >= 800.0:
+        posture = Posture.ATTACK
+    else:
+        posture = Posture.MACRO_EXPAND
+
+    # 2. TechTarget: dense label from current tech/production/composition, or opening commitment
+    air_born = window_births.get("MUTALISK", 0) + window_births.get("CORRUPTOR", 0)
+    hydra_born = window_births.get("HYDRALISK", 0) + window_births.get("LURKERMP", 0)
+    roach_born = window_births.get("ROACH", 0) + window_births.get("RAVAGER", 0)
+    bane_born = window_births.get("BANELING", 0) + window_inits.get("BANELING", 0)
+
+    if (
+        window_inits.get("SPIRE", 0) > 0
+        or window_inits.get("GREATERSPIRE", 0) > 0
+        or air_born >= 1
+        or (snap.has_spire and snap.own_air_ratio >= 0.25)
+    ):
+        tech = TechTarget.SPIRE
+    elif (
+        window_inits.get("HYDRALISKDEN", 0) > 0
+        or window_inits.get("LURKERDENMP", 0) > 0
+        or hydra_born >= 1
+        or snap.has_hydra_den
+    ):
+        tech = TechTarget.ROACH_HYDRA
+    elif (
+        window_inits.get("ROACHWARREN", 0) > 0
+        or roach_born >= 1
+        or snap.has_roach_warren
+    ):
+        tech = TechTarget.ROACH_RAVAGER
+    elif (
+        window_inits.get("BANELINGNEST", 0) > 0
+        or bane_born >= 1
+        or snap.has_bane_nest
+    ):
+        tech = TechTarget.LING_BANE
+    else:
+        tech = fallback_tech
+
+    return posture, tech
 
 
 def _extract_players(replay: Any) -> list[dict]:
@@ -417,18 +478,39 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
         terminal_r = 1.0 if won else -1.0
         opp_player = next(op for op in players if op["pid"] != pid)
 
+        # Determine the player's opening tech commitment so early steps (before first tech building)
+        # receive accurate, dense TechTarget supervision instead of noisy defaults.
+        opening_tech = TechTarget.ROACH_RAVAGER
+        for init_map in per_pid_inits[pid]:
+            if init_map.get("SPIRE", 0) > 0:
+                opening_tech = TechTarget.SPIRE
+                break
+            if init_map.get("HYDRALISKDEN", 0) > 0:
+                opening_tech = TechTarget.ROACH_HYDRA
+                break
+            if init_map.get("ROACHWARREN", 0) > 0:
+                opening_tech = TechTarget.ROACH_RAVAGER
+                break
+            if init_map.get("BANELINGNEST", 0) > 0:
+                opening_tech = TechTarget.LING_BANE
+                break
+
         steps: list[dict] = []
+        last_tech = opening_tech
         for i in range(len(snaps) - 1):
             curr = snaps[i]
             nxt = snaps[i + 1]
             # Action executed between snaps[i] and snaps[i+1] is recorded in bucket i+1
             b_next = per_pid_births[pid][i + 1]
-            act = _infer_action(
+            posture, tech = _infer_factorized_decision(
                 b_next,
                 per_pid_inits[pid][i + 1],
                 curr,
                 per_pid_remote_kills[pid][i + 1],
+                fallback_tech=opening_tech,
             )
+            last_tech = tech
+            joint_a = factorized_to_joint(int(posture), int(tech))
             drones_born = b_next.get("DRONE", 0)
             army_larva = (
                 b_next.get("ZERGLING", 0) * 0.5
@@ -440,16 +522,16 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
             if drones_born + army_larva > 0:
                 obs_dr = drones_born / (drones_born + army_larva)
             else:
-                obs_dr = 0.0 if act == MacroAction.DEFEND_RUSH else (0.7 if act in (MacroAction.DRONE_GREED, MacroAction.DRONE_SAFE) else 0.2)
+                obs_dr = 0.0 if posture == Posture.DEFEND else (0.65 if (posture == Posture.MACRO_EXPAND and curr.workers < 55) else 0.15)
             mask = valid_action_mask(curr)
-            if not mask[int(act)]:
-                act = MacroAction.DRONE_SAFE
             r = compute_step_reward(curr, nxt)
             steps.append(
                 {
                     "t": round(curr.game_time, 1),
                     "s": curr.to_vector().astype(float).tolist(),
-                    "a": int(act),
+                    "posture": int(posture),
+                    "tech": int(tech),
+                    "a": int(joint_a),
                     "dr": round(float(obs_dr), 4),
                     "mask": mask.astype(int).tolist(),
                     "r": round(r, 5),
@@ -461,11 +543,15 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
         # Terminal transition
         last = snaps[-1]
         last_vec = last.to_vector().astype(float).tolist()
+        term_p = Posture.ATTACK if won else Posture.DEFEND
         steps.append(
             {
                 "t": round(last.game_time, 1),
                 "s": last_vec,
-                "a": int(MacroAction.ATTACK_TIMING if won else MacroAction.DEFEND_RUSH),
+                "posture": int(term_p),
+                "tech": int(last_tech),
+                "a": int(factorized_to_joint(int(term_p), int(last_tech))),
+                "dr": 0.0 if not won else 0.1,
                 "mask": valid_action_mask(last).astype(int).tolist(),
                 "r": terminal_r,
                 "s_next": last_vec,
