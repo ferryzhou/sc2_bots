@@ -85,4 +85,4 @@ The SC2 replay analyzer and live win-probability models live in `analysis/`:
 2. **`SUPPLY_BLOCK` flag (calibrated — `1.09x NEUTRAL -> 1.67x SIGNAL` combined / `2.42x SIGNAL` Human Pro):**
    - Tightened trigger in `analysis/replay_features.py` to `supply_block_frac >= 0.20 or supply_block_max_streak_sec >= 60.0` (100% opponent-blind). All **10/10 flags** are now `SIGNAL` on the 825-replay pool (`20/20` fault-injection recall).
 3. **Replay dataset on new PC / remote:** Raw `.SC2Replay` files in `results/` are gitignored and not in Git; re-fetch AI Arena replays via `harness/ladder_replays.py` (or `analysis/aa_download.py`) when running benchmarks on a fresh machine.
-4. **Optional workspace guardrails:** Create `AGENTS.md` and `.agents/skills/aiarena-release/SKILL.md` in the repo if you want the anti-regression release rules enforced automatically on every machine.
+4. **Workspace guardrails (complete):** Committed repo-level `AGENTS.md` and made `.agents/skills/aiarena-release/SKILL.md` machine-portable so anti-regression release rules and analyzer invariants are enforced automatically on every machine.
