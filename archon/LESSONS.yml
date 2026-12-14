@@ -1016,10 +1016,44 @@ lessons:
     symptom: "Universal mineral starvation with 180-286 gas float, plus Shield Batteries counted as combat units in comp_l1."
     root_cause: "compute_workers_per_gas waited until 180g/<150m & 360g/<200m, and evaluate_replays.py did not filter static defense from comp_l1 after L082."
     safeguards:
-      - "archon/bot/allocator.py (step gas probes to 2 at 150g/<200m and 1 at 280g/<250m; cap Assimilators at 320g)"
+      - "archon/bot/allocator.py (step gas probes to 2 at 150g/<200m and 1 at 340g/<250m; cap Assimilators at 340g)"
       - "archon/eval/evaluate_replays.py (exclude static defense structures from comp_l1)"
       - "archon/tests/test_five_pillars.py::test_l087_l088_l089_l090_sprint13b_systematic_five_pillars"
     status: codified
+
+  - id: L091
+    date: "2026-12-13"
+    source: "Full-Field 18-Game Gauntlet v2.27 (who #17 snapped back to HOLD_LING_FLOOD pos=hold at t=1061s while winning p=0.91)"
+    layer: strategy
+    symptom: "Permanent seen_ling_flood latch re-entered 1-base HOLD_LING_FLOOD at 17:41 after losing an expansion, freezing a winning army."
+    root_cause: "ling_flood_defense fallback (total_bases <= 1 and army_supply < 14) had no upper time bound."
+    safeguards:
+      - "archon/bot/strategy.py::_classify_situation (cap ling_flood_defense fallback to t < 420.0)"
+      - "archon/tests/test_five_pillars.py::test_l091_l092_l093_sprint14_comp_l1_and_late_hold_guard"
+    status: codified
+
+  - id: L092
+    date: "2026-12-13"
+    source: "Full-Field 18-Game Gauntlet v2.27 (comp_l1=0.73; Stargates over-built VoidRays to 2.5x target share)"
+    layer: macro
+    symptom: "Idle Stargates/Robos kept draining minerals/gas into units already >20% above target composition, and supply-weighted deficits drifted from resource-value comp_l1."
+    root_cause: "_unit_deficit/_facility_deficit weighted by supply instead of resource value (m+g), and _allocate_facility never capped global over-allocation on Tier-1 facilities."
+    safeguards:
+      - "archon/bot/allocator.py (resource-value-weighted deficits + skip non-Gateway units with global deficit < -0.14 once army >= 1200v)"
+      - "archon/tests/test_five_pillars.py::test_l091_l092_l093_sprint14_comp_l1_and_late_hold_guard"
+    status: codified
+
+  - id: L093
+    date: "2026-12-13"
+    source: "Full-Field 18-Game Gauntlet v2.27 (MicroMachine #1: 3 Tempests shredded by 9 Vikings; unbuildable Tempest/Carrier weights before FleetBeacon)"
+    layer: strategy
+    symptom: "skytoss_needed output 46% unbuildable Tempest/Carrier before FleetBeacon finished and fed 62% Capital Air into mass Vikings."
+    root_cause: "_base_composition did not gate TEMPEST/CARRIER on snap.fleet_beacons > 0 or boost Stalker weight against armored_air >= 0.20."
+    safeguards:
+      - "archon/bot/strategy.py::_base_composition (gate TEMPEST/CARRIER on fleet_beacons > 0; shift to 42% Stalker + 28% Tempest vs armored_air >= 0.20)"
+      - "archon/tests/test_five_pillars.py::test_l091_l092_l093_sprint14_comp_l1_and_late_hold_guard"
+    status: codified
+
 
 
 

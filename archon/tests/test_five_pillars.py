@@ -1033,6 +1033,57 @@ class FivePillarTests(unittest.TestCase):
         self.assertEqual(compute_workers_per_gas(minerals=200, vespene=350, freeze_gas=False), 1)
         self.assertEqual(compute_target_gas_buildings(workers=44, townhalls=2, vespene=350, freeze_gas=False), 0)
 
+    def test_l091_l092_l093_sprint14_comp_l1_and_late_hold_guard(self) -> None:
+        """L091-L093: No late HOLD_LING_FLOOD, Tier-1 over-allocation cap, buildable FleetBeacon & anti-Viking weights."""
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.allocator import ProductionState, allocate_production
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, Plan, Posture, ThreatProfile
+
+        # 1. L091: Late-game (t=900s) with seen_ling_flood and 1 base must NOT re-enter HOLD_LING_FLOOD
+        snap_late = MacroSnapshot(
+            time=900.0, minerals=400, vespene=200, supply_used=40, supply_cap=80, supply_left=40,
+            workers=20, bases=1, pending_bases=0, gateways=4, robos=1, stargates=0, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=False,
+            army_value=800.0, army_supply=10.0, opening_complete=True,
+        )
+        plan_late = compute_plan(snap_late, EnemyRead(race="Zerg", seen_bases=4, seen_ling_flood=True))
+        self.assertNotEqual(plan_late.plan_id, "HOLD_LING_FLOOD")
+
+        # 2. L092: Idle Stargate must NOT keep training VoidRays when VoidRays are already >14% over target
+        state_over = ProductionState(
+            minerals=350, vespene=250, supply_left=16,
+            idle_robos=0, idle_stargates=1, idle_gates=2,
+            total_gates=4, pending_gates=0, total_bases=3, workers=50,
+            unit_counts={UnitID.VOIDRAY: 5, UnitID.STALKER: 2},  # 2000v VoidRay = 85% vs 10% target!
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.STARGATE}),
+            has_cyber=True, has_ready_gate=True,
+        )
+        plan_over = Plan(
+            posture=Posture.MACRO, target_workers=60, target_bases=3, allow_expand=False,
+            composition={UnitID.STALKER: 0.70, UnitID.ZEALOT: 0.20, UnitID.VOIDRAY: 0.10},
+            target_gateways=6, target_robos=1, target_stargates=1, target_forges=1,
+            want_twilight=False, want_robo_bay=False, want_observers=0, upgrades=(),
+            attack_supply=48,
+        )
+        dec_over = allocate_production(state_over, plan_over)
+        self.assertEqual(dec_over.train_stargate, ())
+
+        # 3. L093: Against capital air + mass Vikings (armored_air>=0.20), keep Stalker >= 0.38 alongside Tempest >= 0.30.
+        snap_fb = MacroSnapshot(
+            time=600.0, minerals=300, vespene=250, supply_used=110, supply_cap=130, supply_left=20,
+            workers=58, bases=3, pending_bases=0, gateways=7, robos=1, stargates=2, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=False,
+            army_value=2600.0, army_supply=48.0, opening_complete=True, fleet_beacons=1,
+        )
+        plan_fb = compute_plan(
+            snap_fb,
+            EnemyRead(race="Terran", seen_bases=4, seen_capital_air=True,
+                      threat=ThreatProfile(armored_air=0.35, light_ground=0.35, armored_ground=0.30)),
+        )
+        self.assertGreaterEqual(plan_fb.composition.get(UnitID.STALKER, 0.0), 0.38)
+        self.assertGreaterEqual(plan_fb.composition.get(UnitID.TEMPEST, 0.0), 0.30)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

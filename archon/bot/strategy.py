@@ -68,9 +68,11 @@ def _classify_situation(snap: MacroSnapshot, intel: EnemyRead) -> _Situation:
     t = snap.time
     total_bases = snap.bases + snap.pending_bases
 
-    # L037 (12PoolBot) + L051 (who Cannon Rush): Exit 1-base defense once threat is cleared and
-    # we have >=14 army supply (7+ units) so we immediately take our Natural and scale Probes.
-    ling_flood_defense = intel.seen_ling_flood and (t < 330.0 or (total_bases <= 1 and snap.army_supply < 14.0))
+    # L037 (12PoolBot) + L051 (who Cannon Rush) + L091: Exit 1-base defense once threat is cleared and
+    # we have >=14 army supply, and never re-enter HOLD_LING_FLOOD past 07:00 (t>=420s).
+    ling_flood_defense = intel.seen_ling_flood and (
+        t < 330.0 or (t < 420.0 and total_bases <= 1 and snap.army_supply < 14.0)
+    )
     rush_cleared = t >= 240.0 and intel.home_threat_value == 0.0 and snap.army_supply >= 14.0
     one_base_defense = (
         (intel.seen_one_base_allin and t < 360.0 and total_bases <= 2 and not rush_cleared)
@@ -473,8 +475,16 @@ def _base_composition(
 
     if sit.skytoss_needed:
         if intel.seen_capital_air and not intel.seen_greater_spire_or_broodlord:
-            # L039 (MicroMachine): Battlecruiser/Carrier capital-air counter uses long-range
-            # Tempest + Blink Stalker instead of fragile VoidRay/Phoenix that melt to Vikings/Marines.
+            # L039/L093: Against Battlecruiser/Carrier + mass Vikings (armored_air>=0.20), keep Blink Stalker
+            # heavy so Vikings cannot shred naked Tempests.
+            if intel.threat.armored_air >= 0.20:
+                return {
+                    UnitID.STALKER: 0.40,
+                    UnitID.TEMPEST: 0.32,
+                    UnitID.VOIDRAY: 0.14,
+                    UnitID.IMMORTAL: 0.08,
+                    UnitID.ZEALOT: 0.06,
+                }
             return {
                 UnitID.TEMPEST: 0.38,
                 UnitID.STALKER: 0.30,

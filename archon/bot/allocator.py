@@ -162,26 +162,31 @@ def _tech_ready(u: UnitID, ready_tech: frozenset[UnitID]) -> bool:
     return req is None or req in ready_tech
 
 
+def _unit_val_weight(u: UnitID) -> float:
+    cm, cg, _ = UNIT_COSTS.get(u, (100, 0, 2))
+    return float(cm + cg)
+
+
 def _unit_deficit(u: UnitID, plan: Plan, counts: dict[UnitID, int]) -> float:
-    """Supply-weighted global deficit = target_weight - current_supply_share."""
+    """Resource-value-weighted global deficit = target_weight - current_value_share (L092)."""
     target = plan.composition.get(u, 0.0)
     if target <= 0.0:
         return -1.0
-    total_supply = sum(_effective_count(k, counts) * UNIT_COSTS.get(k, (0, 0, 2))[2] for k in plan.composition)
-    if total_supply <= 0:
+    total_val = sum(_effective_count(k, counts) * _unit_val_weight(k) for k in plan.composition)
+    if total_val <= 0.0:
         return target
-    current_supply_share = (_effective_count(u, counts) * UNIT_COSTS.get(u, (0, 0, 2))[2]) / float(total_supply)
-    return target - current_supply_share
+    current_val_share = (_effective_count(u, counts) * _unit_val_weight(u)) / total_val
+    return target - current_val_share
 
 
 def _facility_deficit(u: UnitID, eligible: list[UnitID], plan: Plan, counts: dict[UnitID, int]) -> float:
-    """Facility-local relative deficit so units sharing a Robo/Stargate/Gateway track their exact target ratio."""
+    """Facility-local value-weighted deficit so units sharing a Robo/Stargate/Gateway track target ratios (L092)."""
     fac_target_sum = sum(plan.composition.get(k, 0.0) for k in eligible) or 1.0
     target_share = plan.composition.get(u, 0.0) / fac_target_sum
-    fac_supply_sum = sum(_effective_count(k, counts) * UNIT_COSTS.get(k, (0, 0, 2))[2] for k in eligible)
-    if fac_supply_sum <= 0:
+    fac_val_sum = sum(_effective_count(k, counts) * _unit_val_weight(k) for k in eligible)
+    if fac_val_sum <= 0.0:
         return target_share
-    actual_share = (_effective_count(u, counts) * UNIT_COSTS.get(u, (0, 0, 2))[2]) / float(fac_supply_sum)
+    actual_share = (_effective_count(u, counts) * _unit_val_weight(u)) / fac_val_sum
     return target_share - actual_share
 
 
@@ -263,13 +268,23 @@ def _allocate_facility(
         return trained, fac_res_m, fac_res_g
 
     for _ in range(idle_slots):
+        active_eligible = eligible
+        if not is_gateway and budget.avail_m < 800:
+            total_val = sum(_effective_count(k, counts) * _unit_val_weight(k) for k in plan.composition)
+            if total_val >= 1200.0:
+                # L092: Stop idle Stargates/Robos from over-building units already >14% above global target share
+                capped = [u for u in eligible if _unit_deficit(u, plan, counts) >= -0.14]
+                if not capped:
+                    break
+                active_eligible = capped
+
         def _rank_key(u: UnitID) -> tuple[float, float, int]:
-            fd = _facility_deficit(u, eligible, plan, counts)
+            fd = _facility_deficit(u, active_eligible, plan, counts)
             if is_gateway and u == UnitID.HIGHTEMPLAR and (counts.get(UnitID.HIGHTEMPLAR, 0) % 2 == 1):
                 fd += 0.35
             return (fd, plan.composition.get(u, 0.0), UNIT_COSTS[u][0] + UNIT_COSTS[u][1])
 
-        ranked = sorted(eligible, key=_rank_key, reverse=True)
+        ranked = sorted(active_eligible, key=_rank_key, reverse=True)
         chosen = ranked[0]
         cm, cg, cs = UNIT_COSTS[chosen]
 
