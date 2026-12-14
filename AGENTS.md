@@ -21,9 +21,9 @@ Full runbook: [`.agents/skills/aiarena-release/SKILL.md`](.agents/skills/aiarena
 
 ## 3. Code & Analyzer Invariants
 - **PhoenixBot budgets:** Keep all `phoenix/bot/*.py` methods `<= 125` lines and define all `self._*` attributes in `PhoenixBot.__init__`.
-- **Replay analyzer (`analysis/`):**
+- **Replay analyzer (`analysis/`):** Full runbook: [`.agents/skills/sc2-replay-analysis/SKILL.md`](.agents/skills/sc2-replay-analysis/SKILL.md).
   - Every feature added to `FEATURE_KEYS` in `analysis/replay_features.py` must be strictly result-blind (using only events `<= cutoff`), exact-antisymmetric under P1↔P2 swap, and mapped in `FEATURE_PILLARS` in `analysis/win_prob_model.py`.
-  - Before merging `analysis/` changes, run `analysis/benchmark_analyzer.py` and verify: player-swap antisymmetry `max_err < 1e-9`, synthetic fault-injection recall `20/20`, and `0` `NOISY`/`INVERTED` flags.
+  - Before merging `analysis/` changes, run `pytest analysis/tests/test_analyzer_invariants.py` and `analysis/benchmark_analyzer.py`, verifying player-swap antisymmetry `max_err < 1e-9`, synthetic fault-injection recall `20/20`, and `0` `NOISY`/`INVERTED` flags.
   - Keep `analysis/win_prob_weights.json` and `analysis/win_prob_gbdt.joblib` trained on online-only replays (AI Arena + Human Pro; zero Blizzard A.I. or local practice games).
 
 ## 4. Git & Security Hygiene
