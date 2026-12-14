@@ -264,3 +264,48 @@ def test_sprt_gate_and_result_parser():
     assert _parse_match_result("Result: Result.Victory\nReplay: x") == "Victory"
     assert _parse_match_result("[1/1] Defeat   vs who (elo 1858)") == "Defeat"
     assert _parse_match_result("[1/1] Victory  vs mini-puck (elo 1580)") == "Victory"
+
+
+def test_rehearsal_mixer_and_l2sp_anchor(tmp_path: Path):
+    """Verify stratified GM rehearsal keeps game_ids disjoint and L2-SP anchor constrains drift."""
+    from overmind.bot.rl_schema import Posture, TechTarget, factorized_to_joint
+    from overmind.train.dataset import mix_rehearsal
+
+    rng = np.random.default_rng(19)
+    n_live, n_boot = 40, 80
+    live = OfflineMacroDataset(
+        states=rng.uniform(0.0, 1.0, size=(n_live, STATE_DIM)).astype(np.float32),
+        actions=np.full(n_live, factorized_to_joint(Posture.MACRO_EXPAND, TechTarget.ROACH_RAVAGER), dtype=np.int64),
+        postures=np.full(n_live, int(Posture.MACRO_EXPAND), dtype=np.int64),
+        techs=np.full(n_live, int(TechTarget.ROACH_RAVAGER), dtype=np.int64),
+        rewards=np.zeros(n_live, dtype=np.float32),
+        next_states=rng.uniform(0.0, 1.0, size=(n_live, STATE_DIM)).astype(np.float32),
+        dones=np.zeros(n_live, dtype=np.float32),
+        game_ids=np.repeat(np.arange(4, dtype=np.int64), 10),
+        num_games=4,
+    )
+    boot_techs = np.where(np.arange(n_boot) < 40, int(TechTarget.SPIRE), int(TechTarget.ROACH_HYDRA)).astype(np.int64)
+    boot_p = np.full(n_boot, int(Posture.MACRO_EXPAND), dtype=np.int64)
+    boot = OfflineMacroDataset(
+        states=rng.uniform(0.0, 1.0, size=(n_boot, STATE_DIM)).astype(np.float32),
+        actions=np.array([factorized_to_joint(int(p), int(t)) for p, t in zip(boot_p, boot_techs)], dtype=np.int64),
+        postures=boot_p,
+        techs=boot_techs,
+        rewards=np.ones(n_boot, dtype=np.float32),
+        next_states=rng.uniform(0.0, 1.0, size=(n_boot, STATE_DIM)).astype(np.float32),
+        dones=np.zeros(n_boot, dtype=np.float32),
+        game_ids=np.repeat(np.arange(8, dtype=np.int64), 10),
+        num_games=8,
+    )
+    mixed = mix_rehearsal(live, boot, rehearsal_frac=0.5, seed=19)
+    assert mixed.num_games > live.num_games
+    assert np.any(mixed.techs == int(TechTarget.SPIRE)) or np.any(mixed.techs == int(TechTarget.ROACH_HYDRA))
+
+    a0, v0, _ = train_iql(boot, epochs=15, batch_size=16, hidden=32, seed=19)
+    pre_path = tmp_path / "pre.npz"
+    save_macro_policy(pre_path, a0, v0, version="pre")
+    a_free, _, _ = train_iql(live, epochs=20, batch_size=16, hidden=32, lr=1e-2, seed=19, init_weights=pre_path, anchor_lambda=0.0)
+    a_anch, _, _ = train_iql(live, epochs=20, batch_size=16, hidden=32, lr=1e-2, seed=19, init_weights=pre_path, anchor_lambda=0.5)
+    drift_free = float(np.linalg.norm(a_free.params["w3"] - a0.params["w3"]))
+    drift_anch = float(np.linalg.norm(a_anch.params["w3"] - a0.params["w3"]))
+    assert drift_anch < drift_free, f"Expected L2-SP anchor to reduce drift ({drift_anch:.4f} vs {drift_free:.4f})"

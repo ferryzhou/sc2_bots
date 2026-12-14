@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 from overmind.harness.sprt_gate import sprt_evaluate
-from overmind.train.dataset import load_combat_dataset, load_macro_dataset
+from overmind.train.dataset import load_combat_dataset, load_macro_dataset, mix_rehearsal
 from overmind.train.train_combat import save_combat_evaluator, train_combat_evaluator
 from overmind.train.train_iql import save_macro_policy, train_iql
 
@@ -40,7 +40,7 @@ CANDIDATE_DIR = OVERMIND_DIR / "data" / "candidates"
 
 PERSONAS = ("macro_roach_hydra", "ling_bane_aggro", "greedy_macro", "safe_defensive")
 RACES = ("protoss", "terran", "zerg")
-DEFAULT_MAPS = ("PylonAIE_v4", "PersephoneAIE_v4", "LeyLinesAIE_v3", "MagannathaAIE_v2")
+DEFAULT_MAPS = ("PylonAIE_v4", "PersephoneAIE_v4", "LeyLinesAIE_v3", "IncorporealAIE_v4")
 
 
 def _parse_match_result(out: str) -> str:
@@ -145,6 +145,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
 def cmd_train(args: argparse.Namespace) -> int:
     CANDIDATE_DIR.mkdir(parents=True, exist_ok=True)
     init_weights: Optional[Path] = None
+    boot_ds = None
     pretrain_dir = Path(args.pretrain_dir) if args.pretrain_dir else (OVERMIND_DIR / "data" / "bootstrap_trajectories")
     if pretrain_dir.is_dir() and any(pretrain_dir.glob("*.jsonl")):
         boot_ds = load_macro_dataset(pretrain_dir)
@@ -163,19 +164,25 @@ def cmd_train(args: argparse.Namespace) -> int:
     if macro_ds.num_games == 0:
         raise SystemExit(f"No trajectory files in {DATA_DIR} — run `collect` first.")
 
+    live_games = macro_ds.num_games
+    if boot_ds is not None and boot_ds.num_games > 0:
+        macro_ds = mix_rehearsal(macro_ds, boot_ds, rehearsal_frac=0.35, seed=42)
+
     ft_lr = 1e-3 if init_weights is not None else 3e-3
+    anchor_lam = 0.02 if init_weights is not None else 0.0
     actor, v_net, m = train_iql(
         macro_ds,
         epochs=args.epochs,
         hidden=args.hidden,
         lr=ft_lr,
         init_weights=init_weights,
+        anchor_lambda=anchor_lam,
     )
     cand_macro = CANDIDATE_DIR / "macro_policy.npz"
     save_macro_policy(cand_macro, actor, v_net, version=args.version)
     print(
-        f"Stage 2 Fine-Tune Twin-Q IQL on {macro_ds.num_games} live games "
-        f"(train={m.num_samples}, val={m.val_samples}, best_ep={m.best_epoch}): "
+        f"Stage 2 Fine-Tune Twin-Q IQL on {live_games} live + {macro_ds.num_games - live_games} rehearsal games "
+        f"(train={m.num_samples}, val={m.val_samples}, best_ep={m.best_epoch}, anchor={anchor_lam}): "
         f"train_v={m.v_loss:.4f} train_q={m.q_loss:.4f} "
         f"val_v={m.val_v_loss:.4f} val_actor={m.val_actor_loss:.4f}",
         flush=True,
