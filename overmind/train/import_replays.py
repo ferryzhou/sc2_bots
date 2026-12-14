@@ -496,33 +496,40 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
             nxt = snaps[i + 1]
             # Action executed between snaps[i] and snaps[i+1] is recorded in bucket i+1
             b_next = per_pid_births[pid][i + 1]
-            # Aggregate tech structure starts & unit births over the next 60s (6 buckets)
-            # so the model learns to *initiate* tech transitions (e.g. Lair -> Hydra/Spire vs air)
-            # rather than only copying structures that already exist.
+            # Aggregate tech structure starts & unit births over the next 90s (9 buckets)
+            # so the model learns to *initiate* tech transitions before buildings exist
+            # (breaks causal confusion where has_rw=0 -> ECONOMY_QUEEN forever).
             la_inits: dict[str, int] = {}
             la_births: dict[str, int] = {}
-            hi = min(num_buckets, i + 7)
+            hi = min(num_buckets, i + 10)
             for k in range(i + 1, hi):
                 for uname, cnt in per_pid_inits[pid][k].items():
                     la_inits[uname] = la_inits.get(uname, 0) + cnt
                 for uname, cnt in per_pid_births[pid][k].items():
                     la_births[uname] = la_births.get(uname, 0) + cnt
-            la_bases = max(per_pid_total_bases[pid][i:hi])
-            la_gas = max(per_pid_extractors[pid][i:hi])
+            la_bases = max(per_pid_total_bases[pid][i : min(num_buckets, i + 7)])
+            la_gas = max(per_pid_extractors[pid][i : min(num_buckets, i + 7)])
 
+            # Only label genuine early-game opening (<3:30) as ECONOMY_QUEEN;
+            # post-3:30 steps without a later tech building transition to ROACH_RAVAGER / last_tech.
+            step_fallback = (
+                TechTarget.ECONOMY_QUEEN
+                if curr.game_time < 210.0 and last_tech == TechTarget.ECONOMY_QUEEN
+                else (TechTarget.ROACH_RAVAGER if last_tech == TechTarget.ECONOMY_QUEEN else last_tech)
+            )
             posture, _ = _infer_factorized_decision(
                 b_next,
                 per_pid_inits[pid][i + 1],
                 curr,
                 per_pid_remote_kills[pid][i + 1],
-                fallback_tech=TechTarget.ECONOMY_QUEEN,
+                fallback_tech=step_fallback,
             )
             _, tech = _infer_factorized_decision(
                 la_births,
                 la_inits,
                 curr,
                 False,
-                fallback_tech=TechTarget.ECONOMY_QUEEN,
+                fallback_tech=step_fallback,
             )
             last_tech = tech
             joint_a = factorized_to_joint(int(posture), int(tech))

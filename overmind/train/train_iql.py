@@ -209,6 +209,7 @@ def train_iql(
     seed: int = 42,
     init_weights: Path | None = None,
     anchor_lambda: float = 0.0,
+    time_jitter_std: float = 0.0,
 ) -> tuple[TrainableMLP, TrainableMLP, IQLMetrics]:
     """Train Twin-Q IQL with 3-head factorized actor (Posture + TechTarget + drone_ratio)."""
     if len(dataset.actions) == 0:
@@ -300,7 +301,16 @@ def train_iql(
             # 3. Advantage-Weighted Factorized Actor update (Posture + TechTarget + dr + tb + tg)
             adv = qt_sa - v_pred_1d
             exp_w = np.minimum(np.exp(np.clip(beta * adv, -10.0, 10.0)), max_weight)
-            raw_out, pi_cache = actor.forward(s)
+            if time_jitter_std > 0.0:
+                s_actor = s.copy()
+                s_actor[:, 0] = np.clip(
+                    s_actor[:, 0] + rng.normal(0.0, time_jitter_std, size=bs).astype(np.float32),
+                    0.0,
+                    1.0,
+                )
+            else:
+                s_actor = s
+            raw_out, pi_cache = actor.forward(s_actor)
 
             c_idx = NUM_POSTURES + NUM_TECH_TARGETS
             p_probs = _softmax_rows(raw_out[:, :NUM_POSTURES])

@@ -71,10 +71,15 @@ def train_combat_evaluator(
     n = len(train_ds.labels)
 
     rng = np.random.default_rng(seed)
-    # 4 outputs: [0] win_prob logit + [1:4] CombatTactic logits
+    # 5 outputs: [0] win_prob logit + [1:5] CombatTactic logits
     net = TrainableMLP(COMBAT_DIM, hidden, COMBAT_OUT_DIM, rng, lr=lr, weight_decay=1e-3)
 
-    warmup_epochs = min(15, max(1, epochs // 3))
+    # Inverse-sqrt class balancing so rare tactics (e.g., PULL_WORKERS) are learned cleanly
+    num_tactics = COMBAT_OUT_DIM - 1
+    t_counts = np.bincount(train_ds.tactics, minlength=num_tactics).astype(np.float32)
+    class_w = np.clip(np.sqrt(t_counts.mean() / np.maximum(t_counts, 1.0)), 0.5, 2.5)
+
+    warmup_epochs = min(40, max(1, epochs // 2))
     best_val_bce = float("inf")
     best_params = net.clone_params()
     best_epoch = 0
@@ -96,13 +101,12 @@ def train_combat_evaluator(
             d_out = np.zeros_like(raw)
             d_out[:, 0] = (probs - y) / bs
 
-            # Head 2: trade-efficiency-weighted CombatTactic cross-entropy
-            # Winning trades (high y) strongly reinforce the tactic that won them
+            # Head 2: class-balanced, trade-efficiency-weighted CombatTactic cross-entropy
             t_probs = _softmax_rows(raw[:, 1:COMBAT_OUT_DIM])
             d_t = t_probs.copy()
             d_t[rows, t_target] -= 1.0
-            t_weight = (0.25 + 1.5 * y) / bs
-            d_out[:, 1:COMBAT_OUT_DIM] = 0.35 * d_t * t_weight[:, None]
+            t_weight = class_w[t_target] * (0.5 + 0.5 * y) / bs
+            d_out[:, 1:COMBAT_OUT_DIM] = 0.5 * d_t * t_weight[:, None]
 
             net.backward_and_step(d_out, cache)
 
