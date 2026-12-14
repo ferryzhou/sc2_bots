@@ -22,44 +22,45 @@ The SC2 replay analyzer and live win-probability models live in `analysis/`:
 
 ---
 
-## 2. Latest Benchmark Scorecard (v4 — 778 Online Replays)
+## 2. Latest Benchmark Scorecard (v5 — 825 Online Replays)
 
 ### Pillar 1: Result-Blind, Time-Truncated Win Prediction (5-Fold CV)
 
 | Horizon | N | Log AUC | GBDT AUC | Ens AUC | Ens Acc | Brier | Flags AUC |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `04:00` | 766 | 0.731 | 0.722 | **0.739** | 67.2% | 0.205 | 0.520 |
-| `06:00` | 723 | 0.761 | **0.782** | **0.782** | 69.7% | 0.190 | 0.627 |
-| `08:00` | 670 | 0.846 | 0.843 | **0.854** | 77.0% | 0.157 | 0.727 |
-| `10:00` | 612 | 0.888 | 0.883 | **0.892** | 80.6% | 0.135 | 0.807 |
-| **`pre-75%`** | **778** | **0.957** | **0.969** | **0.968** | **90.5%** | **0.071** | **0.903** |
-| **`T_end-60s`** | **777** | **0.991** | **0.997** | **0.996** | **97.2%** | **0.025** | **0.978** |
+| `04:00` | 803 | 0.745 | 0.753 | **0.759** | 68.0% | 0.199 | 0.594 |
+| `06:00` | 757 | 0.787 | 0.787 | **0.794** | 70.0% | 0.184 | 0.678 |
+| `08:00` | 701 | 0.831 | 0.840 | **0.844** | 76.9% | 0.161 | 0.745 |
+| `10:00` | 621 | 0.867 | 0.876 | **0.878** | 78.4% | 0.143 | 0.804 |
+| **`pre-75%`** | **825** | **0.952** | **0.963** | **0.962** | **89.2%** | **0.078** | **0.901** |
+| **`T_end-60s`** | **824** | **0.990** | **0.993** | **0.994** | **95.3%** | **0.033** | **0.970** |
 
-- **By pool (`pre-75%` OOF AUC):** AI Arena (`n=500`) **0.997** (own-pool `0.997`); Human Pro (`n=278`) **0.824** (own-pool `0.781`).
-- **By matchup (`pre-75%`):** `TvT 0.999`, `PvT 0.984`, `PvZ 0.973`, `PvP 0.971`, `ZvZ 0.937`, `TvZ 0.926`.
+- **By pool (`pre-75%` OOF AUC):** AI Arena (`n=500`) **0.996** (own-pool `0.997`); Human Pro (`n=325`) **0.828** (own-pool `0.832`, up from v4 `0.781`; `0.876` with `--with-actions`).
+- **By matchup (`pre-75%`):** `TvT 0.996`, `PvP 0.980`, `PvT 0.975`, `PvZ 0.959`, `TvZ 0.915`, `ZvZ 0.913`.
+- **Retrained live v5 models (`win_prob_weights.json` & `win_prob_gbdt.joblib`):** Trained on `825` clean online replays (`4,549` snapshots: Log AUC `0.905`, GBDT AUC `0.927`, Ens AUC `0.924`; `114 KB`).
 
-### Pillar 2: Actionable Mistake Impact & Turning-Point Coverage (`1,556` Player-Games)
+### Pillar 2: Actionable Mistake Impact & Turning-Point Coverage (`1,650` Player-Games)
 
 | Flag | Freq | WR w/ Flag | ΔWR vs 50% | Expected Impact |
 |---|---:|---:|---:|---:|
-| `POOR_TRADE` | 24.3% | 9.5% | -40.5% | **9.83 pp** |
-| `WORKER_DEFICIT` | 28.0% | 15.2% | -34.8% | **9.74 pp** |
-| `LATE_THIRD_BASE` | 19.7% | 25.7% | -24.3% | **4.79 pp** |
-| `TECH_SPRAWL` | 5.7% | 10.2% | -39.8% | **2.25 pp** |
-| `EARLY_WORKER_LOSS` | 4.5% | 11.4% | -38.6% | **1.74 pp** |
-| `PROD_IDLE` | 4.3% | 11.9% | -38.1% | **1.64 pp** |
-| `SUPPLY_OVERBUILD` | 10.2% | 36.1% | -13.9% | 1.41 pp |
-| `HIGH_BANK` | 4.2% | 35.4% | -14.6% | 0.61 pp |
-| `LOW_SQ` | 2.6% | 37.5% | -12.5% | 0.32 pp |
-| `SUPPLY_BLOCK` | 12.0% | 47.8% | -2.2% | 0.26 pp |
+| `POOR_TRADE` | 25.1% | 8.2% | -41.8% | **10.48 pp** |
+| `WORKER_DEFICIT` | 27.1% | 16.1% | -33.9% | **9.18 pp** |
+| `LATE_THIRD_BASE` | 18.8% | 25.8% | -24.2% | **4.55 pp** |
+| `EARLY_WORKER_LOSS` | 5.8% | 15.8% | -34.2% | **1.97 pp** |
+| `TECH_SPRAWL` | 4.9% | 18.5% | -31.5% | **1.55 pp** |
+| `PROD_IDLE` | 3.9% | 10.8% | -39.2% | **1.55 pp** |
+| `SUPPLY_OVERBUILD` | 8.0% | 35.6% | -14.4% | 1.15 pp |
+| `LOW_SQ` | 4.6% | 28.9% | -21.1% | 0.97 pp |
+| `SUPPLY_BLOCK` | 5.3% | 37.5% | -12.5% | 0.67 pp |
+| `HIGH_BANK` | 3.1% | 35.3% | -14.7% | 0.45 pp |
 
-- **Throw explanation coverage (loser peaked `>= 60%`):** **`181/184 (98.4%)`** had a concrete `>= 15%` turning-point drop or calibrated leak flag.
-- **Win audit (`n=777`):** `49.8%` clean wins | `25.1%` wins with a `>= 15%` midgame blunder | `37.2%` wins with a leak flag.
+- **Throw explanation coverage (loser peaked `>= 60%`):** **`201/203 (99.0%)`** had a concrete `>= 15%` turning-point drop or calibrated leak flag.
+- **Win audit (`n=824`):** `53.5%` clean wins | `23.2%` wins with a `>= 15%` midgame blunder | `31.8%` wins with a leak flag.
 
 ### Pillar 3: Flag Calibration & Integrity
-- **9 of 10 flags `SIGNAL`**, 1 `NEUTRAL` (`SUPPLY_BLOCK`, Loss/Win `1.09x`), **0 `NOISY`**, **0 `INVERTED`**.
-  - Top Loss/Win lifts: `POOR_TRADE` (`9.50x`), `TECH_SPRAWL` (`8.78x`), `EARLY_WORKER_LOSS` (`7.75x`), `PROD_IDLE` (`7.38x`), `WORKER_DEFICIT` (`5.59x`), `LATE_THIRD_BASE` (`2.89x`).
-- **Player-swap antisymmetry (`15` replays):** `max_err = 8.88e-16` (**PASS**).
+- **10 of 10 flags `SIGNAL`**, **0 `NEUTRAL`**, **0 `NOISY`**, **0 `INVERTED`**.
+  - Top Loss/Win lifts: `POOR_TRADE` (`11.18x`), `PROD_IDLE` (`7.03x`), `EARLY_WORKER_LOSS` (`5.33x`), `WORKER_DEFICIT` (`5.21x`), `TECH_SPRAWL` (`4.40x`), `LATE_THIRD_BASE` (`2.88x`), `LOW_SQ` (`2.45x`), `HIGH_BANK` (`1.83x`), `SUPPLY_OVERBUILD` (`1.81x`), `SUPPLY_BLOCK` (`1.67x`).
+- **Player-swap antisymmetry (`15` replays):** `max_err = 4.44e-16` (**PASS**).
 - **Synthetic fault-injection recall:** `20/20 (100.0%)` across all 5 injected bugs.
 
 ---
@@ -77,13 +78,11 @@ The SC2 replay analyzer and live win-probability models live in `analysis/`:
 
 ## 4. Open / Suggested Next Steps
 
-1. **Human Pro generalization gap (v5 implemented — retrain combined pool next):**
-   - Fixed missing army/morph unit costs in `analysis/loss_analysis.py` (`Disruptor`, `SiegeTankSieged`, `LiberatorAG`, `WidowMineBurrowed`, `HellionTank`, `WarpPrismPhasing`, `VikingAssault`, `ThorAP`, `LurkerMPBurrowed`, `GhostAlternate`) and filtered cosmetic `RewardDance*` / `GameHeart*` upgrades in `analysis/replay_features.py`.
-   - Added 14 exact-antisymmetric v5 features (`log_total_wealth_ratio`, `log_eco_val_ratio`, `log_food_made_ratio`, `log_army_supply_ratio`, `delta_log_net_worth_120s`, `delta_net_worth_120s`, `net_worth_drawdown`, `retention_ratio`, engine `army_trade_eng`, 60s army/eco trade), tightened Logistic L2 (`C=0.02` + antisymmetric augmentation) & GBDT (`max_depth=3, lr=0.03, l2=4.0`), and shifted ensemble blend to `0.30 Log + 0.70 GBDT`.
-   - On 325 clean Spawning Tool pro replays (5-fold CV @ `pre-75%`):
-     - `load_level=3`: Log `0.816 -> 0.832`, Ens `0.859 -> 0.865`, `PvT 0.810 -> 0.840`, `ZvZ 0.859 -> 0.876`, antisymmetry `2.50e-16`, fault injection `20/20`.
-     - `load_level=4 (--with-actions)`: Log `0.840`, GBDT `0.873`, Ens **`0.876`** (Brier `0.145`; `04:00` `0.623 -> 0.675`, `PvT 0.854`, `PvP 0.892`, `ZvZ 0.891`; surprise throws `>=70%` cut from `36 -> 27`).
-   - *Next:* Re-fetch AI Arena replays (note: AI Arena expects `Authorization: Token <token>`) and run `win_prob_model.py --train --pool aa:... --pool human:...` to update `win_prob_weights.json` & `win_prob_gbdt.joblib` to v5 on the full combined pool (existing v4 weights remain 100% backwards-compatible in the meantime).
-2. **`SUPPLY_BLOCK` flag (calibrated — `0.97x NEUTRAL -> 2.42x SIGNAL`):** Tightened trigger in `analysis/replay_features.py` from `supply_block_frac >= 0.12` (which fired on `31.7%` of Zerg pro wins due to brief overlord caps) to `supply_block_frac >= 0.20 or supply_block_max_streak_sec >= 60.0` (100% opponent-blind). On 325 Human Pro replays: TopWins `20.3% -> 3.7%`, Losses `8.9%`, Loss/Win **`2.42x SIGNAL`** across all 3 races (`P 2.14x`, `T 3.06x`, `Z 2.39x`), Expected Impact `0.00 pp -> 1.31 pp` (#3 leak flag), `Flags AUC @ pre-75%` `0.709 -> 0.731`, fault-injection recall `20/20 (100%)`.
-3. **Replay dataset on new PC / remote:** Raw `.SC2Replay` files in `results/` are gitignored and not in Git; re-fetch AI Arena replays via `harness/ladder_replays.py` (or the benchmark fetcher scripts in `analysis/` / `scripts/`) when running benchmarks on a fresh machine.
+1. **Human Pro generalization gap (v5 complete & retrained on 825 replays — PR #273):**
+   - Fixed missing army/morph unit costs in `analysis/loss_analysis.py` and filtered cosmetic `RewardDance*` / `GameHeart*` upgrades in `analysis/replay_features.py`.
+   - Added 14 exact-antisymmetric v5 features, tightened Logistic L2 & GBDT regularization, shifted ensemble blend to `0.30 Log + 0.70 GBDT`, and retrained `win_prob_weights.json` & `win_prob_gbdt.joblib` on `825` clean online replays (`500` AI Arena + `325` Human Pro).
+   - Human Pro own-pool CV jumped `0.781 -> 0.832` (`load_level=3`) and **`0.876`** (`--with-actions`).
+2. **`SUPPLY_BLOCK` flag (calibrated — `1.09x NEUTRAL -> 1.67x SIGNAL` combined / `2.42x SIGNAL` Human Pro):**
+   - Tightened trigger in `analysis/replay_features.py` to `supply_block_frac >= 0.20 or supply_block_max_streak_sec >= 60.0` (100% opponent-blind). All **10/10 flags** are now `SIGNAL` on the 825-replay pool (`20/20` fault-injection recall).
+3. **Replay dataset on new PC / remote:** Raw `.SC2Replay` files in `results/` are gitignored and not in Git; re-fetch AI Arena replays via `harness/ladder_replays.py` (or `analysis/aa_download.py`) when running benchmarks on a fresh machine.
 4. **Optional workspace guardrails:** Create `AGENTS.md` and `.agents/skills/aiarena-release/SKILL.md` in the repo if you want the anti-regression release rules enforced automatically on every machine.
