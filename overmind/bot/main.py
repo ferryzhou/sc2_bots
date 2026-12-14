@@ -110,7 +110,7 @@ class OvermindBot(AresBot):
         )
         combat_snap = self.combat.execute(self, self.current_decision.posture, self.intel, self.combat_eval)
         if self.recorder is not None:
-            self.recorder.update_skirmish(float(self.time), combat_snap)
+            self.recorder.update_skirmish(float(self.time), combat_snap, tactic=int(self.combat.last_tactic))
 
     async def on_end(self, game_result) -> None:
         await super().on_end(game_result)

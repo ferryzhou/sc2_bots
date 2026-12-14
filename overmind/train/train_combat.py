@@ -13,13 +13,13 @@ from pathlib import Path
 
 import numpy as np
 
-from overmind.bot.rl_schema import COMBAT_DIM
+from overmind.bot.rl_schema import COMBAT_DIM, COMBAT_OUT_DIM
 from overmind.train.dataset import (
     OfflineCombatDataset,
     load_combat_dataset,
     split_combat_by_game,
 )
-from overmind.train.train_iql import TrainableMLP
+from overmind.train.train_iql import TrainableMLP, _softmax_rows
 
 
 @dataclass
@@ -41,7 +41,7 @@ def _sigmoid_arr(x: np.ndarray) -> np.ndarray:
 
 def _eval_combat(net: TrainableMLP, ds: OfflineCombatDataset) -> tuple[float, float, float]:
     logits, _ = net.forward(ds.features)
-    probs = _sigmoid_arr(logits)[:, 0]
+    probs = _sigmoid_arr(logits[:, 0])
     eps = 1e-7
     bce = float(
         -np.mean(
@@ -71,7 +71,8 @@ def train_combat_evaluator(
     n = len(train_ds.labels)
 
     rng = np.random.default_rng(seed)
-    net = TrainableMLP(COMBAT_DIM, hidden, 1, rng, lr=lr, weight_decay=1e-3)
+    # 4 outputs: [0] win_prob logit + [1:4] CombatTactic logits
+    net = TrainableMLP(COMBAT_DIM, hidden, COMBAT_OUT_DIM, rng, lr=lr, weight_decay=1e-3)
 
     warmup_epochs = min(15, max(1, epochs // 3))
     best_val_bce = float("inf")
@@ -83,12 +84,27 @@ def train_combat_evaluator(
         perm = rng.permutation(n)
         for start in range(0, n, batch_size):
             idx = perm[start : start + batch_size]
+            bs = len(idx)
+            rows = np.arange(bs)
             x = train_ds.features[idx]
-            y = train_ds.labels[idx][:, None]
-            logits, cache = net.forward(x)
-            probs = _sigmoid_arr(logits)
-            d_logits = (probs - y) / len(idx)
-            net.backward_and_step(d_logits, cache)
+            y = train_ds.labels[idx]
+            t_target = train_ds.tactics[idx]
+            raw, cache = net.forward(x)
+
+            # Head 1: calibrated P(win_fight) soft-BCE
+            probs = _sigmoid_arr(raw[:, 0])
+            d_out = np.zeros_like(raw)
+            d_out[:, 0] = (probs - y) / bs
+
+            # Head 2: trade-efficiency-weighted CombatTactic cross-entropy
+            # Winning trades (high y) strongly reinforce the tactic that won them
+            t_probs = _softmax_rows(raw[:, 1:COMBAT_OUT_DIM])
+            d_t = t_probs.copy()
+            d_t[rows, t_target] -= 1.0
+            t_weight = (0.25 + 1.5 * y) / bs
+            d_out[:, 1:COMBAT_OUT_DIM] = 0.35 * d_t * t_weight[:, None]
+
+            net.backward_and_step(d_out, cache)
 
         val_bce, _, _ = _eval_combat(net, val_ds)
         if ep <= warmup_epochs:

@@ -153,6 +153,32 @@ COMBAT_FEATURES: tuple[str, ...] = (
 COMBAT_DIM = len(COMBAT_FEATURES)
 
 
+class CombatTactic(IntEnum):
+    """Learned army micro & target-priority tactic predicted alongside P(win_fight)."""
+
+    KITE_SKIRMISH = 0     # Focus closest, kite on cooldown, pull low-HP ranged units
+    FOCUS_HIGH_VALUE = 1  # Prioritize high-value siege/splash/air threats (Tanks, Banshees, Colossi, etc.)
+    SURROUND_ALLIN = 2    # Aggressive surround commit without kiting back
+
+
+NUM_COMBAT_TACTICS = len(CombatTactic)
+# CombatEvaluator outputs: 1 win_prob logit + 3 CombatTactic logits
+COMBAT_OUT_DIM = 1 + NUM_COMBAT_TACTICS
+
+
+def heuristic_combat_tactic(
+    value_ratio_log: float,
+    enemy_air_ratio: float,
+    enemy_splash_norm: float,
+) -> CombatTactic:
+    """Fallback & historical skirmish tactic labeler from combat snapshot features."""
+    if enemy_splash_norm >= 0.12 or enemy_air_ratio >= 0.25:
+        return CombatTactic.FOCUS_HIGH_VALUE
+    if value_ratio_log >= 0.25:
+        return CombatTactic.SURROUND_ALLIN
+    return CombatTactic.KITE_SKIRMISH
+
+
 def _clip01(val: float) -> float:
     if val < 0.0:
         return 0.0
