@@ -6,7 +6,7 @@ from typing import Any
 
 from .intel import ZergIntel
 from .policy import CombatEvaluator
-from .rl_schema import CombatSnapshot, MacroAction
+from .rl_schema import CombatSnapshot, MacroAction, Posture, legacy_action_to_factorized
 
 
 class ZergCombatExecutor:
@@ -18,12 +18,15 @@ class ZergCombatExecutor:
     def execute(
         self,
         bot: Any,
-        action: MacroAction,
+        posture: Posture | MacroAction,
         intel: ZergIntel,
         evaluator: CombatEvaluator,
     ) -> CombatSnapshot:
         from sc2.ids.ability_id import AbilityId
         from sc2.ids.unit_typeid import UnitTypeId
+
+        if isinstance(posture, MacroAction):
+            posture, _ = legacy_action_to_factorized(posture)
 
         army = bot.units.filter(
             lambda u: u.type_id not in {
@@ -67,6 +70,11 @@ class ZergCombatExecutor:
         if not army:
             return CombatSnapshot()
 
+        # Keep Overseers trailing main army for mobile detection (Banshees, DTs, Mines, Lurkers)
+        for ov in bot.units(UnitTypeId.OVERSEER):
+            if ov.distance_to(army.center) > 6.0:
+                ov.move(army.center)
+
         rally = (
             bot.townhalls.closest_to(bot.game_info.map_center).position.towards(
                 bot.game_info.map_center, 6.0
@@ -97,10 +105,12 @@ class ZergCombatExecutor:
         combat_snap = intel.build_combat_snapshot(bot, army, nearby_enemies)
         win_prob = evaluator.predict_win_prob(combat_snap)
 
-        attacking = action == MacroAction.ATTACK_TIMING or (
-            action != MacroAction.DEFEND_RUSH
-            and win_prob >= self.ENGAGE_THRESHOLD
-            and (army.amount >= 14 or bot.supply_used >= 145)
+        attacking = (
+            posture == Posture.ATTACK and combat_snap.own_value >= 800.0
+        ) or (
+            posture != Posture.DEFEND
+            and win_prob >= 0.52
+            and (combat_snap.own_value >= 1200.0 or bot.supply_used >= 145)
         )
         retreating = nearby_enemies.exists and win_prob < self.RETREAT_THRESHOLD and bot.supply_used < 165
 

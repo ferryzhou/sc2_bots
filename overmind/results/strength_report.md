@@ -1,65 +1,29 @@
 # Strength report: overmind
 
-- run started: 2026-12-13T15:04:06  (24 games, 10/56 opponents)
-- **decisive record: 9-9-0 (50% of W+L)**
-- opponent errors (crashes, not counted): 6
-- **Elo estimate: ~1555** (MLE over 18 games vs ranked opponents)
+- run started: 2026-12-14T01:46:30Z  (5 games, 5/56 opponents)
+- **decisive record: 2-3-0 (40% of W+L)**
+- opponent errors (crashes, not counted): 0
+- **Elo estimate: ~1433** (MLE over 5 games vs ranked opponents)
 
 ## By opponent race
 
-- vs P: 2/2
-- vs T: 1/6
-- vs Z: 5/8
-- vs R: 1/2
+- vs P: 0/1
+- vs T: 1/2
+- vs Z: 0/1
+- vs R: 1/1
 
 ## Per opponent
 
 | result | opponent | elo | race | wall | replay |
 |---|---|---|---|---|---|
-| E | who | 2044 | R | 173s |  |
-| L | who | 2044 | R | 290s | OvermindBot_vs_who_IncorporealAIE_v4_Defeat_152414.SC2Replay |
-| **W** | Krillin | 1600 | Z | 124s | OvermindBot_vs_Krillin_PylonAIE_v4_Victory_214646.SC2Replay |
-| L | Krillin | 1600 | Z | 152s | OvermindBot_vs_Krillin_PylonAIE_v4_Defeat_220033.SC2Replay |
-| **W** | Krillin | 1600 | Z | 220s | OvermindBot_vs_Krillin_PersephoneAIE_v4_Victory_215920.SC2Replay |
-| **W** | Krillin | 1600 | Z | 118s | OvermindBot_vs_Krillin_PylonAIE_v4_Victory_220259.SC2Replay |
-| L | Krillin | 1600 | Z | 96s | OvermindBot_vs_Krillin_PylonAIE_v4_Defeat_233606.SC2Replay |
-| L | Krillin | 1600 | Z | 84s | OvermindBot_vs_Krillin_PylonAIE_v4_Defeat_233903.SC2Replay |
-| **W** | Krillin | 1600 | Z | 154s | OvermindBot_vs_Krillin_PylonAIE_v4_Victory_234048.SC2Replay |
-| **W** | mini-puck | 1590 | P | 194s | OvermindBot_vs_mini-puck_PersephoneAIE_v4_Victory_150706.SC2Replay |
-| L | Stockfish | 1571 | T | 240s | OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_214125.SC2Replay |
-| L | Stockfish | 1571 | T | 274s | OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_215025.SC2Replay |
-| L | Stockfish | 1571 | T | 258s | OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_215500.SC2Replay |
-| L | Stockfish | 1571 | T | 289s | OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_232604.SC2Replay |
-| L | Stockfish | 1571 | T | 320s | OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_233049.SC2Replay |
-| E | GenesisLotus | 1513 | P | 260s |  |
-| **W** | CompetitiveBotTest | 1482 | T | 72s | OvermindBot_vs_CompetitiveBotTest_PersephoneAIE_v4_Victory_214522.SC2Replay |
-| E | PrimordialOrigin | 1357 | P | 432s |  |
-| E | PrimordialOrigin | 1357 | P | 604s |  |
-| **W** | Chance | 1290 | R | 75s | OvermindBot_vs_Chance_PersephoneAIE_v4_Victory_214851.SC2Replay |
-| **W** | CryptBotRevival | 1226 | P | 170s | OvermindBot_vs_CryptBotRevival_IncorporealAIE_v4_Victory_151021.SC2Replay |
-| E | monsterbot | - | Z | 462s |  |
-| E | monsterbot | - | Z | 642s |  |
-| **W** | monsterbot | - | Z | 268s | OvermindBot_vs_monsterbot_PersephoneAIE_v4_Victory_154314.SC2Replay |
+| L | Krillin | 1600 | Z | 80s | OvermindBot_vs_Krillin_PersephoneAIE_v4_Defeat_015913.SC2Replay |
+| L | mini-puck | 1590 | P | 231s | OvermindBot_vs_mini-puck_PylonAIE_v4_Defeat_015521.SC2Replay |
+| L | Stockfish | 1571 | T | 260s | OvermindBot_vs_Stockfish_LeyLinesAIE_v3_Defeat_015051.SC2Replay |
+| **W** | CompetitiveBotTest | 1482 | T | 102s | OvermindBot_vs_CompetitiveBotTest_PersephoneAIE_v4_Victory_014909.SC2Replay |
+| **W** | Chance | 1290 | R | 144s | OvermindBot_vs_Chance_PylonAIE_v4_Victory_014644.SC2Replay |
 
 ## Loss replays (feed to analysis/sc2reader_analyzer.py)
 
-- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_who_IncorporealAIE_v4_Defeat_152414.SC2Replay
-- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_214125.SC2Replay
-- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_215025.SC2Replay
-- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_215500.SC2Replay
-- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Krillin_PylonAIE_v4_Defeat_220033.SC2Replay
-- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_232604.SC2Replay
-- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Stockfish_PylonAIE_v4_Defeat_233049.SC2Replay
-- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Krillin_PylonAIE_v4_Defeat_233606.SC2Replay
-- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Krillin_PylonAIE_v4_Defeat_233903.SC2Replay
-
-## Opponent errors
-
-- who: n
-    await ai.on_step(iteration)
-  File "/home/antigravity/ferryzhou/sc2_bots/overmind/bot/main.py", line 79, in on_ste
-- PrimordialOrigin: opponent exited at launch (rc=None): PROTOSS_A
-- PrimordialOrigin: opponent exited at launch (rc=None): PROTOSS_
-- monsterbot: opponent crashed in-game (rc=None): WARNING:WickedZergBot:SLOW FRAME: 47.80ms (target: 45ms)
-- monsterbot: opponent crashed in-game (rc=None): INFO:StrategyManagerV2:[751s] DEFENSE MODE AUTO-EXIT: No major attack for 120s, retu
-- GenesisLotus: opponent exited at launch (rc=-11): Entered displayExpansions @/__w/GenesisLotusSC2/GenesisLotusSC2/src/auxiliary/hfree(
+- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Stockfish_LeyLinesAIE_v3_Defeat_015051.SC2Replay
+- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_mini-puck_PylonAIE_v4_Defeat_015521.SC2Replay
+- /home/antigravity/ferryzhou/sc2_bots/overmind/replays/versus/OvermindBot_vs_Krillin_PersephoneAIE_v4_Defeat_015913.SC2Replay

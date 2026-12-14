@@ -13,7 +13,11 @@ from .rl_schema import (
     CombatSnapshot,
     MacroAction,
     MacroSnapshot,
+    Posture,
+    TechTarget,
     compute_step_reward,
+    factorized_to_joint,
+    legacy_action_to_factorized,
     valid_action_mask,
 )
 
@@ -30,7 +34,7 @@ class PendingSkirmish:
 
 @dataclass
 class TrajectoryRecorder:
-    """Records (s, a, mask, r, s', done) transitions + calibrated skirmishes to JSONL."""
+    """Records (s, posture, tech, dr, a, mask, r, s', done) transitions + skirmishes to JSONL."""
 
     output_dir: Path
     policy_version: str = "scripted"
@@ -45,17 +49,32 @@ class TrajectoryRecorder:
     _prev_snap: Optional[MacroSnapshot] = None
     _prev_vec: Optional[list[float]] = None
     _prev_mask: Optional[list[int]] = None
+    _prev_posture: Optional[int] = None
+    _prev_tech: Optional[int] = None
     _prev_action: Optional[int] = None
+    _prev_drone_ratio: float = 0.5
     _active_skirmish: Optional[PendingSkirmish] = None
 
     def record_decision(
         self,
         snap: MacroSnapshot,
-        action: MacroAction,
+        action: Optional[MacroAction] = None,
         value_est: float = 0.0,
+        drone_ratio: float = 0.5,
+        posture: Optional[Posture] = None,
+        tech_target: Optional[TechTarget] = None,
     ) -> None:
         if not self.enabled:
             return
+        if posture is None or tech_target is None:
+            if action is not None:
+                p, t = legacy_action_to_factorized(action)
+            else:
+                p, t = Posture.MACRO_EXPAND, TechTarget.ROACH_RAVAGER
+        else:
+            p, t = Posture(int(posture)), TechTarget(int(tech_target))
+        joint_a = factorized_to_joint(int(p), int(t))
+
         curr_vec = snap.to_vector().astype(float).tolist()
         curr_mask = valid_action_mask(snap).astype(int).tolist()
         if (
@@ -63,13 +82,18 @@ class TrajectoryRecorder:
             and self._prev_vec is not None
             and self._prev_mask is not None
             and self._prev_action is not None
+            and self._prev_posture is not None
+            and self._prev_tech is not None
         ):
             reward = compute_step_reward(self._prev_snap, snap)
             self.steps.append(
                 {
                     "t": round(self._prev_snap.game_time, 1),
                     "s": self._prev_vec,
+                    "posture": int(self._prev_posture),
+                    "tech": int(self._prev_tech),
                     "a": int(self._prev_action),
+                    "dr": round(float(self._prev_drone_ratio), 4),
                     "mask": self._prev_mask,
                     "r": round(reward, 5),
                     "s_next": curr_vec,
@@ -80,7 +104,10 @@ class TrajectoryRecorder:
         self._prev_snap = snap
         self._prev_vec = curr_vec
         self._prev_mask = curr_mask
-        self._prev_action = int(action)
+        self._prev_posture = int(p)
+        self._prev_tech = int(t)
+        self._prev_action = int(joint_a)
+        self._prev_drone_ratio = float(drone_ratio)
 
     def update_skirmish(self, game_time: float, snap: CombatSnapshot) -> None:
         """Start or resolve a tracked fight with a calibrated trade-efficiency label."""
@@ -133,12 +160,17 @@ class TrajectoryRecorder:
             and self._prev_vec is not None
             and self._prev_mask is not None
             and self._prev_action is not None
+            and self._prev_posture is not None
+            and self._prev_tech is not None
         ):
             self.steps.append(
                 {
                     "t": round(self._prev_snap.game_time, 1),
                     "s": self._prev_vec,
+                    "posture": int(self._prev_posture),
+                    "tech": int(self._prev_tech),
                     "a": int(self._prev_action),
+                    "dr": round(float(self._prev_drone_ratio), 4),
                     "mask": self._prev_mask,
                     "r": terminal_r,
                     "s_next": self._prev_vec,

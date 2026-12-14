@@ -167,24 +167,41 @@ def test_trajectory_roundtrip_and_twin_q_iql_convergence(tmp_path: Path):
     assert len(cds.labels) == 1
     assert 0.75 < cds.labels[0] < 0.80
 
-    # Synthetic separable offline dataset across 20 games
+    # Synthetic separable offline dataset across 20 games (factorized Posture + TechTarget + dr)
+    from overmind.bot.rl_schema import (
+        FACTORIZED_ACTOR_DIM,
+        NUM_POSTURES,
+        NUM_TECH_TARGETS,
+        Posture,
+        TechTarget,
+        factorized_to_joint,
+    )
+
     rng = np.random.default_rng(7)
-    n = 400
+    n = 500
     states = rng.uniform(0.0, 1.0, size=(n, STATE_DIM)).astype(np.float32)
-    actions = np.where(rng.random(n) < 0.5, int(MacroAction.ARMY_ROACH_RAVAGER), int(MacroAction.DRONE_SAFE))
-    optimal = np.where(states[:, 0] > 0.5, int(MacroAction.ARMY_ROACH_RAVAGER), int(MacroAction.DRONE_SAFE))
-    rewards = np.where(actions == optimal, 1.0, -1.0).astype(np.float32)
+    postures = np.where(rng.random(n) < 0.5, int(Posture.ATTACK), int(Posture.DEFEND)).astype(np.int64)
+    techs = np.where(rng.random(n) < 0.5, int(TechTarget.ROACH_HYDRA), int(TechTarget.LING_BANE)).astype(np.int64)
+    opt_p = np.where(states[:, 0] > 0.5, int(Posture.ATTACK), int(Posture.DEFEND))
+    opt_t = np.where(states[:, 1] > 0.5, int(TechTarget.ROACH_HYDRA), int(TechTarget.LING_BANE))
+    rewards = (
+        np.where(postures == opt_p, 0.5, -0.5) + np.where(techs == opt_t, 0.5, -0.5)
+    ).astype(np.float32)
+    joint_actions = np.array([factorized_to_joint(int(p), int(t)) for p, t in zip(postures, techs)], dtype=np.int64)
     gids = np.repeat(np.arange(20, dtype=np.int64), n // 20)
     synth_ds = OfflineMacroDataset(
         states=states,
-        actions=actions.astype(np.int64),
+        actions=joint_actions,
+        postures=postures,
+        techs=techs,
         rewards=rewards,
         next_states=states,
         dones=np.ones(n, dtype=np.float32),
         game_ids=gids,
         num_games=20,
     )
-    actor, v_net, metrics = train_iql(synth_ds, epochs=80, batch_size=32, hidden=32, seed=7)
+    actor, v_net, metrics = train_iql(synth_ds, epochs=80, batch_size=32, hidden=64, seed=7)
+    assert actor.params["b3"].shape == (FACTORIZED_ACTOR_DIM,)
     assert metrics.best_epoch >= 1 and metrics.val_samples > 0
     model_path = tmp_path / "macro_policy.npz"
     save_macro_policy(model_path, actor, v_net, version="test_iql")
@@ -192,16 +209,20 @@ def test_trajectory_roundtrip_and_twin_q_iql_convergence(tmp_path: Path):
     policy = MacroPolicy(model_path=model_path)
     assert policy.model_version == "test_iql"
 
-    hits = 0
+    p_hits = t_hits = 0
     for i in range(100):
-        logits = policy.actor.forward(states[i])
-        if int(np.argmax(logits)) == int(optimal[i]):
-            hits += 1
-    assert hits >= 85, f"Expected Twin-Q IQL to learn optimal action, got {hits}/100"
+        raw = policy.actor.forward(states[i])
+        if int(np.argmax(raw[:NUM_POSTURES])) == int(opt_p[i]):
+            p_hits += 1
+        if int(np.argmax(raw[NUM_POSTURES : NUM_POSTURES + NUM_TECH_TARGETS])) == int(opt_t[i]):
+            t_hits += 1
+    assert p_hits >= 80, f"Expected factorized IQL to learn optimal posture, got {p_hits}/100"
+    assert t_hits >= 80, f"Expected factorized IQL to learn optimal tech, got {t_hits}/100"
 
     t0 = time.perf_counter()
     for _ in range(100):
-        policy.select_action(s2)
+        dec = policy.select_decision(s2)
+        assert 0.0 <= dec.drone_ratio <= 1.0
     avg_ms = (time.perf_counter() - t0) * 1000.0 / 100.0
     assert avg_ms < 2.0, f"Inference too slow: {avg_ms:.3f} ms"
 
