@@ -1084,6 +1084,44 @@ class FivePillarTests(unittest.TestCase):
         self.assertGreaterEqual(plan_fb.composition.get(UnitID.STALKER, 0.0), 0.38)
         self.assertGreaterEqual(plan_fb.composition.get(UnitID.TEMPEST, 0.0), 0.30)
 
+    def test_l094_l095_sprint15_early_rush_and_proxy_defense(self) -> None:
+        """L094-L095: Immediate 2-base Zerg ling_flood unlatch & early Probe pull vs warping-in proxy Cannons."""
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.combat import select_proxy_defense_assignments
+        from bot.intel import IntelTracker
+
+        # 1. L094: Main-first scout latches seen_ling_flood at t=67s (seen_bases=1), then immediately unlatches
+        # at t=87s when Natural Hatchery (seen_bases=2) is seen with 0 lings & 0 home threat.
+        intel = IntelTracker()
+        pool = SimpleNamespace(type_id=UnitID.SPAWNINGPOOL, build_progress=0.95, position=Point2((100, 100)))
+        intel._update_latches(
+            SimpleNamespace(time=67.0), enemy_structs=[pool], enemy_gates=0, enemy_factories=0,
+            enemy_starports=0, enemy_barracks=0, enemy_army_val=0.0, enemy_air_val=0.0, enemy_ground_val=0.0,
+            home_threat_val=0.0, mass_air_now=0, roach_now=0, ling_now=0, seen_bases=1,
+        )
+        self.assertTrue(intel._seen_ling_flood)
+        intel._update_latches(
+            SimpleNamespace(time=87.0), enemy_structs=[pool], enemy_gates=0, enemy_factories=0,
+            enemy_starports=0, enemy_barracks=0, enemy_army_val=0.0, enemy_air_val=0.0, enemy_ground_val=0.0,
+            home_threat_val=0.0, mass_air_now=0, roach_now=0, ling_now=0, seen_bases=2,
+        )
+        self.assertFalse(intel._seen_ling_flood)
+
+        # 2. L095: Pull 4 Probes onto a warping-in proxy Photon Cannon within 24 tiles, but 0 if a ready Cannon guards it
+        workers = [
+            SimpleNamespace(tag=i, position=Point2((20.0 + i * 0.5, 20.0)), health_percentage=1.0)
+            for i in range(16)
+        ]
+        th_pos = [Point2((20.0, 20.0))]
+        warping_cannon = SimpleNamespace(type_id=UnitID.PHOTONCANNON, is_ready=False, position=Point2((32.0, 20.0)))
+        assigns = select_proxy_defense_assignments(workers, [warping_cannon], th_pos, game_time=95.0)
+        self.assertEqual(len(assigns), 4)
+        ready_cannon = SimpleNamespace(type_id=UnitID.PHOTONCANNON, is_ready=True, position=Point2((33.0, 20.0)))
+        assigns_guarded = select_proxy_defense_assignments(workers, [warping_cannon, ready_cannon], th_pos, game_time=120.0)
+        self.assertEqual(len(assigns_guarded), 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

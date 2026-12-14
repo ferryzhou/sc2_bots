@@ -359,6 +359,61 @@ def filter_macro_hold_enemies(
     return filtered
 
 
+_PROXY_PRIORITY: dict[UnitID, tuple[int, int]] = {
+    UnitID.PHOTONCANNON: (0, 4),
+    UnitID.BUNKER: (1, 4),
+    UnitID.SHIELDBATTERY: (2, 3),
+    UnitID.PYLON: (3, 2),
+}
+
+
+def select_proxy_defense_assignments(
+    workers: Sequence,
+    enemy_structures: Sequence,
+    townhall_positions: Sequence[Point2],
+    game_time: float,
+) -> list[tuple[object, object]]:
+    """L095: Pull Probes to snipe warping-in proxy Cannons/Bunkers/Pylons near our bases (<04:00).
+
+    Generic cannon-rush & proxy-bunker defense: never pulls into already-finished Cannon/Bunker fire
+    and always leaves at least 8 Probes mining.
+    """
+    if game_time >= 240.0 or not townhall_positions or len(workers) <= 8:
+        return []
+    ready_guns = [
+        s.position
+        for s in enemy_structures
+        if s.type_id in (UnitID.PHOTONCANNON, UnitID.BUNKER) and getattr(s, "is_ready", True)
+    ]
+    targets = [
+        s
+        for s in enemy_structures
+        if s.type_id in _PROXY_PRIORITY
+        and not getattr(s, "is_ready", True)
+        and any(s.position.distance_to(th) <= 24.0 for th in townhall_positions)
+        and not any(s.position.distance_to(g) <= 7.5 for g in ready_guns)
+    ]
+    if not targets:
+        return []
+    targets.sort(key=lambda s: (_PROXY_PRIORITY[s.type_id][0], min(s.position.distance_to(th) for th in townhall_positions)))
+    max_pull = min(8, len(workers) - 8)
+    healthy = [w for w in workers if getattr(w, "health_percentage", 1.0) >= 0.45]
+    used_tags: set[int] = set()
+    assignments: list[tuple[object, object]] = []
+    for tgt in targets:
+        need = _PROXY_PRIORITY[tgt.type_id][1]
+        cands = sorted(
+            (w for w in healthy if getattr(w, "tag", id(w)) not in used_tags),
+            key=lambda w: w.position.distance_to(tgt.position),
+        )
+        for w in cands[:need]:
+            if len(assignments) >= max_pull:
+                return assignments
+            used_tags.add(getattr(w, "tag", id(w)))
+            assignments.append((w, tgt))
+    return assignments
+
+
 class CombatCoordinator:
     """Routes each unit type cleanly to its isolated UnitSkill."""
 
@@ -370,6 +425,17 @@ class CombatCoordinator:
         self._search_idx = 0
 
     def step(self, bot, plan: Plan, intel: EnemyRead) -> None:
+        # L095: Early proxy Cannon/Bunker/Pylon Probe defense runs even when all_army is empty
+        if getattr(bot, "time", 0.0) < 240.0 and bot.townhalls and bot.enemy_structures:
+            proxy_assigns = select_proxy_defense_assignments(
+                list(bot.workers),
+                list(bot.enemy_structures),
+                [th.position for th in bot.townhalls],
+                float(getattr(bot, "time", 0.0)),
+            )
+            for probe, tgt in proxy_assigns:
+                probe.attack(tgt)
+
         all_army = [
             u for u in bot.units
             if u.type_id not in ARMY_EXCLUDED and not getattr(u, "is_hallucination", False)
