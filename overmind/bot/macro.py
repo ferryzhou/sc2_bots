@@ -46,8 +46,8 @@ class ZergMacroExecutor:
         self._ensure_overlords(bot, UnitTypeId)
         # 2. Model-directed strategy execution
         await self._ensure_base_infrastructure(bot, posture, UnitTypeId)
-        await self._execute_tech_and_upgrades(bot, posture, tech_target, UnitTypeId)
         self._train_queens(bot, posture, UnitTypeId)
+        await self._execute_tech_and_upgrades(bot, posture, tech_target, UnitTypeId)
         self._morph_ravagers_and_banes(bot, AbilityId, UnitTypeId)
         self._spend_larva(bot, posture, tech_target, UnitTypeId, drone_ratio=dr)
 
@@ -236,8 +236,8 @@ class ZergMacroExecutor:
 
         if not bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists:
             return
-        # Strictly obey the model: never spend resources on tech when defending a rush
-        if posture == Posture.DEFEND:
+        # Strictly obey the model: skip tech buildings during DEFEND or ECONOMY_QUEEN
+        if posture == Posture.DEFEND or tech_target == TechTarget.ECONOMY_QUEEN:
             return
 
         total_hatches = bot.townhalls.amount + bot.already_pending(UnitTypeId.HATCHERY)

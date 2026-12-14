@@ -66,11 +66,15 @@ class ZergCombatExecutor:
             }
         )
 
-        # Pull Queens (and emergency Drones on fatal early rush) to defend home threats
+        # Pull Queens (and workers when CombatEvaluator selects PULL_WORKERS) to defend home threats
         home_threats = bot.enemy_units.filter(
             lambda e: any(e.distance_to(th) < 26.0 for th in bot.townhalls)
         )
         if home_threats.exists:
+            home_snap = intel.build_combat_snapshot(bot, army, home_threats)
+            _, home_tactic = evaluator.evaluate(home_snap)
+            self.last_tactic = home_tactic
+
             focus_home = home_threats.closest_to(bot.start_location)
             for q in bot.units(UnitTypeId.QUEEN):
                 if q.energy >= 50:
@@ -81,18 +85,20 @@ class ZergCombatExecutor:
                 if q.distance_to(focus_home) < 24.0:
                     q.attack(focus_home)
 
-            # Early-game emergency drone pull if enemies are right on a Hatchery and army is tiny
-            if bot.time < 260.0 and army.amount < 8:
+            # Model-directed worker pull when CombatEvaluator outputs PULL_WORKERS
+            if home_tactic == CombatTactic.PULL_WORKERS and bot.workers.amount >= 3:
                 close_threats = home_threats.filter(
-                    lambda e: any(e.distance_to(th) < 12.0 for th in bot.townhalls)
+                    lambda e: any(e.distance_to(th) < 15.0 for th in bot.townhalls)
                 )
-                if close_threats.exists and bot.workers.amount >= 10:
-                    pull_n = min(8, bot.workers.amount // 2)
-                    defenders = bot.workers.filter(lambda w: w.health_percentage > 0.45).closest_n_units(
-                        close_threats.first, pull_n
-                    )
+                if close_threats.exists:
+                    pull_n = min(bot.workers.amount - 1, close_threats.amount + 3)
+                    healthy = bot.workers.filter(lambda w: w.health_percentage > 0.35)
+                    defenders = healthy.closest_n_units(close_threats.first, pull_n) if healthy.exists else []
                     for d in defenders:
                         d.attack(close_threats.closest_to(d))
+
+            if not army:
+                return home_snap
 
         if not army:
             return CombatSnapshot()
@@ -121,13 +127,10 @@ class ZergCombatExecutor:
                 enemy_target = start_target
 
         if home_threats.exists:
-            combat_snap = intel.build_combat_snapshot(bot, army, home_threats)
-            _, tactic = evaluator.evaluate(combat_snap)
-            self.last_tactic = tactic
             for u in army:
-                target = self._pick_target(u, home_threats, tactic)
-                self._micro_unit(u, target, rally, engage=True, tactic=tactic, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
-            return combat_snap
+                target = self._pick_target(u, home_threats, home_tactic)
+                self._micro_unit(u, target, rally, engage=True, tactic=home_tactic, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
+            return home_snap
 
         # Local skirmish evaluation: learned (P(win_fight), CombatTactic)
         nearby_enemies = bot.enemy_units.closer_than(18.0, army.center)

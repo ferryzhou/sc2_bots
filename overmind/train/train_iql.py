@@ -20,7 +20,7 @@ import numpy as np
 
 from overmind.bot.rl_schema import (
     FACTORIZED_ACTOR_DIM,
-    NUM_MACRO_ACTIONS,
+    NUM_JOINT_ACTIONS,
     NUM_POSTURES,
     NUM_TECH_TARGETS,
     STATE_DIM,
@@ -211,13 +211,13 @@ def train_iql(
 
     rng = np.random.default_rng(seed)
     v_net = TrainableMLP(STATE_DIM, hidden, 1, rng, lr=lr)
-    q1 = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
-    q2 = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
-    q1_target = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
-    q2_target = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
+    q1 = TrainableMLP(STATE_DIM, hidden, NUM_JOINT_ACTIONS, rng, lr=lr)
+    q2 = TrainableMLP(STATE_DIM, hidden, NUM_JOINT_ACTIONS, rng, lr=lr)
+    q1_target = TrainableMLP(STATE_DIM, hidden, NUM_JOINT_ACTIONS, rng, lr=lr)
+    q2_target = TrainableMLP(STATE_DIM, hidden, NUM_JOINT_ACTIONS, rng, lr=lr)
     q1_target.copy_from(q1, polyak=1.0)
     q2_target.copy_from(q2, polyak=1.0)
-    # Factorized 8-output actor: Posture[3] + TechTarget[4] + drone_ratio[1]
+    # Factorized 9-output actor: Posture[3] + TechTarget[5] + drone_ratio[1]
     actor = TrainableMLP(STATE_DIM, hidden, FACTORIZED_ACTOR_DIM, rng, lr=lr)
 
     if init_weights is not None and Path(init_weights).is_file():

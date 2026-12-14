@@ -231,7 +231,7 @@ class MacroPolicy:
             self.value_net = NumpyMLP.from_npz(data, prefix="value_")
         assert self.actor.w1.shape[0] == STATE_DIM, "State dim mismatch"
         out_dim = self.actor.b3.shape[0]
-        assert out_dim in (FACTORIZED_ACTOR_DIM, NUM_MACRO_ACTIONS, NUM_MACRO_ACTIONS + 1), (
+        assert out_dim in (FACTORIZED_ACTOR_DIM, FACTORIZED_ACTOR_DIM - 1, NUM_MACRO_ACTIONS, NUM_MACRO_ACTIONS + 1), (
             f"Unexpected actor out_dim={out_dim}"
         )
         self.model_version = str(data["version"]) if "version" in data.files else model_path.stem
@@ -262,18 +262,19 @@ class MacroPolicy:
             return MacroDecision(posture=posture, tech_target=tech, drone_ratio=dr, value_est=0.0)
 
         raw_out = self.actor.forward(state_vec)
-        if len(raw_out) == FACTORIZED_ACTOR_DIM:
+        if len(raw_out) in (FACTORIZED_ACTOR_DIM, FACTORIZED_ACTOR_DIM - 1):
+            n_tech = len(raw_out) - NUM_POSTURES - 1
             p_logits = np.asarray(raw_out[:NUM_POSTURES], dtype=np.float64).copy()
             if snap.own_army_value < 500.0:
                 p_logits[int(Posture.ATTACK)] = -1e9
-            t_logits = np.asarray(raw_out[NUM_POSTURES : NUM_POSTURES + NUM_TECH_TARGETS], dtype=np.float64)
+            t_logits = np.asarray(raw_out[NUM_POSTURES : NUM_POSTURES + n_tech], dtype=np.float64)
             if self.temperature > 0.0:
                 p_idx = int(self.rng.choice(NUM_POSTURES, p=_softmax(p_logits, self.temperature)))
-                t_idx = int(self.rng.choice(NUM_TECH_TARGETS, p=_softmax(t_logits, self.temperature)))
+                t_idx = int(self.rng.choice(n_tech, p=_softmax(t_logits, self.temperature)))
             else:
                 p_idx = int(np.argmax(p_logits))
                 t_idx = int(np.argmax(t_logits))
-            dr = _sigmoid(float(raw_out[NUM_POSTURES + NUM_TECH_TARGETS]))
+            dr = _sigmoid(float(raw_out[NUM_POSTURES + n_tech]))
             return MacroDecision(
                 posture=Posture(p_idx),
                 tech_target=TechTarget(t_idx),
@@ -359,12 +360,14 @@ class CombatEvaluator:
             win_prob = _sigmoid(float(raw[0]))
             if len(raw) >= COMBAT_OUT_DIM:
                 tactic = CombatTactic(int(np.argmax(raw[1:COMBAT_OUT_DIM])))
+            elif len(raw) >= 4:
+                tactic = CombatTactic(int(np.argmax(raw[1:4])))
             else:
-                tactic = heuristic_combat_tactic(float(vec[2]), float(vec[10]), float(vec[12]))
+                tactic = heuristic_combat_tactic(float(vec[2]), float(vec[10]), float(vec[12]), float(vec[0]), float(vec[1]))
             return win_prob, tactic
 
         # Calibrated logistic fallback when untrained
-        tactic = heuristic_combat_tactic(float(vec[2]), float(vec[10]), float(vec[12]))
+        tactic = heuristic_combat_tactic(float(vec[2]), float(vec[10]), float(vec[12]), float(vec[0]), float(vec[1]))
         if snap.enemy_value <= 1.0:
             return 0.99, tactic
         if snap.own_value <= 1.0:

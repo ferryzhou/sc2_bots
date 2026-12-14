@@ -478,25 +478,10 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
         terminal_r = 1.0 if won else -1.0
         opp_player = next(op for op in players if op["pid"] != pid)
 
-        # Determine the player's opening tech commitment so early steps (before first tech building)
-        # receive accurate, dense TechTarget supervision instead of noisy defaults.
-        opening_tech = TechTarget.ROACH_RAVAGER
-        for init_map in per_pid_inits[pid]:
-            if init_map.get("SPIRE", 0) > 0:
-                opening_tech = TechTarget.SPIRE
-                break
-            if init_map.get("HYDRALISKDEN", 0) > 0:
-                opening_tech = TechTarget.ROACH_HYDRA
-                break
-            if init_map.get("ROACHWARREN", 0) > 0:
-                opening_tech = TechTarget.ROACH_RAVAGER
-                break
-            if init_map.get("BANELINGNEST", 0) > 0:
-                opening_tech = TechTarget.LING_BANE
-                break
-
+        # Before the GM initiates any tech structure (within the 60s lookahead),
+        # label as ECONOMY_QUEEN so the model learns exact GM tech timing (Queens + Natural first).
         steps: list[dict] = []
-        last_tech = opening_tech
+        last_tech = TechTarget.ECONOMY_QUEEN
         num_buckets = len(per_pid_inits[pid])
         for i in range(len(snaps) - 1):
             curr = snaps[i]
@@ -519,14 +504,14 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                 per_pid_inits[pid][i + 1],
                 curr,
                 per_pid_remote_kills[pid][i + 1],
-                fallback_tech=opening_tech,
+                fallback_tech=TechTarget.ECONOMY_QUEEN,
             )
             _, tech = _infer_factorized_decision(
                 la_births,
                 la_inits,
                 curr,
                 False,
-                fallback_tech=opening_tech,
+                fallback_tech=TechTarget.ECONOMY_QUEEN,
             )
             last_tech = tech
             joint_a = factorized_to_joint(int(posture), int(tech))

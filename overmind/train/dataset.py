@@ -71,7 +71,7 @@ class OfflineCombatDataset:
         if self.tactics is None:
             self.tactics = np.array(
                 [
-                    int(heuristic_combat_tactic(float(f[2]), float(f[10]), float(f[12])))
+                    int(heuristic_combat_tactic(float(f[2]), float(f[10]), float(f[12]), float(f[0]), float(f[1])))
                     for f in self.features
                 ],
                 dtype=np.int64,
@@ -313,7 +313,9 @@ def load_combat_dataset(trajectory_dir: Path) -> OfflineCombatDataset:
                 if "tactic" in sk:
                     tactics.append(int(sk["tactic"]))
                 else:
-                    tactics.append(int(heuristic_combat_tactic(float(x[2]), float(x[10]), float(x[12]))))
+                    tactics.append(
+                        int(heuristic_combat_tactic(float(x[2]), float(x[10]), float(x[12]), float(x[0]), float(x[1])))
+                    )
 
     if not xs:
         return OfflineCombatDataset(
