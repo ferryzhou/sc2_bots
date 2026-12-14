@@ -73,6 +73,7 @@ def train_combat_evaluator(
     rng = np.random.default_rng(seed)
     net = TrainableMLP(COMBAT_DIM, hidden, 1, rng, lr=lr, weight_decay=1e-3)
 
+    warmup_epochs = min(15, max(1, epochs // 3))
     best_val_bce = float("inf")
     best_params = net.clone_params()
     best_epoch = 0
@@ -90,14 +91,19 @@ def train_combat_evaluator(
             net.backward_and_step(d_logits, cache)
 
         val_bce, _, _ = _eval_combat(net, val_ds)
-        if val_bce < best_val_bce - 1e-4:
+        if ep <= warmup_epochs:
+            best_val_bce = val_bce
+            best_params = net.clone_params()
+            best_epoch = ep
+            stale = 0
+        elif val_bce < best_val_bce - 1e-4:
             best_val_bce = val_bce
             best_params = net.clone_params()
             best_epoch = ep
             stale = 0
         else:
             stale += 1
-            if ep >= 10 and stale >= patience:
+            if stale >= patience:
                 break
 
     net.load_params(best_params)
@@ -113,6 +119,20 @@ def train_combat_evaluator(
         num_samples=n,
         val_samples=len(val_ds.labels),
     )
+
+
+def eval_saved_combat_brier(model_path: Path, dataset: OfflineCombatDataset, val_frac: float = 0.2, seed: int = 42) -> float:
+    """Evaluate a saved combat_eval.npz model's Brier score on the same game-level val split."""
+    from overmind.bot.policy import NumpyMLP
+
+    _, val_ds = split_combat_by_game(dataset, val_frac=val_frac, seed=seed)
+    if len(val_ds.labels) == 0:
+        return float("inf")
+    data = np.load(model_path, allow_pickle=False)
+    net = NumpyMLP.from_npz(data, prefix="combat_")
+    logits = net.forward(val_ds.features)
+    probs = _sigmoid_arr(logits)[:, 0]
+    return float(np.mean((probs - val_ds.labels) ** 2))
 
 
 def save_combat_evaluator(

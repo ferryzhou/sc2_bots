@@ -29,7 +29,11 @@ from typing import Optional
 
 from overmind.harness.sprt_gate import sprt_evaluate
 from overmind.train.dataset import load_combat_dataset, load_macro_dataset, mix_rehearsal
-from overmind.train.train_combat import save_combat_evaluator, train_combat_evaluator
+from overmind.train.train_combat import (
+    eval_saved_combat_brier,
+    save_combat_evaluator,
+    train_combat_evaluator,
+)
 from overmind.train.train_iql import save_macro_policy, train_iql
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -189,10 +193,12 @@ def cmd_train(args: argparse.Namespace) -> int:
     )
 
     combat_ds = load_combat_dataset(DATA_DIR)
+    cand_combat_brier: Optional[float] = None
     if len(combat_ds.labels) > 0:
         c_net, cm = train_combat_evaluator(combat_ds, epochs=args.epochs, hidden=32)
         cand_combat = CANDIDATE_DIR / "combat_eval.npz"
         save_combat_evaluator(cand_combat, c_net, version=f"{args.version}_combat")
+        cand_combat_brier = cm.val_brier
         print(
             f"CombatEvaluator trained on {combat_ds.num_games} games (train={cm.num_samples}, "
             f"val={cm.val_samples}, best_ep={cm.best_epoch}): val_bce={cm.val_bce:.4f} "
@@ -202,9 +208,26 @@ def cmd_train(args: argparse.Namespace) -> int:
     if args.promote:
         MODELS_DIR.mkdir(parents=True, exist_ok=True)
         shutil.copy2(cand_macro, MODELS_DIR / "macro_policy.npz")
-        if (CANDIDATE_DIR / "combat_eval.npz").is_file():
-            shutil.copy2(CANDIDATE_DIR / "combat_eval.npz", MODELS_DIR / "combat_eval.npz")
-        print(f"Promoted candidate weights to {MODELS_DIR}")
+        existing_combat = MODELS_DIR / "combat_eval.npz"
+        cand_combat_path = CANDIDATE_DIR / "combat_eval.npz"
+        if cand_combat_path.is_file() and cand_combat_brier is not None:
+            if existing_combat.is_file():
+                base_brier = eval_saved_combat_brier(existing_combat, combat_ds)
+                if cand_combat_brier <= base_brier + 1e-4:
+                    shutil.copy2(cand_combat_path, existing_combat)
+                    print(
+                        f"Promoted macro_policy + combat_eval (val_brier {base_brier:.4f} -> {cand_combat_brier:.4f})"
+                    )
+                else:
+                    print(
+                        f"Promoted macro_policy; KEPT existing combat_eval "
+                        f"(cand val_brier {cand_combat_brier:.4f} > base {base_brier:.4f})"
+                    )
+            else:
+                shutil.copy2(cand_combat_path, existing_combat)
+                print(f"Promoted candidate weights to {MODELS_DIR}")
+        else:
+            print(f"Promoted macro_policy to {MODELS_DIR}")
     return 0
 
 
