@@ -50,6 +50,30 @@ SUITES: dict[str, list[tuple[str, str, str]]] = {
         ("Clicadinha", "UltraloveAIE_v2", "Z"),
         ("who", "PylonAIE_v4", "R"),
     ],
+    "full18": [
+        # Terran (6 games: 3 bots x 2 maps)
+        ("MicroMachine", "IncorporealAIE_v4", "T"),
+        ("MicroMachine", "PersephoneAIE_v4", "T"),
+        ("VeTerran-revived", "UltraloveAIE_v2", "T"),
+        ("VeTerran-revived", "TorchesAIE_v4", "T"),
+        ("Stockfish", "LeyLinesAIE_v3", "T"),
+        ("Stockfish", "MagannathaAIE_v2", "T"),
+        # Protoss (4 games: 2 bots x 2 maps)
+        ("mini-puck", "MagannathaAIE_v2", "P"),
+        ("mini-puck", "PylonAIE_v4", "P"),
+        ("CryptBotRevival", "TorchesAIE_v4", "P"),
+        ("CryptBotRevival", "PersephoneAIE_v4", "P"),
+        # Zerg (6 games: 3 bots x 2 maps)
+        ("12PoolBot", "IncorporealAIE_v4", "Z"),
+        ("12PoolBot", "LeyLinesAIE_v3", "Z"),
+        ("Clicadinha", "UltraloveAIE_v2", "Z"),
+        ("Clicadinha", "MagannathaAIE_v2", "Z"),
+        ("monsterbot", "PylonAIE_v4", "Z"),
+        ("monsterbot", "TorchesAIE_v4", "Z"),
+        # Random (2 games: 1 bot x 2 maps)
+        ("who", "PylonAIE_v4", "R"),
+        ("who", "IncorporealAIE_v4", "R"),
+    ],
 }
 
 
