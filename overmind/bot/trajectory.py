@@ -46,6 +46,7 @@ class TrajectoryRecorder:
     _prev_vec: Optional[list[float]] = None
     _prev_mask: Optional[list[int]] = None
     _prev_action: Optional[int] = None
+    _prev_drone_ratio: float = 0.5
     _active_skirmish: Optional[PendingSkirmish] = None
 
     def record_decision(
@@ -53,6 +54,7 @@ class TrajectoryRecorder:
         snap: MacroSnapshot,
         action: MacroAction,
         value_est: float = 0.0,
+        drone_ratio: float = 0.5,
     ) -> None:
         if not self.enabled:
             return
@@ -70,6 +72,7 @@ class TrajectoryRecorder:
                     "t": round(self._prev_snap.game_time, 1),
                     "s": self._prev_vec,
                     "a": int(self._prev_action),
+                    "dr": round(float(self._prev_drone_ratio), 4),
                     "mask": self._prev_mask,
                     "r": round(reward, 5),
                     "s_next": curr_vec,
@@ -81,6 +84,7 @@ class TrajectoryRecorder:
         self._prev_vec = curr_vec
         self._prev_mask = curr_mask
         self._prev_action = int(action)
+        self._prev_drone_ratio = float(drone_ratio)
 
     def update_skirmish(self, game_time: float, snap: CombatSnapshot) -> None:
         """Start or resolve a tracked fight with a calibrated trade-efficiency label."""

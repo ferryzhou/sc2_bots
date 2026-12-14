@@ -58,6 +58,7 @@ class OvermindBot(AresBot):
         self.combat_eval = CombatEvaluator(model_path=combat_path)
 
         self.current_action: MacroAction = MacroAction.DRONE_SAFE
+        self.current_drone_ratio: float = 0.65
         self._last_decision_time: float = -999.0
         self.recorder: Optional[TrajectoryRecorder] = None
 
@@ -83,16 +84,22 @@ class OvermindBot(AresBot):
         await super().on_step(iteration)
         self.intel.update(self)
 
-        # Sample high-level Offline-RL MacroAction every DECISION_INTERVAL_SEC
+        # Sample high-level Offline-RL (MacroAction, value, drone_ratio) every DECISION_INTERVAL_SEC
         if self.time - self._last_decision_time >= self.DECISION_INTERVAL_SEC:
             snap = self.intel.build_macro_snapshot(self)
-            action, value_est = self.macro_policy.select_action(snap)
+            action, value_est, drone_ratio = self.macro_policy.select_action(snap)
             self.current_action = action
+            self.current_drone_ratio = drone_ratio
             self._last_decision_time = float(self.time)
             if self.recorder is not None:
-                self.recorder.record_decision(snap, action, value_est=value_est)
+                self.recorder.record_decision(snap, action, value_est=value_est, drone_ratio=drone_ratio)
 
-        await self.macro.execute(self, self.current_action, iteration=iteration)
+        await self.macro.execute(
+            self,
+            self.current_action,
+            iteration=iteration,
+            drone_ratio=self.current_drone_ratio,
+        )
         combat_snap = self.combat.execute(self, self.current_action, self.intel, self.combat_eval)
         if self.recorder is not None:
             self.recorder.update_skirmish(float(self.time), combat_snap)

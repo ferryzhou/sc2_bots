@@ -184,7 +184,7 @@ def test_trajectory_roundtrip_and_twin_q_iql_convergence(tmp_path: Path):
         game_ids=gids,
         num_games=20,
     )
-    actor, v_net, metrics = train_iql(synth_ds, epochs=80, batch_size=32, hidden=32, seed=7)
+    actor, v_net, metrics = train_iql(synth_ds, epochs=80, batch_size=32, hidden=64, seed=7)
     assert metrics.best_epoch >= 1 and metrics.val_samples > 0
     model_path = tmp_path / "macro_policy.npz"
     save_macro_policy(model_path, actor, v_net, version="test_iql")
@@ -194,14 +194,15 @@ def test_trajectory_roundtrip_and_twin_q_iql_convergence(tmp_path: Path):
 
     hits = 0
     for i in range(100):
-        logits = policy.actor.forward(states[i])
+        logits = policy.actor.forward(states[i])[:NUM_MACRO_ACTIONS]
         if int(np.argmax(logits)) == int(optimal[i]):
             hits += 1
     assert hits >= 85, f"Expected Twin-Q IQL to learn optimal action, got {hits}/100"
 
     t0 = time.perf_counter()
     for _ in range(100):
-        policy.select_action(s2)
+        act, val, dr = policy.select_action(s2)
+        assert 0.0 <= dr <= 1.0
     avg_ms = (time.perf_counter() - t0) * 1000.0 / 100.0
     assert avg_ms < 2.0, f"Inference too slow: {avg_ms:.3f} ms"
 

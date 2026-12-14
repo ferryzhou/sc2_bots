@@ -422,12 +422,25 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
             curr = snaps[i]
             nxt = snaps[i + 1]
             # Action executed between snaps[i] and snaps[i+1] is recorded in bucket i+1
+            b_next = per_pid_births[pid][i + 1]
             act = _infer_action(
-                per_pid_births[pid][i + 1],
+                b_next,
                 per_pid_inits[pid][i + 1],
                 curr,
                 per_pid_remote_kills[pid][i + 1],
             )
+            drones_born = b_next.get("DRONE", 0)
+            army_larva = (
+                b_next.get("ZERGLING", 0) * 0.5
+                + b_next.get("ROACH", 0)
+                + b_next.get("HYDRALISK", 0)
+                + b_next.get("MUTALISK", 0)
+                + b_next.get("CORRUPTOR", 0)
+            )
+            if drones_born + army_larva > 0:
+                obs_dr = drones_born / (drones_born + army_larva)
+            else:
+                obs_dr = 0.0 if act == MacroAction.DEFEND_RUSH else (0.7 if act in (MacroAction.DRONE_GREED, MacroAction.DRONE_SAFE) else 0.2)
             mask = valid_action_mask(curr)
             if not mask[int(act)]:
                 act = MacroAction.DRONE_SAFE
@@ -437,6 +450,7 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                     "t": round(curr.game_time, 1),
                     "s": curr.to_vector().astype(float).tolist(),
                     "a": int(act),
+                    "dr": round(float(obs_dr), 4),
                     "mask": mask.astype(int).tolist(),
                     "r": round(r, 5),
                     "s_next": nxt.to_vector().astype(float).tolist(),

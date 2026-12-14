@@ -148,12 +148,18 @@ def _eval_split(
 
     exp_w = np.minimum(np.exp(np.clip(beta * diff, -10.0, 10.0)), max_weight)
     norm_w = exp_w / max(1e-6, float(np.mean(exp_w)))
-    logits, _ = actor.forward(ds.states)
+    raw_out, _ = actor.forward(ds.states)
+    logits = raw_out[:, :NUM_MACRO_ACTIONS]
     masks = ds.valid_masks.copy()
     masks[rows, ds.actions] = True  # logged action is always included in its own loss
     probs = _masked_softmax(logits, masks)
     log_p = np.log(np.clip(probs[rows, ds.actions], 1e-8, 1.0))
-    val_actor_loss = float(-np.mean(norm_w * log_p))
+    dr_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, NUM_MACRO_ACTIONS], -30.0, 30.0)))
+    dr_bce = -(
+        ds.drone_ratios * np.log(np.clip(dr_pred, 1e-7, 1.0))
+        + (1.0 - ds.drone_ratios) * np.log(np.clip(1.0 - dr_pred, 1e-7, 1.0))
+    )
+    val_actor_loss = float(-np.mean(norm_w * log_p) + 0.25 * np.mean(norm_w * dr_bce))
     return val_v_loss, val_actor_loss
 
 
@@ -172,7 +178,7 @@ def train_iql(
     seed: int = 42,
     init_weights: Path | None = None,
 ) -> tuple[TrainableMLP, TrainableMLP, IQLMetrics]:
-    """Train Twin-Q IQL with masked AWR and game-level validation early stopping."""
+    """Train Twin-Q IQL with masked AWR + continuous drone_ratio head and game-level early stopping."""
     if len(dataset.actions) == 0:
         raise ValueError("Cannot train IQL on an empty dataset.")
 
@@ -187,15 +193,16 @@ def train_iql(
     q2_target = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
     q1_target.copy_from(q1, polyak=1.0)
     q2_target.copy_from(q2, polyak=1.0)
-    actor = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS, rng, lr=lr)
+    # 12 discrete MacroAction logits + 1 continuous drone_ratio logit
+    actor = TrainableMLP(STATE_DIM, hidden, NUM_MACRO_ACTIONS + 1, rng, lr=lr)
 
     if init_weights is not None and Path(init_weights).is_file():
         data = np.load(init_weights, allow_pickle=False)
         for k in actor.params:
-            if f"actor_{k}" in data.files:
+            if f"actor_{k}" in data.files and data[f"actor_{k}"].shape == actor.params[k].shape:
                 actor.params[k] = data[f"actor_{k}"].astype(np.float32).copy()
         for k in v_net.params:
-            if f"value_{k}" in data.files:
+            if f"value_{k}" in data.files and data[f"value_{k}"].shape == v_net.params[k].shape:
                 v_net.params[k] = data[f"value_{k}"].astype(np.float32).copy()
 
     warmup_epochs = min(15, max(1, epochs // 3))
@@ -214,6 +221,7 @@ def train_iql(
             bs = len(idx)
             s = train_ds.states[idx]
             a = train_ds.actions[idx]
+            dr_target = train_ds.drone_ratios[idx]
             r = train_ds.rewards[idx]
             s_next = train_ds.next_states[idx]
             d = train_ds.dones[idx]
@@ -252,19 +260,28 @@ def train_iql(
             q2_target.copy_from(q2, polyak=0.05)
             last_q = float(0.5 * (np.mean(q1_err**2) + np.mean(q2_err**2)))
 
-            # 3. Masked Advantage-Weighted Actor update
+            # 3. Masked Advantage-Weighted Actor + continuous drone_ratio update
             adv = qt_sa - v_pred_1d
             exp_w = np.minimum(np.exp(np.clip(beta * adv, -10.0, 10.0)), max_weight)
-            logits, pi_cache = actor.forward(s)
+            raw_out, pi_cache = actor.forward(s)
+            logits = raw_out[:, :NUM_MACRO_ACTIONS]
             probs = _masked_softmax(logits, masks)
             log_p_a = np.log(np.clip(probs[rows, a], 1e-8, 1.0))
-            last_pi = float(-np.mean(exp_w * log_p_a))
 
+            dr_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, NUM_MACRO_ACTIONS], -30.0, 30.0)))
+            dr_bce = -(
+                dr_target * np.log(np.clip(dr_pred, 1e-7, 1.0))
+                + (1.0 - dr_target) * np.log(np.clip(1.0 - dr_pred, 1e-7, 1.0))
+            )
+            last_pi = float(-np.mean(exp_w * log_p_a) + 0.25 * np.mean(exp_w * dr_bce))
+
+            d_out = np.zeros_like(raw_out)
             d_logits = probs.copy()
             d_logits[rows, a] -= 1.0
             d_logits = np.where(masks, d_logits, 0.0)
-            d_logits *= (exp_w / bs)[:, None]
-            actor.backward_and_step(d_logits, pi_cache)
+            d_out[:, :NUM_MACRO_ACTIONS] = d_logits * (exp_w / bs)[:, None]
+            d_out[:, NUM_MACRO_ACTIONS] = 0.25 * (dr_pred - dr_target) * (exp_w / bs)
+            actor.backward_and_step(d_out, pi_cache)
 
         val_v, val_pi = _eval_split(val_ds, v_net, q1_target, q2_target, actor, expectile, beta, max_weight)
         score = val_pi + val_v

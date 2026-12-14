@@ -9,7 +9,8 @@
 ## 1. Goals & Non-Goals
 
 ### Goals
-1. **Build a competitive Zerg bot from scratch** (`overmind/`) that improves continuously from its own local and ladder games without manual threshold micromanagement.
+1. **Model-First Principle (Simple Executor, Smart Models)**: Keep the symbolic executor (`macro.py`, `combat.py`) strictly obedient to the learned policies — no hardcoded strategic overrides (`or workers >= X`) that fight `MacroAction` or `DEFEND_RUSH`. Push continuous macro decisions (such as `drone_ratio ∈ [0, 1]`) into the neural model.
+2. **Build a competitive Zerg bot from scratch** (`overmind/`) that improves continuously from its own local and ladder games without manual threshold micromanagement.
 2. **Keep runtime inference tiny and fast (`< 2 ms` CPU)** so it ships cleanly in an AI Arena zip with zero PyTorch / LightGBM / ONNX runtime dependencies.
 3. **Separate high-level strategic/tactical decisions from low-level symbolic execution**, creating a clean RL boundary from day one.
 4. **Prevent regressions and local optima** via statistical SPRT gating, Gate 1 invariant tests, and multi-persona / exploiter data diversity.

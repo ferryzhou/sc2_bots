@@ -9,7 +9,8 @@ from typing import Optional
 
 import numpy as np
 
-from overmind.bot.rl_schema import COMBAT_DIM, NUM_MACRO_ACTIONS, STATE_DIM
+from overmind.bot.policy import ACTION_DEFAULT_DRONE_RATIO
+from overmind.bot.rl_schema import COMBAT_DIM, NUM_MACRO_ACTIONS, STATE_DIM, MacroAction
 
 
 @dataclass
@@ -21,6 +22,7 @@ class OfflineMacroDataset:
     dones: np.ndarray        # (N,) float32
     valid_masks: Optional[np.ndarray] = None  # (N, NUM_MACRO_ACTIONS) bool
     game_ids: Optional[np.ndarray] = None     # (N,) int64
+    drone_ratios: Optional[np.ndarray] = None  # (N,) float32 in [0, 1]
     num_games: int = 0
 
     def __post_init__(self) -> None:
@@ -29,6 +31,11 @@ class OfflineMacroDataset:
             self.valid_masks = np.ones((n, NUM_MACRO_ACTIONS), dtype=bool)
         if self.game_ids is None:
             self.game_ids = np.arange(n, dtype=np.int64)
+        if self.drone_ratios is None:
+            self.drone_ratios = np.array(
+                [ACTION_DEFAULT_DRONE_RATIO[MacroAction(int(a))] for a in self.actions],
+                dtype=np.float32,
+            )
 
 
 @dataclass
@@ -71,6 +78,7 @@ def split_macro_by_game(
             dones=ds.dones[mask],
             valid_masks=ds.valid_masks[mask],
             game_ids=gids,
+            drone_ratios=ds.drone_ratios[mask],
             num_games=len(np.unique(gids)),
         )
 
@@ -109,7 +117,7 @@ def split_combat_by_game(
 
 def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
     """Load all macro transitions from `*.jsonl` files under `trajectory_dir`."""
-    states, actions, rewards, next_states, dones, masks, gids = [], [], [], [], [], [], []
+    states, actions, rewards, next_states, dones, masks, gids, drs = [], [], [], [], [], [], [], []
     num_games = 0
     for path in sorted(Path(trajectory_dir).glob("*.jsonl")):
         for line in path.read_text().splitlines():
@@ -123,8 +131,9 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
             gid = num_games
             num_games += 1
             for st in steps:
+                act_int = int(st["a"])
                 states.append(st["s"])
-                actions.append(int(st["a"]))
+                actions.append(act_int)
                 rewards.append(float(st["r"]))
                 next_states.append(st["s_next"])
                 dones.append(1.0 if st["done"] else 0.0)
@@ -133,6 +142,11 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
                     masks.append([bool(m) for m in raw_mask])
                 else:
                     masks.append([True] * NUM_MACRO_ACTIONS)
+                raw_dr = st.get("dr")
+                if raw_dr is not None:
+                    drs.append(float(raw_dr))
+                else:
+                    drs.append(ACTION_DEFAULT_DRONE_RATIO[MacroAction(act_int)])
                 gids.append(gid)
 
     if not states:
@@ -144,6 +158,7 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
             dones=np.zeros((0,), dtype=np.float32),
             valid_masks=np.zeros((0, NUM_MACRO_ACTIONS), dtype=bool),
             game_ids=np.zeros((0,), dtype=np.int64),
+            drone_ratios=np.zeros((0,), dtype=np.float32),
             num_games=0,
         )
 
@@ -155,6 +170,7 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
         dones=np.asarray(dones, dtype=np.float32),
         valid_masks=np.asarray(masks, dtype=bool),
         game_ids=np.asarray(gids, dtype=np.int64),
+        drone_ratios=np.asarray(drs, dtype=np.float32),
         num_games=num_games,
     )
 
