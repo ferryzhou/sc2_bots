@@ -6,14 +6,41 @@ from typing import Any
 
 from .intel import ZergIntel
 from .policy import CombatEvaluator
-from .rl_schema import CombatSnapshot, MacroAction, Posture, legacy_action_to_factorized
+from .rl_schema import CombatSnapshot, CombatTactic, MacroAction, Posture, legacy_action_to_factorized
+
+HIGH_VALUE_NAMES = frozenset({
+    "SIEGETANK",
+    "SIEGETANKSIEGED",
+    "MEDIVAC",
+    "BANSHEE",
+    "LIBERATOR",
+    "LIBERATORAG",
+    "WIDOWMINE",
+    "WIDOWMINEBURROWED",
+    "THOR",
+    "COLOSSUS",
+    "IMMORTAL",
+    "HIGHTEMPLAR",
+    "DISRUPTOR",
+    "VOIDRAY",
+    "TEMPEST",
+    "CARRIER",
+    "WARPPRISM",
+    "LURKERMP",
+    "LURKERMPBURROWED",
+    "INFESTOR",
+    "VIPER",
+})
 
 
 class ZergCombatExecutor:
-    """Controls army posture and unit micro using P(win_fight) from CombatEvaluator."""
+    """Controls army posture and unit micro using (P(win_fight), CombatTactic) from CombatEvaluator."""
 
     ENGAGE_THRESHOLD = 0.50
     RETREAT_THRESHOLD = 0.34
+
+    def __init__(self) -> None:
+        self.last_tactic: CombatTactic = CombatTactic.KITE_SKIRMISH
 
     def execute(
         self,
@@ -95,15 +122,18 @@ class ZergCombatExecutor:
 
         if home_threats.exists:
             combat_snap = intel.build_combat_snapshot(bot, army, home_threats)
-            focus = home_threats.closest_to(army.center)
+            _, tactic = evaluator.evaluate(combat_snap)
+            self.last_tactic = tactic
             for u in army:
-                self._micro_unit(u, focus, rally, engage=True, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
+                target = self._pick_target(u, home_threats, tactic)
+                self._micro_unit(u, target, rally, engage=True, tactic=tactic, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
             return combat_snap
 
-        # Local skirmish evaluation
+        # Local skirmish evaluation: learned (P(win_fight), CombatTactic)
         nearby_enemies = bot.enemy_units.closer_than(18.0, army.center)
         combat_snap = intel.build_combat_snapshot(bot, army, nearby_enemies)
-        win_prob = evaluator.predict_win_prob(combat_snap)
+        win_prob, tactic = evaluator.evaluate(combat_snap)
+        self.last_tactic = tactic
 
         attacking = (
             posture == Posture.ATTACK and combat_snap.own_value >= 800.0
@@ -118,8 +148,8 @@ class ZergCombatExecutor:
             if retreating:
                 u.move(rally)
             elif nearby_enemies.exists and (attacking or win_prob >= self.ENGAGE_THRESHOLD):
-                target = nearby_enemies.closest_to(u)
-                self._micro_unit(u, target, rally, engage=True, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
+                target = self._pick_target(u, nearby_enemies, tactic)
+                self._micro_unit(u, target, rally, engage=True, tactic=tactic, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
             elif attacking:
                 u.attack(enemy_target)
             else:
@@ -128,12 +158,25 @@ class ZergCombatExecutor:
 
         return combat_snap
 
+    def _pick_target(self, unit: Any, enemies: Any, tactic: CombatTactic) -> Any:
+        if tactic == CombatTactic.FOCUS_HIGH_VALUE:
+            hv = enemies.filter(
+                lambda e: getattr(e.type_id, "name", "") in HIGH_VALUE_NAMES
+                and (not getattr(e, "is_flying", False) or getattr(unit, "can_attack_air", False))
+            )
+            if hv.exists:
+                near_hv = hv.closer_than(12.0, unit)
+                if near_hv.exists:
+                    return near_hv.closest_to(unit)
+        return enemies.closest_to(unit)
+
     def _micro_unit(
         self,
         unit: Any,
         target: Any,
         retreat_pos: Any,
         engage: bool,
+        tactic: CombatTactic,
         AbilityId: Any,
         UnitTypeId: Any,
     ) -> None:
@@ -143,10 +186,15 @@ class ZergCombatExecutor:
         if unit.type_id == UnitTypeId.RAVAGER and unit.distance_to(target) <= 9.0:
             unit(AbilityId.EFFECT_CORROSIVEBILE, target.position)
         if unit.type_id in (UnitTypeId.ROACH, UnitTypeId.HYDRALISK, UnitTypeId.RAVAGER):
-            if unit.health_percentage < 0.25:
+            hp_retreat = 0.18 if tactic == CombatTactic.SURROUND_ALLIN else 0.25
+            if unit.health_percentage < hp_retreat:
                 unit.move(retreat_pos)
                 return
-            if unit.weapon_cooldown > 0 and unit.distance_to(target) < max(2.5, unit.ground_range - 0.5):
+            if (
+                tactic != CombatTactic.SURROUND_ALLIN
+                and unit.weapon_cooldown > 0
+                and unit.distance_to(target) < max(2.5, unit.ground_range - 0.5)
+            ):
                 unit.move(unit.position.towards(target.position, -1.8))
                 return
         unit.attack(target)

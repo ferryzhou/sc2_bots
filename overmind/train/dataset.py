@@ -60,11 +60,22 @@ class OfflineCombatDataset:
     features: np.ndarray  # (M, COMBAT_DIM) float32
     labels: np.ndarray    # (M,) float32 in [0.0, 1.0]
     game_ids: Optional[np.ndarray] = None  # (M,) int64
+    tactics: Optional[np.ndarray] = None   # (M,) int64 in [0, 2]
     num_games: int = 0
 
     def __post_init__(self) -> None:
+        from overmind.bot.rl_schema import heuristic_combat_tactic
+
         if self.game_ids is None:
             self.game_ids = np.arange(len(self.labels), dtype=np.int64)
+        if self.tactics is None:
+            self.tactics = np.array(
+                [
+                    int(heuristic_combat_tactic(float(f[2]), float(f[10]), float(f[12])))
+                    for f in self.features
+                ],
+                dtype=np.int64,
+            )
 
 
 def split_macro_by_game(
@@ -193,6 +204,7 @@ def split_combat_by_game(
             features=ds.features[mask],
             labels=ds.labels[mask],
             game_ids=gids,
+            tactics=ds.tactics[mask],
             num_games=len(np.unique(gids)),
         )
 
@@ -278,7 +290,9 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
 
 def load_combat_dataset(trajectory_dir: Path) -> OfflineCombatDataset:
     """Load all labeled skirmishes from `*.jsonl` files under `trajectory_dir`."""
-    xs, ys, gids = [], [], []
+    from overmind.bot.rl_schema import heuristic_combat_tactic
+
+    xs, ys, gids, tactics = [], [], [], []
     num_games = 0
     for path in sorted(Path(trajectory_dir).glob("*.jsonl")):
         for line in path.read_text().splitlines():
@@ -292,15 +306,21 @@ def load_combat_dataset(trajectory_dir: Path) -> OfflineCombatDataset:
             gid = num_games
             num_games += 1
             for sk in skirmishes:
-                xs.append(sk["x"])
+                x = sk["x"]
+                xs.append(x)
                 ys.append(float(sk["y"]))
                 gids.append(gid)
+                if "tactic" in sk:
+                    tactics.append(int(sk["tactic"]))
+                else:
+                    tactics.append(int(heuristic_combat_tactic(float(x[2]), float(x[10]), float(x[12]))))
 
     if not xs:
         return OfflineCombatDataset(
             features=np.zeros((0, COMBAT_DIM), dtype=np.float32),
             labels=np.zeros((0,), dtype=np.float32),
             game_ids=np.zeros((0,), dtype=np.int64),
+            tactics=np.zeros((0,), dtype=np.int64),
             num_games=0,
         )
 
@@ -308,5 +328,6 @@ def load_combat_dataset(trajectory_dir: Path) -> OfflineCombatDataset:
         features=np.asarray(xs, dtype=np.float32),
         labels=np.asarray(ys, dtype=np.float32),
         game_ids=np.asarray(gids, dtype=np.int64),
+        tactics=np.asarray(tactics, dtype=np.int64),
         num_games=num_games,
     )

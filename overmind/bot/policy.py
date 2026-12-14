@@ -19,16 +19,19 @@ from dataclasses import dataclass
 
 from .rl_schema import (
     COMBAT_DIM,
+    COMBAT_OUT_DIM,
     FACTORIZED_ACTOR_DIM,
     NUM_MACRO_ACTIONS,
     NUM_POSTURES,
     NUM_TECH_TARGETS,
     STATE_DIM,
     CombatSnapshot,
+    CombatTactic,
     MacroAction,
     MacroSnapshot,
     Posture,
     TechTarget,
+    heuristic_combat_tactic,
     legacy_action_to_factorized,
     mask_logits,
     valid_action_mask,
@@ -348,23 +351,32 @@ class CombatEvaluator:
         assert self.net.w1.shape[0] == COMBAT_DIM, "Combat dim mismatch"
         self.model_version = str(data["version"]) if "version" in data.files else model_path.stem
 
-    def predict_win_prob(self, snap: CombatSnapshot) -> float:
+    def evaluate(self, snap: CombatSnapshot) -> tuple[float, CombatTactic]:
+        """Return (P(win_fight), CombatTactic) from 4-output MLP (or 1-output/heuristic fallback)."""
         vec = snap.to_vector()
         if self.net is not None:
-            logit = float(self.net.forward(vec)[0])
-            return _sigmoid(logit)
+            raw = self.net.forward(vec)
+            win_prob = _sigmoid(float(raw[0]))
+            if len(raw) >= COMBAT_OUT_DIM:
+                tactic = CombatTactic(int(np.argmax(raw[1:COMBAT_OUT_DIM])))
+            else:
+                tactic = heuristic_combat_tactic(float(vec[2]), float(vec[10]), float(vec[12]))
+            return win_prob, tactic
 
         # Calibrated logistic fallback when untrained
+        tactic = heuristic_combat_tactic(float(vec[2]), float(vec[10]), float(vec[12]))
         if snap.enemy_value <= 1.0:
-            return 0.99
+            return 0.99, tactic
         if snap.own_value <= 1.0:
-            return 0.01
+            return 0.01, tactic
         ratio_log = math.log((snap.own_value + 100.0) / (snap.enemy_value + 100.0))
         hp_term = 1.2 * (snap.own_hp_frac - snap.enemy_hp_frac)
         creep_term = 0.25 if snap.on_creep else 0.0
-        # Penalize engaging air armies without anti-air
         aa_penalty = 0.0
         if snap.enemy_air_ratio > 0.25 and snap.own_anti_air_ratio < snap.enemy_air_ratio * 0.6:
             aa_penalty = -1.5 * (snap.enemy_air_ratio - snap.own_anti_air_ratio)
         logit = 2.4 * ratio_log + hp_term + creep_term + aa_penalty
-        return _sigmoid(logit)
+        return _sigmoid(logit), tactic
+
+    def predict_win_prob(self, snap: CombatSnapshot) -> float:
+        return self.evaluate(snap)[0]

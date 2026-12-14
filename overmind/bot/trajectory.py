@@ -30,6 +30,7 @@ class PendingSkirmish:
     combat_vec: list[float]
     own_value_start: float
     enemy_value_start: float
+    tactic: int = 0
 
 
 @dataclass
@@ -109,8 +110,8 @@ class TrajectoryRecorder:
         self._prev_action = int(joint_a)
         self._prev_drone_ratio = float(drone_ratio)
 
-    def update_skirmish(self, game_time: float, snap: CombatSnapshot) -> None:
-        """Start or resolve a tracked fight with a calibrated trade-efficiency label."""
+    def update_skirmish(self, game_time: float, snap: CombatSnapshot, tactic: int = 0) -> None:
+        """Start or resolve a tracked fight with a calibrated trade-efficiency label + tactic."""
         if not self.enabled:
             return
         in_fight = snap.own_value >= 300.0 and snap.enemy_value >= 300.0
@@ -120,6 +121,7 @@ class TrajectoryRecorder:
                 combat_vec=snap.to_vector().astype(float).tolist(),
                 own_value_start=snap.own_value,
                 enemy_value_start=snap.enemy_value,
+                tactic=int(tactic),
             )
             return
 
@@ -137,6 +139,7 @@ class TrajectoryRecorder:
                             "t": round(self._active_skirmish.start_time, 1),
                             "x": self._active_skirmish.combat_vec,
                             "y": trade_eff,
+                            "tactic": int(self._active_skirmish.tactic),
                             "own_lost": round(own_lost, 1),
                             "enemy_lost": round(enemy_lost, 1),
                         }
