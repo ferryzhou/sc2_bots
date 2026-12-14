@@ -25,13 +25,23 @@ _ANALYSIS_DIR = str(Path(__file__).resolve().parent)
 if _ANALYSIS_DIR not in sys.path:
     sys.path.insert(0, _ANALYSIS_DIR)
 
-from replay_features import CONTEXT_KEYS, FEATURE_KEYS, FLAG_KEYS, extract_pair_at, extract_player_snapshot, load_replay_events
+from replay_features import (
+    ACTION_FEATURE_KEYS,
+    CONTEXT_KEYS,
+    FEATURE_KEYS,
+    FLAG_KEYS,
+    extract_pair_at,
+    extract_player_snapshot,
+    load_replay_events,
+)
 from loss_analysis import TH_NAMES, WORKERS, alive_army, deaths_in, mmss
 
 WEIGHTS_PATH = Path(__file__).resolve().parent / "win_prob_weights.json"
 GBDT_PATH = Path(__file__).resolve().parent / "win_prob_gbdt.joblib"
+ACTION_GBDT_PATH = Path(__file__).resolve().parent / "win_prob_actions_gbdt.joblib"
 _CACHED_WEIGHTS: dict[str, Any] | None = None
 _CACHED_GBDT: Any = "__UNLOADED__"
+_CACHED_ACTION_GBDT: Any = "__UNLOADED__"
 
 # Exact mutually-exclusive mapping of every feature in FEATURE_KEYS -> causal SC2 pillar.
 FEATURE_PILLARS: dict[str, str] = {
@@ -300,7 +310,7 @@ def analyze_engagement_window(
 
 
 def explain_game_reasons(
-    path: str | Path, our_pid: int = 1, step: int = 60
+    path: str | Path, our_pid: int = 1, step: int = 60, include_actions: bool = False
 ) -> dict[str, Any] | None:
     """Universal causal win/loss reason decomposer (race-, bot-, and outcome-agnostic).
 
@@ -308,7 +318,7 @@ def explain_game_reasons(
     additive SC2 pillar contributions, separating root causes from downstream
     symptoms and surfacing hidden mistakes even in wins.
     """
-    parsed = load_replay_events(path)
+    parsed = load_replay_events(path, include_actions=include_actions)
     if parsed is None:
         return None
     length = parsed["length"]
@@ -329,7 +339,14 @@ def explain_game_reasons(
     for t in sample_times:
         pair = extract_pair_at(parsed, t)
         z, pz, fz = decompose_log_odds(pair["diff"], our_pid=our_pid, weights=w)
-        p = predict_win_prob(pair["diff"], our_pid=our_pid, weights=w, context=pair["context"])
+        p = predict_win_prob(
+            pair["diff"],
+            our_pid=our_pid,
+            weights=w,
+            context=pair["context"],
+            action_diff=pair["action_diff"],
+            use_actions=include_actions,
+        )
         dp = p - prev_p
         dpz = {k: pz[k] - prev_pz[k] for k in CAUSAL_PILLARS}
         flags = pair["f1"] if our_pid == 1 else pair["f2"]
@@ -381,7 +398,14 @@ def explain_game_reasons(
     pre75 = max(120, min(int(length * 0.75), length - 60))
     p75_pair = extract_pair_at(parsed, pre75)
     p75_z, p75_pz, p75_fz = decompose_log_odds(p75_pair["diff"], our_pid=our_pid, weights=w)
-    p75_prob = predict_win_prob(p75_pair["diff"], our_pid=our_pid, weights=w, context=p75_pair["context"])
+    p75_prob = predict_win_prob(
+        p75_pair["diff"],
+        our_pid=our_pid,
+        weights=w,
+        context=p75_pair["context"],
+        action_diff=p75_pair["action_diff"],
+        use_actions=include_actions,
+    )
     own_s = p75_pair["p1"] if our_pid == 1 else p75_pair["p2"]
     en_s = p75_pair["p2"] if our_pid == 1 else p75_pair["p1"]
     p75_flags = [k for k in FLAG_KEYS if (p75_pair["f1"] if our_pid == 1 else p75_pair["f2"]).get(k)]
@@ -575,14 +599,40 @@ def load_gbdt(path: Path = GBDT_PATH) -> dict[str, Any] | None:
     return bundle
 
 
+def load_action_gbdt(path: Path = ACTION_GBDT_PATH) -> dict[str, Any] | None:
+    global _CACHED_ACTION_GBDT
+    if _CACHED_ACTION_GBDT != "__UNLOADED__" and path == ACTION_GBDT_PATH:
+        return _CACHED_ACTION_GBDT
+    if not path.is_file():
+        if path == ACTION_GBDT_PATH:
+            _CACHED_ACTION_GBDT = None
+        return None
+    try:
+        import joblib
+
+        bundle = joblib.load(path)
+    except Exception:
+        bundle = None
+    if path == ACTION_GBDT_PATH:
+        _CACHED_ACTION_GBDT = bundle
+    return bundle
+
+
 def predict_win_prob(
     pair_diff: dict[str, float],
     our_pid: int = 1,
     weights: dict[str, Any] | None = None,
     context: dict[str, float] | None = None,
     gbdt_bundle: dict[str, Any] | None = None,
+    action_diff: dict[str, float] | None = None,
+    use_actions: bool = False,
 ) -> float:
-    """Return P(our_pid wins) in [0, 1] using exact-antisymmetric Logistic+GBDT ensemble."""
+    """Return P(our_pid wins) in [0, 1] using exact-antisymmetric Logistic+GBDT ensemble.
+
+    When `use_actions=True` and `action_diff` has non-zero action features (both
+    players recorded `load_level=4` action streams), automatically uses the
+    action-aware Human Pro GBDT bundle (`win_prob_actions_gbdt.joblib`) if present.
+    """
     w = weights or load_weights()
     sign = 1.0 if our_pid == 1 else -1.0
 
@@ -596,19 +646,26 @@ def predict_win_prob(
         z = max(-20.0, min(20.0, z))
         p_log = 1.0 / (1.0 + math.exp(-z))
 
-    gb = gbdt_bundle if gbdt_bundle is not None else load_gbdt()
+    has_act = bool(use_actions and action_diff and any(abs(v) > 1e-12 for v in action_diff.values()))
+    gb = gbdt_bundle
+    if gb is None:
+        gb = load_action_gbdt() if has_act else None
+        if gb is None:
+            gb = load_gbdt()
+
     if gb is not None and context is not None:
         try:
             import numpy as np
 
             feats = gb["features"]
             ctxs = gb["context_keys"]
+            merged = pair_diff if not has_act else {**pair_diff, **(action_diff or {})}
             x_pos = np.array(
-                [[float(pair_diff.get(k, 0.0)) * sign for k in feats] + [float(context.get(c, 0.0)) for c in ctxs]],
+                [[float(merged.get(k, 0.0)) * sign for k in feats] + [float(context.get(c, 0.0)) for c in ctxs]],
                 dtype=float,
             )
             x_neg = np.array(
-                [[-float(pair_diff.get(k, 0.0)) * sign for k in feats] + [float(context.get(c, 0.0)) for c in ctxs]],
+                [[-float(merged.get(k, 0.0)) * sign for k in feats] + [float(context.get(c, 0.0)) for c in ctxs]],
                 dtype=float,
             )
             model = gb["model"]
@@ -622,10 +679,10 @@ def predict_win_prob(
 
 
 def analyze_replay_trajectory(
-    path: str | Path, our_pid: int = 1, step: int = 60
+    path: str | Path, our_pid: int = 1, step: int = 60, include_actions: bool = False
 ) -> dict[str, Any] | None:
-    """Compute minute-by-minute win probability, turning points, and v3 flags (works on wins & losses)."""
-    parsed = load_replay_events(path)
+    """Compute minute-by-minute win probability, turning points, and v5 flags (works on wins & losses)."""
+    parsed = load_replay_events(path, include_actions=include_actions)
     if parsed is None:
         return None
     length = parsed["length"]
@@ -641,7 +698,14 @@ def analyze_replay_trajectory(
         sample_times.append(length)
     for t in sample_times:
         pair = extract_pair_at(parsed, t)
-        p = predict_win_prob(pair["diff"], our_pid=our_pid, weights=w, context=pair["context"])
+        p = predict_win_prob(
+            pair["diff"],
+            our_pid=our_pid,
+            weights=w,
+            context=pair["context"],
+            action_diff=pair["action_diff"],
+            use_actions=include_actions,
+        )
         flags = pair["f1"] if our_pid == 1 else pair["f2"]
         active_flags = [k for k in FLAG_KEYS if flags.get(k)]
         dp = p - prev_p
@@ -659,7 +723,14 @@ def analyze_replay_trajectory(
 
     pre75 = max(120, min(int(length * 0.75), length - 60))
     p75_pair = extract_pair_at(parsed, pre75)
-    p75_prob = predict_win_prob(p75_pair["diff"], our_pid=our_pid, weights=w, context=p75_pair["context"])
+    p75_prob = predict_win_prob(
+        p75_pair["diff"],
+        our_pid=our_pid,
+        weights=w,
+        context=p75_pair["context"],
+        action_diff=p75_pair["action_diff"],
+        use_actions=include_actions,
+    )
     p75_flags = [k for k in FLAG_KEYS if (p75_pair["f1"] if our_pid == 1 else p75_pair["f2"]).get(k)]
     own_snap = p75_pair["p1"] if our_pid == 1 else p75_pair["p2"]
 
@@ -687,10 +758,14 @@ def analyze_replay_trajectory(
     }
 
 
-def _train_worker(args: tuple[str, dict[str, dict]]) -> list[tuple[list[float], list[float], int]] | None:
-    path_str, aa_meta = args
-    parsed = load_replay_events(path_str)
+def _train_worker(
+    args: tuple[str, dict[str, dict], bool]
+) -> list[tuple[list[float], list[float], int]] | None:
+    path_str, aa_meta, with_actions = args
+    parsed = load_replay_events(path_str, include_actions=with_actions)
     if parsed is None:
+        return None
+    if with_actions and not parsed.get("has_actions"):
         return None
     # Skip built-in Blizzard computer A.I. practice games
     if any(parsed["players"][pid]["name"].startswith("A.I.") for pid in (1, 2)):
@@ -714,10 +789,14 @@ def _train_worker(args: tuple[str, dict[str, dict]]) -> list[tuple[list[float], 
     rows = []
     for c in cutoffs:
         pair = extract_pair_at(parsed, c)
+        if with_actions and not any(abs(v) > 1e-12 for v in pair["action_diff"].values()):
+            continue
         x = [float(pair["diff"][k]) for k in FEATURE_KEYS]
+        if with_actions:
+            x = x + [float(pair["action_diff"][k]) for k in ACTION_FEATURE_KEYS]
         ctx = [float(pair["context"][k]) for k in CONTEXT_KEYS]
         rows.append((x, ctx, y))
-    return rows
+    return rows or None
 
 
 def train_and_save(
@@ -725,6 +804,7 @@ def train_and_save(
     out_path: Path = WEIGHTS_PATH,
     gbdt_path: Path = GBDT_PATH,
     workers: int = 6,
+    with_actions: bool = False,
 ) -> None:
     import joblib
     import numpy as np
@@ -733,14 +813,14 @@ def train_and_save(
     from sklearn.metrics import roc_auc_score
 
     aa_meta: dict[str, dict] = {}
-    tasks: list[tuple[str, dict[str, dict]]] = []
+    tasks: list[tuple[str, dict[str, dict], bool]] = []
     for d in pool_dirs:
         mf = d / "aa_meta.json"
         if mf.is_file():
             aa_meta.update(json.loads(mf.read_text()))
     for d in pool_dirs:
         for rp in sorted(d.glob("*.SC2Replay")):
-            tasks.append((str(rp), aa_meta))
+            tasks.append((str(rp), aa_meta, with_actions))
 
     X_list: list[list[float]] = []
     X_gb_list: list[list[float]] = []
@@ -763,14 +843,7 @@ def train_and_save(
     X = np.array(X_list, dtype=float)
     X_gb = np.array(X_gb_list, dtype=float)
     y = np.array(y_list, dtype=int)
-    scales = np.std(X, axis=0)
-    scales = np.where(scales < 1e-9, 1.0, scales)
-    X_scaled = X / scales
-
-    clf = LogisticRegression(C=0.03, fit_intercept=False, max_iter=1000)
-    clf.fit(X_scaled, y)
-    p_log = clf.predict_proba(X_scaled)[:, 1]
-    log_auc = float(roc_auc_score(y, p_log))
+    active_feats = FEATURE_KEYS + (ACTION_FEATURE_KEYS if with_actions else [])
 
     gb = HistGradientBoostingClassifier(
         max_depth=3,
@@ -783,6 +856,28 @@ def train_and_save(
     gb.fit(X_gb, y)
     p_gb = gb.predict_proba(X_gb)[:, 1]
     gb_auc = float(roc_auc_score(y, p_gb))
+
+    if with_actions:
+        target_gb = ACTION_GBDT_PATH if gbdt_path == GBDT_PATH else gbdt_path
+        joblib.dump(
+            {"version": "v5-actions", "features": active_feats, "context_keys": CONTEXT_KEYS, "model": gb},
+            target_gb,
+            compress=3,
+        )
+        print(
+            f"Trained action-aware GBDT on {used_replays} clean replays ({len(X_list)//2} snapshots): "
+            f"GBDT AUC={gb_auc:.3f}\n  saved {target_gb} ({target_gb.stat().st_size // 1024} KB)"
+        )
+        return
+
+    scales = np.std(X, axis=0)
+    scales = np.where(scales < 1e-9, 1.0, scales)
+    X_scaled = X / scales
+
+    clf = LogisticRegression(C=0.03, fit_intercept=False, max_iter=1000)
+    clf.fit(X_scaled, y)
+    p_log = clf.predict_proba(X_scaled)[:, 1]
+    log_auc = float(roc_auc_score(y, p_log))
     ens_auc = float(roc_auc_score(y, 0.30 * p_log + 0.70 * p_gb))
 
     payload = {
@@ -814,6 +909,7 @@ def main() -> None:
     p.add_argument("--train", action="store_true", help="Train and save win_prob_weights.json")
     p.add_argument("--pool", action="append", default=[], help="Replay dir (or label:dir)")
     p.add_argument("--workers", type=int, default=6)
+    p.add_argument("--with-actions", action="store_true", help="Enable load_level=4 APM/EPM/camera action features")
     p.add_argument("--replay", type=str, default=None, help="Score a single replay")
     p.add_argument("--explain", type=str, default=None, help="Print full causal win/loss explanation for a replay")
     p.add_argument("--pid", type=int, default=1)
@@ -821,14 +917,14 @@ def main() -> None:
 
     if args.train:
         dirs = [Path(s.split(":", 1)[1] if ":" in s else s).expanduser() for s in args.pool]
-        train_and_save(dirs, workers=args.workers)
+        train_and_save(dirs, workers=args.workers, with_actions=args.with_actions)
     elif args.explain:
-        exp = explain_game_reasons(args.explain, our_pid=args.pid)
+        exp = explain_game_reasons(args.explain, our_pid=args.pid, include_actions=args.with_actions)
         if not exp:
             sys.exit("Could not parse replay.")
         print(format_causal_report(exp))
     elif args.replay:
-        res = analyze_replay_trajectory(args.replay, our_pid=args.pid)
+        res = analyze_replay_trajectory(args.replay, our_pid=args.pid, include_actions=args.with_actions)
         if not res:
             sys.exit("Could not parse replay.")
         print(f"Replay: {res['filename']} (pid={res['our_pid']}, len={res['length']}s)")
