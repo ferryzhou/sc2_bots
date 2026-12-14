@@ -104,6 +104,71 @@ def split_macro_by_game(
     return _slice(is_tr), _slice(is_val)
 
 
+def mix_rehearsal(
+    live_ds: OfflineMacroDataset,
+    boot_ds: OfflineMacroDataset,
+    rehearsal_frac: float = 0.35,
+    seed: int = 42,
+) -> OfflineMacroDataset:
+    """Mix a game-level stratified subset of bootstrap GM games into live_ds to prevent forgetting.
+
+    Prioritizes GM games that contain rarer air/tech transitions (SPIRE, ROACH_HYDRA, DEFEND)
+    while keeping all game_ids strictly disjoint.
+    """
+    if rehearsal_frac <= 0.0 or boot_ds.num_games == 0 or len(live_ds.actions) == 0:
+        return live_ds
+
+    target_steps = max(1, int(round(len(live_ds.actions) * rehearsal_frac)))
+    rng = np.random.default_rng(seed)
+    boot_gids = np.unique(boot_ds.game_ids)
+
+    # Score each GM game by presence of rarer TechTargets (SPIRE/ROACH_HYDRA) & DEFEND posture
+    priority_gids: list[int] = []
+    other_gids: list[int] = []
+    for gid in boot_gids:
+        m = boot_ds.game_ids == gid
+        has_rare = (
+            np.any(boot_ds.techs[m] == int(TechTarget.SPIRE))
+            or np.any(boot_ds.techs[m] == int(TechTarget.ROACH_HYDRA))
+            or np.any(boot_ds.postures[m] == int(Posture.DEFEND))
+        )
+        (priority_gids if has_rare else other_gids).append(int(gid))
+
+    rng.shuffle(priority_gids)
+    rng.shuffle(other_gids)
+    ordered = priority_gids + other_gids
+
+    chosen_gids: list[int] = []
+    acc_steps = 0
+    for gid in ordered:
+        if acc_steps >= target_steps and chosen_gids:
+            break
+        chosen_gids.append(gid)
+        acc_steps += int(np.sum(boot_ds.game_ids == gid))
+
+    chosen_set = set(chosen_gids)
+    b_mask = np.array([int(g) in chosen_set for g in boot_ds.game_ids], dtype=bool)
+    gid_offset = int(np.max(live_ds.game_ids)) + 1 if len(live_ds.game_ids) > 0 else 0
+    # Remap selected bootstrap game_ids to contiguous disjoint IDs
+    remap = {g: gid_offset + i for i, g in enumerate(sorted(chosen_set))}
+    b_gids = np.array([remap[int(g)] for g in boot_ds.game_ids[b_mask]], dtype=np.int64)
+
+    all_gids = np.concatenate([live_ds.game_ids, b_gids])
+    return OfflineMacroDataset(
+        states=np.concatenate([live_ds.states, boot_ds.states[b_mask]], axis=0),
+        actions=np.concatenate([live_ds.actions, boot_ds.actions[b_mask]], axis=0),
+        rewards=np.concatenate([live_ds.rewards, boot_ds.rewards[b_mask]], axis=0),
+        next_states=np.concatenate([live_ds.next_states, boot_ds.next_states[b_mask]], axis=0),
+        dones=np.concatenate([live_ds.dones, boot_ds.dones[b_mask]], axis=0),
+        valid_masks=np.concatenate([live_ds.valid_masks, boot_ds.valid_masks[b_mask]], axis=0),
+        game_ids=all_gids,
+        drone_ratios=np.concatenate([live_ds.drone_ratios, boot_ds.drone_ratios[b_mask]], axis=0),
+        postures=np.concatenate([live_ds.postures, boot_ds.postures[b_mask]], axis=0),
+        techs=np.concatenate([live_ds.techs, boot_ds.techs[b_mask]], axis=0),
+        num_games=len(np.unique(all_gids)),
+    )
+
+
 def split_combat_by_game(
     ds: OfflineCombatDataset,
     val_frac: float = 0.2,

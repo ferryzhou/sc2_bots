@@ -57,6 +57,13 @@ class TrainableMLP:
         self._m = {k: np.zeros_like(v) for k, v in self.params.items()}
         self._v = {k: np.zeros_like(v) for k, v in self.params.items()}
         self._t = 0
+        self._anchor: dict[str, np.ndarray] | None = None
+        self._anchor_lambda: float = 0.0
+
+    def set_anchor(self, anchor_params: dict[str, np.ndarray], anchor_lambda: float) -> None:
+        """Enable L2-SP regularization toward pretrained starting weights."""
+        self._anchor = {k: v.copy() for k, v in anchor_params.items()}
+        self._anchor_lambda = float(anchor_lambda)
 
     def forward(self, x: np.ndarray) -> tuple[np.ndarray, tuple[np.ndarray, ...]]:
         z1 = x @ self.params["w1"] + self.params["b1"]
@@ -81,6 +88,10 @@ class TrainableMLP:
         dz1 = dh1 * (z1 > 0.0)
         grads["w1"] = x.T @ dz1 + self.weight_decay * self.params["w1"]
         grads["b1"] = np.sum(dz1, axis=0)
+
+        if self._anchor is not None and self._anchor_lambda > 0.0:
+            for k in grads:
+                grads[k] = grads[k] + self._anchor_lambda * (self.params[k] - self._anchor[k])
 
         self._t += 1
         b1, b2, eps = 0.9, 0.999, 1e-8
@@ -189,6 +200,7 @@ def train_iql(
     patience: int = 15,
     seed: int = 42,
     init_weights: Path | None = None,
+    anchor_lambda: float = 0.0,
 ) -> tuple[TrainableMLP, TrainableMLP, IQLMetrics]:
     """Train Twin-Q IQL with 3-head factorized actor (Posture + TechTarget + drone_ratio)."""
     if len(dataset.actions) == 0:
@@ -216,6 +228,9 @@ def train_iql(
         for k in v_net.params:
             if f"value_{k}" in data.files and data[f"value_{k}"].shape == v_net.params[k].shape:
                 v_net.params[k] = data[f"value_{k}"].astype(np.float32).copy()
+        if anchor_lambda > 0.0:
+            actor.set_anchor(actor.clone_params(), anchor_lambda)
+            v_net.set_anchor(v_net.clone_params(), anchor_lambda)
 
     warmup_epochs = min(15, max(1, epochs // 3))
     best_score = float("inf")

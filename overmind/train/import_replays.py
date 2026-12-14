@@ -497,16 +497,35 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
 
         steps: list[dict] = []
         last_tech = opening_tech
+        num_buckets = len(per_pid_inits[pid])
         for i in range(len(snaps) - 1):
             curr = snaps[i]
             nxt = snaps[i + 1]
             # Action executed between snaps[i] and snaps[i+1] is recorded in bucket i+1
             b_next = per_pid_births[pid][i + 1]
-            posture, tech = _infer_factorized_decision(
+            # Aggregate tech structure starts & unit births over the next 60s (6 buckets)
+            # so the model learns to *initiate* tech transitions (e.g. Lair -> Hydra/Spire vs air)
+            # rather than only copying structures that already exist.
+            la_inits: dict[str, int] = {}
+            la_births: dict[str, int] = {}
+            for k in range(i + 1, min(num_buckets, i + 7)):
+                for uname, cnt in per_pid_inits[pid][k].items():
+                    la_inits[uname] = la_inits.get(uname, 0) + cnt
+                for uname, cnt in per_pid_births[pid][k].items():
+                    la_births[uname] = la_births.get(uname, 0) + cnt
+
+            posture, _ = _infer_factorized_decision(
                 b_next,
                 per_pid_inits[pid][i + 1],
                 curr,
                 per_pid_remote_kills[pid][i + 1],
+                fallback_tech=opening_tech,
+            )
+            _, tech = _infer_factorized_decision(
+                la_births,
+                la_inits,
+                curr,
+                False,
                 fallback_tech=opening_tech,
             )
             last_tech = tech
