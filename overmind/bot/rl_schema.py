@@ -58,8 +58,26 @@ class TechTarget(IntEnum):
 NUM_POSTURES = len(Posture)
 NUM_TECH_TARGETS = len(TechTarget)
 NUM_JOINT_ACTIONS = NUM_POSTURES * NUM_TECH_TARGETS
-# Actor outputs: 3 posture logits + 5 tech_target logits + 1 continuous drone_ratio logit
-FACTORIZED_ACTOR_DIM = NUM_POSTURES + NUM_TECH_TARGETS + 1
+# Actor outputs: 3 posture + 5 tech_target + 3 continuous (drone_ratio, target_bases, target_gas)
+FACTORIZED_ACTOR_DIM = NUM_POSTURES + NUM_TECH_TARGETS + 3
+MAX_TARGET_BASES = 6
+MAX_TARGET_GAS = 6
+
+
+def encode_target_bases(bases: int) -> float:
+    return max(0.0, min(1.0, (float(bases) - 1.0) / float(MAX_TARGET_BASES - 1)))
+
+
+def decode_target_bases(norm_val: float) -> int:
+    return max(1, min(MAX_TARGET_BASES, int(round(1.0 + float(norm_val) * (MAX_TARGET_BASES - 1)))))
+
+
+def encode_target_gas(extractors: int) -> float:
+    return max(0.0, min(1.0, float(extractors) / float(MAX_TARGET_GAS)))
+
+
+def decode_target_gas(norm_val: float) -> int:
+    return max(0, min(MAX_TARGET_GAS, int(round(float(norm_val) * MAX_TARGET_GAS))))
 
 
 def factorized_to_joint(posture: int, tech_target: int) -> int:

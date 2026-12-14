@@ -35,17 +35,21 @@ class ZergMacroExecutor:
         if isinstance(decision, MacroAction):
             posture, tech_target = legacy_action_to_factorized(decision)
             dr = 0.5 if drone_ratio is None else float(drone_ratio)
+            target_bases = min(6, max(2, bot.workers.amount // 16 + 1))
+            target_gas = min(5, max(0, (bot.workers.amount - 14) // 12))
         else:
             posture = decision.posture
             tech_target = decision.tech_target
             dr = float(decision.drone_ratio if drone_ratio is None else drone_ratio)
+            target_bases = decision.target_bases
+            target_gas = decision.target_gas
 
         # 1. Mechanical invariants: mining, injects, supply headroom
         await self._manage_workers(bot, iteration)
         self._inject_and_creep(bot, AbilityId, BuffId, UnitTypeId)
         self._ensure_overlords(bot, UnitTypeId)
         # 2. Model-directed strategy execution
-        await self._ensure_base_infrastructure(bot, posture, UnitTypeId)
+        await self._ensure_base_infrastructure(bot, posture, target_bases, target_gas, UnitTypeId)
         self._train_queens(bot, posture, UnitTypeId)
         await self._execute_tech_and_upgrades(bot, posture, tech_target, UnitTypeId)
         self._morph_ravagers_and_banes(bot, AbilityId, UnitTypeId)
@@ -148,7 +152,7 @@ class ZergMacroExecutor:
                 bot.larva.first.train(UnitTypeId.OVERLORD)
 
     async def _ensure_base_infrastructure(
-        self, bot: Any, posture: Posture, UnitTypeId: Any
+        self, bot: Any, posture: Posture, target_bases: int, target_gas: int, UnitTypeId: Any
     ) -> None:
         # Always ensure Spawning Pool by 17 supply
         if (
@@ -161,14 +165,8 @@ class ZergMacroExecutor:
             await bot.build(UnitTypeId.SPAWNINGPOOL, near=pos)
             return
 
-        # Expansion policy directed by Posture
-        if posture == Posture.DEFEND:
-            desired_bases = bot.townhalls.amount
-        elif posture == Posture.MACRO_EXPAND:
-            desired_bases = min(6, max(2, bot.workers.amount // 16 + 1))
-        else:
-            desired_bases = min(5, max(2, bot.workers.amount // 18 + 1))
-
+        # Model-directed expansion count (zero hardcoded worker-count formula)
+        desired_bases = bot.townhalls.amount if posture == Posture.DEFEND else max(1, min(6, int(target_bases)))
         total_hatches = bot.townhalls.amount + bot.already_pending(UnitTypeId.HATCHERY)
         if total_hatches < desired_bases and bot.can_afford(UnitTypeId.HATCHERY):
             await bot.expand_now()
@@ -186,21 +184,10 @@ class ZergMacroExecutor:
             await bot.build(UnitTypeId.HATCHERY, near=pos)
             return
 
-        # Extractors: never starve minerals by over-taking gas early
-        if bot.workers.amount < 28:
-            desired_gas = 1
-        elif bot.workers.amount < 40:
-            desired_gas = 2
-        elif bot.workers.amount < 52:
-            desired_gas = 3
-        else:
-            desired_gas = min(bot.townhalls.amount * 2, 5)
-        if bot.vespene >= 450:
-            desired_gas = min(desired_gas, bot.gas_buildings.amount)
-
+        # Model-directed extractor count (zero hardcoded <28/<40/<52 gas table)
+        desired_gas = min(bot.townhalls.amount * 2, max(0, min(6, int(target_gas))))
         if (
-            bot.structures(UnitTypeId.SPAWNINGPOOL).exists
-            and bot.workers.amount >= 18
+            bot.workers.exists
             and bot.gas_buildings.amount + bot.already_pending(UnitTypeId.EXTRACTOR) < desired_gas
             and bot.can_afford(UnitTypeId.EXTRACTOR)
         ):
@@ -209,9 +196,8 @@ class ZergMacroExecutor:
                 for geyser in geysers:
                     if not bot.gas_buildings.closer_than(1.0, geyser).exists:
                         drone = bot.workers.closest_to(geyser)
-                        if drone:
-                            drone.build_gas(geyser)
-                            return
+                        drone.build_gas(geyser)
+                        return
 
         # Static defense when defending rush
         if (
