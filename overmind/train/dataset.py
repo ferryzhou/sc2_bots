@@ -319,7 +319,7 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
                     umixes.append([float(v) for v in raw_umix])
                 else:
                     umixes.append(list(tech_target_to_unit_mix(TechTarget(t_int))))
-                sws.append(traj_w)
+                sws.append(float(st["step_w"]) if "step_w" in st else traj_w)
                 gids.append(gid)
 
     if not states:
