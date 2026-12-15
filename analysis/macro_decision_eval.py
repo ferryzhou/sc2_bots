@@ -1,26 +1,15 @@
-"""Macro Decision Q(s, a) Study on online SC2 replays.
+"""Propensity-Adjusted (Doubly Robust) Macro Decision Q(s, a) Study on online SC2 replays.
 
 Extracts discrete macro decisions taken by players in 30-second windows
-`[t, t + 30s)` across online replays (AI Arena + Human Pro) and measures:
-  - 90-second value lift:  Delta_V = V(s_{t+90}) - V(s_t)  (using frozen v5)
-  - Excess win-rate lift:  P(win | s_t, a) - V(s_t)
-  - State-conditioned Q(s, a) via HistGradientBoostingRegressor predicting
-    V(s_{t+90}) from `(state, action)`, yielding counterfactual action
-    comparisons across army size, tech-to-army ratio, base count, and phase.
-
-Discrete Macro Actions (mutually exclusive priority):
-  1. `EXPAND`:     Started a new TownHall (Nexus / CommandCenter / Hatchery)
-                   in `[t, t + 30s)`.
-  2. `ADD_TECH`:   Started a tech structure (RoboticsBay, TemplarArchive,
-                   TwilightCouncil, DarkShrine, FleetBeacon, Stargate, Factory,
-                   Starport, Armory, FusionCore, Spire, HydraliskDen,
-                   InfestationPit, LurkerDenMP, UltraliskCavern, GreaterSpire,
-                   Forge, EngineeringBay, EvolutionChamber, RoboticsFacility)
-                   in `[t, t + 30s)` without expanding.
-  3. `ATTACK`:     Engaged in offensive combat (`res_killed` increased by >= 400
-                   resources in `[t, t + 30s)` with `frontline_pos_60s >= 0.50`
-                   or `enemy_base_pressure_60s > 0`).
-  4. `BUILD_ARMY`: Pure macro/army scaling (default when none of the above).
+`[t, t + 30s)` across online replays (AI Arena + Human Pro) and estimates:
+  1. Direct outcome model:  Q_hat(s, a) = E[Delta_V90 | s, a]
+  2. Propensity model:      e_hat(a | s) = P(A = a | s)
+  3. Doubly Robust (DR) estimator (Robins, Rotnitzky & Zhao 1994):
+       psi_DR(i, a) = Q_hat(s_i, a) + 1[A_i == a] / clip(e_hat(a | s_i), 0.05)
+                      * (Y_i - Q_hat(s_i, a))
+     which de-biases observational selection effects (e.g., players choosing
+     ATTACK more often when already ahead) and provides standard errors across
+     game phases, state regimes, and directional matchups (PvT, PvP, PvZ, ...).
 
 Usage:
     python analysis/macro_decision_eval.py \\
@@ -38,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.model_selection import GroupKFold
 
 _ANALYSIS_DIR = str(Path(__file__).resolve().parent)
@@ -50,6 +39,7 @@ import win_prob_model as wpm
 
 ACTIONS: tuple[str, ...] = ("BUILD_ARMY", "EXPAND", "ADD_TECH", "ATTACK")
 ACTION_TO_IDX: dict[str, int] = {a: i for i, a in enumerate(ACTIONS)}
+PROPENSITY_CLIP: float = 0.05
 
 TOWNHALL_NAMES: frozenset[str] = frozenset(
     {"Nexus", "CommandCenter", "OrbitalCommand", "PlanetaryFortress", "Hatchery", "Lair", "Hive"}
@@ -104,6 +94,24 @@ STATE_KEYS: tuple[str, ...] = (
 )
 
 
+def doubly_robust_scores(
+    y: np.ndarray,
+    act_idx: np.ndarray,
+    q_cf: np.ndarray,
+    propensities: np.ndarray,
+    clip: float = PROPENSITY_CLIP,
+) -> np.ndarray:
+    """Compute per-sample Doubly Robust pseudo-outcomes psi_DR(i, a) of shape (N, K)."""
+    n, k = q_cf.shape
+    psi = q_cf.astype(np.float64).copy()
+    e_clipped = np.clip(propensities.astype(np.float64), clip, 1.0)
+    for a_i in range(k):
+        mask = act_idx == a_i
+        if np.any(mask):
+            psi[mask, a_i] += (y[mask] - q_cf[mask, a_i]) / e_clipped[mask, a_i]
+    return psi
+
+
 def classify_macro_action(
     ev: dict[str, Any],
     pid: int,
@@ -112,7 +120,7 @@ def classify_macro_action(
     snap_next: dict[str, Any],
     window: int = 30,
 ) -> str:
-    """Classify dominant macro decision for `pid` in `[t, t + window)`."""
+    """Classify dominant macro decision for `pid` in `[t, t + window)` (result-blind)."""
     t_end = t + window
     started_expand = False
     started_tech = False
@@ -136,7 +144,6 @@ def classify_macro_action(
     combat_vol = killed_delta + lost_delta
     frontline = float(snap_next.get("frontline_pos_60s", 0.0))
     pressure = float(snap_next.get("enemy_base_pressure_60s", 0.0))
-    # Strictly result-blind offensive engagement: total combat volume >= 400 on enemy half of map
     if combat_vol >= 400.0 and (frontline >= 0.52 or pressure > 0.0):
         return "ATTACK"
     return "BUILD_ARMY"
@@ -158,6 +165,11 @@ def _resolve_meta_winners(pdir: Path) -> dict[str, int]:
     return out
 
 
+def _race_code(race: str) -> str:
+    r = (race or "?").upper()
+    return r[0] if r else "?"
+
+
 def _extract_decision_rows(args: tuple[str, str, int | None]) -> list[dict[str, Any]]:
     """Worker-safe extractor (NO joblib/GBDT calls inside forked workers)."""
     pool_label, rp_str, winner_override = args
@@ -173,7 +185,6 @@ def _extract_decision_rows(args: tuple[str, str, int | None]) -> list[dict[str, 
     if dur < 300:
         return []
 
-    # Precompute snapshots at every 30s up to min(dur, 1020)
     max_t = min(dur, 1020)
     cutoffs = list(range(180, max_t + 1, 30))
     pairs = {t: rf.extract_pair_at(ev, t) for t in cutoffs}
@@ -188,22 +199,30 @@ def _extract_decision_rows(args: tuple[str, str, int | None]) -> list[dict[str, 
         p_30 = pairs[t30]
         p_90 = pairs[t90]
         for pid in (1, 2):
+            opp_pid = 3 - pid
             s_now = p_now[f"p{pid}"]
             s_30 = p_30[f"p{pid}"]
             act = classify_macro_action(ev, pid, t, s_now, s_30, window=30)
             army_v = float(s_now.get("army_val", 0.0))
             tech_v = float(s_now.get("tech_val", 0.0))
             tech_to_army = tech_v / max(army_v, 200.0)
+            our_r = _race_code(ev["players"][pid]["race"])
+            opp_r = _race_code(ev["players"][opp_pid]["race"])
             state_vec = [float(s_now.get(k, 0.0)) for k in STATE_KEYS] + [
                 float(t),
                 tech_to_army,
+                1.0 if opp_r == "P" else 0.0,
+                1.0 if opp_r == "T" else 0.0,
+                1.0 if opp_r == "Z" else 0.0,
             ]
             rows.append(
                 {
                     "replay_id": Path(rp_str).name,
                     "pool": pool_label,
                     "pid": pid,
-                    "race": ev["players"][pid]["race"],
+                    "race": our_r,
+                    "opp_race": opp_r,
+                    "matchup": f"{our_r}v{opp_r}",
                     "t": t,
                     "won": 1 if winner == pid else 0,
                     "action": act,
@@ -241,7 +260,7 @@ def _summarize_bucket(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def run_study(pools: list[tuple[str, Path]], workers: int = 4) -> dict[str, Any]:
-    """Run the full Macro Decision Q(s, a) study across online replay pools."""
+    """Run the Doubly Robust Macro Decision Q(s, a) study across online replay pools."""
     tasks: list[tuple[str, str, int | None]] = []
     for label, pdir in pools:
         meta_w = _resolve_meta_winners(pdir)
@@ -258,7 +277,6 @@ def run_study(pools: list[tuple[str, Path]], workers: int = 4) -> dict[str, Any]
     if not rows:
         raise RuntimeError("No decision rows extracted.")
 
-    # Score V(s_t) and V(s_{t+90}) in main process via vectorized batch scorer
     v_now_all = wpm.predict_win_prob_batch(
         [r["diff_now"] for r in rows],
         [r["pid"] for r in rows],
@@ -275,17 +293,16 @@ def run_study(pools: list[tuple[str, Path]], workers: int = 4) -> dict[str, Any]
         r["delta_v90"] = float(v_90) - float(v_now)
         del r["diff_now"], r["ctx_now"], r["diff_90"], r["ctx_90"]
 
-    # Fit state-conditioned Q(s, a) -> E[Delta_V90 | s, a] via 5-fold GroupKFold
     X_state = np.asarray([r["state_vec"] + [r["v_now"]] for r in rows], dtype=np.float32)
     act_idx = np.asarray([ACTION_TO_IDX[r["action"]] for r in rows], dtype=np.int32)
-    y_dv = np.asarray([r["delta_v90"] for r in rows], dtype=np.float32)
+    y_dv = np.asarray([r["delta_v90"] for r in rows], dtype=np.float64)
     groups = np.asarray([r["replay_id"] for r in rows])
 
     X_sa = np.column_stack([X_state, act_idx.astype(np.float32)])
     gkf = GroupKFold(n_splits=5)
     oof_q = np.zeros(len(rows), dtype=np.float64)
-    # Counterfactual Q(s, a') matrix for all 4 actions on held-out folds
     cf_q = np.zeros((len(rows), len(ACTIONS)), dtype=np.float64)
+    prop_oof = np.zeros((len(rows), len(ACTIONS)), dtype=np.float64)
 
     for tr_idx, va_idx in gkf.split(X_sa, y_dv, groups):
         q_model = HistGradientBoostingRegressor(
@@ -304,65 +321,81 @@ def run_study(pools: list[tuple[str, Path]], workers: int = 4) -> dict[str, Any]
             X_cf[:, -1] = float(a_i)
             cf_q[va_idx, a_i] = q_model.predict(X_cf)
 
-    # Counterfactual action advantage by state regimes
-    def _cf_summary(mask: np.ndarray) -> dict[str, Any]:
-        if int(np.sum(mask)) < 30:
-            return {"n": int(np.sum(mask))}
-        means = cf_q[mask].mean(axis=0)
-        best_i = int(np.argmax(means))
+        e_model = HistGradientBoostingClassifier(
+            max_iter=160,
+            learning_rate=0.05,
+            max_leaf_nodes=24,
+            min_samples_leaf=40,
+            l2_regularization=2.0,
+            random_state=42,
+        )
+        e_model.fit(X_state[tr_idx], act_idx[tr_idx])
+        probs = e_model.predict_proba(X_state[va_idx])
+        # Align columns in case a fold misses a rare class
+        for col_j, cls_id in enumerate(e_model.classes_):
+            prop_oof[va_idx, int(cls_id)] = probs[:, col_j]
+
+    psi_dr = doubly_robust_scores(y_dv, act_idx, cf_q, prop_oof, clip=PROPENSITY_CLIP)
+
+    def _dr_summary(mask: np.ndarray) -> dict[str, Any]:
+        n_m = int(np.sum(mask))
+        if n_m < 40:
+            return {"n": n_m}
+        dr_means = psi_dr[mask].mean(axis=0)
+        dr_ses = psi_dr[mask].std(axis=0, ddof=1) / np.sqrt(n_m)
+        q_means = cf_q[mask].mean(axis=0)
+        best_i = int(np.argmax(dr_means))
         return {
-            "n": int(np.sum(mask)),
-            "best_action": ACTIONS[best_i],
-            "q_delta_v90": {ACTIONS[i]: round(float(means[i]), 4) for i in range(len(ACTIONS))},
+            "n": n_m,
+            "best_action_dr": ACTIONS[best_i],
+            "dr_delta_v90": {ACTIONS[i]: round(float(dr_means[i]), 4) for i in range(len(ACTIONS))},
+            "dr_se": {ACTIONS[i]: round(float(dr_ses[i]), 4) for i in range(len(ACTIONS))},
+            "direct_q_delta_v90": {ACTIONS[i]: round(float(q_means[i]), 4) for i in range(len(ACTIONS))},
         }
 
     t_arr = np.asarray([r["t"] for r in rows])
     ratio_arr = np.asarray([r["tech_to_army"] for r in rows])
     army_arr = np.asarray([r["army_val"] for r in rows])
     v_arr = np.asarray([r["v_now"] for r in rows])
-    race_arr = np.asarray([r["race"] for r in rows])
+    mu_arr = np.asarray([r["matchup"] for r in rows])
     pool_arr = np.asarray([r["pool"] for r in rows])
+
+    matchup_keys = sorted(set(mu_arr))
+    per_matchup = {mu: _dr_summary(mu_arr == mu) for mu in matchup_keys}
+    per_matchup_mid_late = {
+        mu: _dr_summary((mu_arr == mu) & (t_arr >= 330)) for mu in matchup_keys
+    }
 
     report: dict[str, Any] = {
         "n_replays": int(len(set(groups))),
         "n_decisions": int(len(rows)),
+        "propensity_clip": PROPENSITY_CLIP,
         "q_oof_r2": round(
             float(1.0 - np.sum((y_dv - oof_q) ** 2) / max(np.sum((y_dv - np.mean(y_dv)) ** 2), 1e-9)),
             4,
         ),
         "overall_empirical": _summarize_bucket(rows),
-        "by_phase_empirical": {
-            "early_3_5m": _summarize_bucket([r for r in rows if 180 <= r["t"] <= 300]),
-            "mid_5_9m": _summarize_bucket([r for r in rows if 330 <= r["t"] <= 540]),
-            "late_9_15m": _summarize_bucket([r for r in rows if r["t"] >= 570]),
-        },
-        "by_tech_to_army_empirical": {
-            "lean_tech_lt_0.6": _summarize_bucket([r for r in rows if r["tech_to_army"] < 0.6]),
-            "balanced_0.6_1.1": _summarize_bucket(
-                [r for r in rows if 0.6 <= r["tech_to_army"] < 1.1]
-            ),
-            "tech_sprawl_ge_1.1": _summarize_bucket([r for r in rows if r["tech_to_army"] >= 1.1]),
-        },
-        "counterfactual_q_regimes": {
-            "all_states": _cf_summary(np.ones(len(rows), dtype=bool)),
-            "early_3_5m": _cf_summary((t_arr >= 180) & (t_arr <= 300)),
-            "mid_5_9m": _cf_summary((t_arr >= 330) & (t_arr <= 540)),
-            "late_9_15m": _cf_summary(t_arr >= 570),
-            "ahead_v_ge_60": _cf_summary(v_arr >= 0.60),
-            "even_40_60": _cf_summary((v_arr >= 0.40) & (v_arr < 0.60)),
-            "behind_v_lt_40": _cf_summary(v_arr < 0.40),
-            "lean_tech_lt_0.6": _cf_summary(ratio_arr < 0.6),
-            "balanced_0.6_1.1": _cf_summary((ratio_arr >= 0.6) & (ratio_arr < 1.1)),
-            "tech_sprawl_ge_1.1": _cf_summary(ratio_arr >= 1.1),
-            "low_army_lt_1500": _cf_summary((t_arr >= 360) & (army_arr < 1500.0)),
-            "mid_army_1500_3500": _cf_summary(
+        "dr_regimes": {
+            "all_states": _dr_summary(np.ones(len(rows), dtype=bool)),
+            "early_3_5m": _dr_summary((t_arr >= 180) & (t_arr <= 300)),
+            "mid_5_9m": _dr_summary((t_arr >= 330) & (t_arr <= 540)),
+            "late_9_15m": _dr_summary(t_arr >= 570),
+            "ahead_v_ge_60": _dr_summary(v_arr >= 0.60),
+            "even_40_60": _dr_summary((v_arr >= 0.40) & (v_arr < 0.60)),
+            "behind_v_lt_40": _dr_summary(v_arr < 0.40),
+            "lean_tech_lt_0.6": _dr_summary(ratio_arr < 0.6),
+            "balanced_0.6_1.1": _dr_summary((ratio_arr >= 0.6) & (ratio_arr < 1.1)),
+            "tech_sprawl_ge_1.1": _dr_summary(ratio_arr >= 1.1),
+            "low_army_lt_1500": _dr_summary((t_arr >= 360) & (army_arr < 1500.0)),
+            "mid_army_1500_3500": _dr_summary(
                 (t_arr >= 360) & (army_arr >= 1500.0) & (army_arr < 3500.0)
             ),
-            "high_army_ge_3500": _cf_summary((t_arr >= 360) & (army_arr >= 3500.0)),
-            "protoss_mid_late": _cf_summary((race_arr == "P") & (t_arr >= 330)),
-            "pool_aa": _cf_summary(pool_arr == "aa"),
-            "pool_human": _cf_summary(pool_arr == "human"),
+            "high_army_ge_3500": _dr_summary((t_arr >= 360) & (army_arr >= 3500.0)),
+            "pool_aa": _dr_summary(pool_arr == "aa"),
+            "pool_human": _dr_summary(pool_arr == "human"),
         },
+        "per_matchup_dr": per_matchup,
+        "per_matchup_mid_late_dr": per_matchup_mid_late,
     }
     return report
 
@@ -376,7 +409,9 @@ def _parse_pool(spec: str) -> tuple[str, Path]:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Macro Decision Q(s, a) study on online SC2 replays")
+    ap = argparse.ArgumentParser(
+        description="Propensity-adjusted (Doubly Robust) Macro Decision Q(s, a) study"
+    )
     ap.add_argument("--pool", action="append", required=True, help="Replay dir or label:dir")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--out-json", type=str, default="")

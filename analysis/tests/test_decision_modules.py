@@ -85,3 +85,54 @@ def test_classify_macro_action_priority() -> None:
     # 4. BUILD_ARMY default
     assert classify_macro_action(ev_empty, 1, 300, base_snap, base_snap) == "BUILD_ARMY"
     assert set(ACTIONS) == {"BUILD_ARMY", "EXPAND", "ADD_TECH", "ATTACK"}
+
+
+def test_doubly_robust_unbiasedness_when_q_or_propensity_exact() -> None:
+    import numpy as np
+    from analysis.macro_decision_eval import doubly_robust_scores
+
+    rng = np.random.default_rng(7)
+    n = 4000
+    # True treatment effects: action 0 -> 0.0, action 1 -> +0.25
+    p_treat = np.full((n, 2), 0.5)
+    act = rng.choice(2, size=n)
+    y = np.where(act == 1, 0.25, 0.0) + rng.normal(0.0, 0.05, size=n)
+
+    # Case 1: Biased Q_hat, exact propensities -> DR recovers true mean (~0.0 and ~0.25)
+    q_wrong = np.full((n, 2), -0.5)
+    psi1 = doubly_robust_scores(y, act, q_wrong, p_treat, clip=0.05)
+    assert abs(psi1[:, 0].mean() - 0.0) < 0.02
+    assert abs(psi1[:, 1].mean() - 0.25) < 0.02
+
+    # Case 2: Exact Q_hat, wrong propensities -> DR recovers exact mean
+    q_exact = np.column_stack([np.zeros(n), np.full(n, 0.25)])
+    p_wrong = np.column_stack([np.full(n, 0.8), np.full(n, 0.2)])
+    psi2 = doubly_robust_scores(y, act, q_exact, p_wrong, clip=0.05)
+    assert abs(psi2[:, 0].mean() - 0.0) < 0.01
+    assert abs(psi2[:, 1].mean() - 0.25) < 0.01
+
+
+def test_classify_confident_miss_categories() -> None:
+    from analysis.error_audit import classify_confident_miss
+
+    assert (
+        classify_confident_miss(
+            t=700, dur=750, p_now=0.85, won=0, p_later_extreme=0.80,
+            fav_bases_lost_after=0, underdog_cloak_after=0, underdog_air_val_end=0.0
+        )
+        == "FINAL_MINUTE_UPSET"
+    )
+    assert (
+        classify_confident_miss(
+            t=420, dur=900, p_now=0.82, won=0, p_later_extreme=0.15,
+            fav_bases_lost_after=1, underdog_cloak_after=0, underdog_air_val_end=0.0
+        )
+        == "LATE_COLLAPSE_OR_THROW"
+    )
+    assert (
+        classify_confident_miss(
+            t=420, dur=900, p_now=0.82, won=0, p_later_extreme=0.55,
+            fav_bases_lost_after=0, underdog_cloak_after=3, underdog_air_val_end=0.0
+        )
+        == "CLOAK_OR_HARASS_WIPE"
+    )
