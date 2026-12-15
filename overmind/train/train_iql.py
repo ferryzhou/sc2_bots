@@ -181,15 +181,17 @@ def _eval_split(
     dr_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx], -30.0, 30.0)))
     tb_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx + 1], -30.0, 30.0)))
     tg_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx + 2], -30.0, 30.0)))
+    mix_probs = _softmax_rows(raw_out[:, c_idx + 3 : c_idx + 7])
 
     def _sbce(pred: np.ndarray, tgt: np.ndarray) -> np.ndarray:
         return -(tgt * np.log(np.clip(pred, 1e-7, 1.0)) + (1.0 - tgt) * np.log(np.clip(1.0 - pred, 1e-7, 1.0)))
 
+    mix_ce = -np.sum(ds.unit_mix * np.log(np.clip(mix_probs, 1e-7, 1.0)), axis=1)
     cont_loss = 0.25 * (
         np.mean(norm_w * _sbce(dr_pred, ds.drone_ratios))
         + np.mean(norm_w * _sbce(tb_pred, ds.target_bases))
         + np.mean(norm_w * _sbce(tg_pred, ds.target_gas))
-    )
+    ) + 0.40 * np.mean(norm_w * mix_ce)
     val_actor_loss = float(-np.mean(norm_w * (log_p + log_t)) + cont_loss)
     return val_v_loss, val_actor_loss
 
@@ -263,6 +265,7 @@ def train_iql(
             dr_target = train_ds.drone_ratios[idx]
             tb_target = train_ds.target_bases[idx]
             tg_target = train_ds.target_gas[idx]
+            mix_target = train_ds.unit_mix[idx]
             r = train_ds.rewards[idx]
             s_next = train_ds.next_states[idx]
             d = train_ds.dones[idx]
@@ -299,7 +302,7 @@ def train_iql(
             q2_target.copy_from(q2, polyak=0.05)
             last_q = float(0.5 * (np.mean(q1_err**2) + np.mean(q2_err**2)))
 
-            # 3. Advantage-Weighted Factorized Actor update (Posture + TechTarget + dr + tb + tg)
+            # 3. Advantage-Weighted Factorized Actor update (Posture + TechTarget + dr + tb + tg + unit_mix)
             adv = qt_sa - v_pred_1d
             exp_w = np.minimum(np.exp(np.clip(beta * adv, -10.0, 10.0)), max_weight)
             if time_jitter_std > 0.0 or tech_flag_dropout > 0.0:
@@ -328,13 +331,16 @@ def train_iql(
             dr_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx], -30.0, 30.0)))
             tb_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx + 1], -30.0, 30.0)))
             tg_pred = 1.0 / (1.0 + np.exp(-np.clip(raw_out[:, c_idx + 2], -30.0, 30.0)))
+            mix_probs = _softmax_rows(raw_out[:, c_idx + 3 : c_idx + 7])
 
             def _sbce_b(pred: np.ndarray, tgt: np.ndarray) -> np.ndarray:
                 return -(tgt * np.log(np.clip(pred, 1e-7, 1.0)) + (1.0 - tgt) * np.log(np.clip(1.0 - pred, 1e-7, 1.0)))
 
+            mix_ce = -np.sum(mix_target * np.log(np.clip(mix_probs, 1e-7, 1.0)), axis=1)
             last_pi = float(
                 -np.mean(exp_w * (log_p + log_t))
                 + 0.25 * np.mean(exp_w * (_sbce_b(dr_pred, dr_target) + _sbce_b(tb_pred, tb_target) + _sbce_b(tg_pred, tg_target)))
+                + 0.40 * np.mean(exp_w * mix_ce)
             )
 
             d_out = np.zeros_like(raw_out)
@@ -348,6 +354,7 @@ def train_iql(
             d_out[:, c_idx] = 0.25 * (dr_pred - dr_target) * (exp_w / bs)
             d_out[:, c_idx + 1] = 0.25 * (tb_pred - tb_target) * (exp_w / bs)
             d_out[:, c_idx + 2] = 0.25 * (tg_pred - tg_target) * (exp_w / bs)
+            d_out[:, c_idx + 3 : c_idx + 7] = 0.40 * (mix_probs - mix_target) * scale
             actor.backward_and_step(d_out, pi_cache)
 
         val_v, val_pi = _eval_split(val_ds, v_net, q1_target, q2_target, actor, expectile, beta, max_weight)

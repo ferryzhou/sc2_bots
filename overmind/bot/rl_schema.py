@@ -58,10 +58,25 @@ class TechTarget(IntEnum):
 NUM_POSTURES = len(Posture)
 NUM_TECH_TARGETS = len(TechTarget)
 NUM_JOINT_ACTIONS = NUM_POSTURES * NUM_TECH_TARGETS
-# Actor outputs: 3 posture + 5 tech_target + 3 continuous (drone_ratio, target_bases, target_gas)
-FACTORIZED_ACTOR_DIM = NUM_POSTURES + NUM_TECH_TARGETS + 3
+NUM_UNIT_MIX = 4  # [ling_frac, roach_frac, hydra_frac, air_frac]
+DEFAULT_UNIT_MIX: tuple[float, float, float, float] = (0.35, 0.45, 0.15, 0.05)
+# Actor outputs: 3 posture + 5 tech_target + 3 econ (dr, tb, tg) + 4 unit_mix = 15
+FACTORIZED_ACTOR_DIM = NUM_POSTURES + NUM_TECH_TARGETS + 3 + NUM_UNIT_MIX
 MAX_TARGET_BASES = 6
 MAX_TARGET_GAS = 6
+
+
+def tech_target_to_unit_mix(tech: TechTarget) -> tuple[float, float, float, float]:
+    """Fallback unit-mix mapping for legacy 8/9/11-output weights."""
+    if tech == TechTarget.LING_BANE:
+        return (0.75, 0.15, 0.05, 0.05)
+    if tech == TechTarget.ROACH_HYDRA:
+        return (0.10, 0.45, 0.40, 0.05)
+    if tech == TechTarget.SPIRE:
+        return (0.20, 0.25, 0.15, 0.40)
+    if tech == TechTarget.ECONOMY_QUEEN:
+        return (0.60, 0.30, 0.05, 0.05)
+    return (0.20, 0.60, 0.15, 0.05)
 
 
 def encode_target_bases(bases: int) -> float:

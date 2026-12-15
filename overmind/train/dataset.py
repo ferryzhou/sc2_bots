@@ -37,9 +37,12 @@ class OfflineMacroDataset:
     techs: Optional[np.ndarray] = None        # (N,) int64 in [0, 4]
     target_bases: Optional[np.ndarray] = None  # (N,) float32 in [0, 1]
     target_gas: Optional[np.ndarray] = None    # (N,) float32 in [0, 1]
+    unit_mix: Optional[np.ndarray] = None      # (N, 4) float32 [ling, roach, hydra, air]
     num_games: int = 0
 
     def __post_init__(self) -> None:
+        from overmind.bot.rl_schema import TechTarget, tech_target_to_unit_mix
+
         n = len(self.actions)
         if self.valid_masks is None:
             self.valid_masks = np.ones((n, NUM_MACRO_ACTIONS), dtype=bool)
@@ -59,6 +62,11 @@ class OfflineMacroDataset:
             self.target_bases = np.full(n, 0.25, dtype=np.float32)
         if self.target_gas is None:
             self.target_gas = np.full(n, 0.25, dtype=np.float32)
+        if self.unit_mix is None:
+            self.unit_mix = np.asarray(
+                [tech_target_to_unit_mix(TechTarget(int(t))) for t in self.techs],
+                dtype=np.float32,
+            )
 
 
 @dataclass
@@ -117,6 +125,7 @@ def split_macro_by_game(
             techs=ds.techs[mask],
             target_bases=ds.target_bases[mask],
             target_gas=ds.target_gas[mask],
+            unit_mix=ds.unit_mix[mask],
             num_games=len(np.unique(gids)),
         )
 
@@ -186,6 +195,7 @@ def mix_rehearsal(
         techs=np.concatenate([live_ds.techs, boot_ds.techs[b_mask]], axis=0),
         target_bases=np.concatenate([live_ds.target_bases, boot_ds.target_bases[b_mask]], axis=0),
         target_gas=np.concatenate([live_ds.target_gas, boot_ds.target_gas[b_mask]], axis=0),
+        unit_mix=np.concatenate([live_ds.unit_mix, boot_ds.unit_mix[b_mask]], axis=0),
         num_games=len(np.unique(all_gids)),
     )
 
@@ -223,8 +233,10 @@ def split_combat_by_game(
 
 def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
     """Load all macro transitions from `*.jsonl` files under `trajectory_dir`."""
-    states, actions, rewards, next_states, dones, masks, gids, drs, postures, techs, tbs, tgs = (
-        [], [], [], [], [], [], [], [], [], [], [], []
+    from overmind.bot.rl_schema import TechTarget, tech_target_to_unit_mix
+
+    states, actions, rewards, next_states, dones, masks, gids, drs, postures, techs, tbs, tgs, umixes = (
+        [], [], [], [], [], [], [], [], [], [], [], [], []
     )
     num_games = 0
     for path in sorted(Path(trajectory_dir).glob("*.jsonl")):
@@ -268,6 +280,11 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
                     drs.append(ACTION_DEFAULT_DRONE_RATIO[MacroAction(raw_a)])
                 tbs.append(float(st.get("tb", 0.25)))
                 tgs.append(float(st.get("tg", 0.25)))
+                raw_umix = st.get("umix")
+                if raw_umix is not None and len(raw_umix) == 4:
+                    umixes.append([float(v) for v in raw_umix])
+                else:
+                    umixes.append(list(tech_target_to_unit_mix(TechTarget(t_int))))
                 gids.append(gid)
 
     if not states:
@@ -284,6 +301,7 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
             techs=np.zeros((0,), dtype=np.int64),
             target_bases=np.zeros((0,), dtype=np.float32),
             target_gas=np.zeros((0,), dtype=np.float32),
+            unit_mix=np.zeros((0, 4), dtype=np.float32),
             num_games=0,
         )
 
@@ -300,6 +318,7 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
         techs=np.asarray(techs, dtype=np.int64),
         target_bases=np.asarray(tbs, dtype=np.float32),
         target_gas=np.asarray(tgs, dtype=np.float32),
+        unit_mix=np.asarray(umixes, dtype=np.float32),
         num_games=num_games,
     )
 

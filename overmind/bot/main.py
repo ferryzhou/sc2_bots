@@ -103,6 +103,7 @@ class OvermindBot(AresBot):
                     value_est=dec.value_est,
                     target_bases=dec.target_bases,
                     target_gas=dec.target_gas,
+                    unit_mix=dec.unit_mix,
                 )
 
         await self.macro.execute(

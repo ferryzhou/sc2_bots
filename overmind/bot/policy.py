@@ -22,8 +22,10 @@ from .rl_schema import (
     COMBAT_OUT_DIM,
     FACTORIZED_ACTOR_DIM,
     NUM_MACRO_ACTIONS,
+    DEFAULT_UNIT_MIX,
     NUM_POSTURES,
     NUM_TECH_TARGETS,
+    NUM_UNIT_MIX,
     STATE_DIM,
     CombatSnapshot,
     CombatTactic,
@@ -36,6 +38,7 @@ from .rl_schema import (
     heuristic_combat_tactic,
     legacy_action_to_factorized,
     mask_logits,
+    tech_target_to_unit_mix,
     valid_action_mask,
 )
 
@@ -50,6 +53,7 @@ class MacroDecision:
     value_est: float = 0.0
     target_bases: int = 2
     target_gas: int = 1
+    unit_mix: tuple[float, float, float, float] = DEFAULT_UNIT_MIX
 
 
 def _relu(x: np.ndarray) -> np.ndarray:
@@ -235,7 +239,7 @@ class MacroPolicy:
             self.value_net = NumpyMLP.from_npz(data, prefix="value_")
         assert self.actor.w1.shape[0] == STATE_DIM, "State dim mismatch"
         out_dim = self.actor.b3.shape[0]
-        assert out_dim in (FACTORIZED_ACTOR_DIM, 9, 8, NUM_MACRO_ACTIONS, NUM_MACRO_ACTIONS + 1), (
+        assert out_dim in (FACTORIZED_ACTOR_DIM, 11, 9, 8, NUM_MACRO_ACTIONS, NUM_MACRO_ACTIONS + 1), (
             f"Unexpected actor out_dim={out_dim}"
         )
         self.model_version = str(data["version"]) if "version" in data.files else model_path.stem
@@ -247,7 +251,7 @@ class MacroPolicy:
         return float(out[0])
 
     def select_decision(self, snap: MacroSnapshot) -> MacroDecision:
-        """Return factorized MacroDecision(posture, tech_target, drone_ratio, target_bases, target_gas)."""
+        """Return factorized MacroDecision(posture, tech_target, drone_ratio, target_bases, target_gas, unit_mix)."""
         state_vec = snap.to_vector()
         val_est = self.estimate_value(state_vec)
         fallback_bases = min(6, max(2, snap.workers // 16 + 1))
@@ -261,6 +265,7 @@ class MacroPolicy:
             dr = 0.0 if posture == Posture.DEFEND else float(self.rng.uniform(0.05, 0.85))
             tb = max(1, min(6, snap.bases + int(self.rng.integers(0, 2))))
             tg = int(self.rng.integers(0, min(7, snap.bases * 2 + 1)))
+            raw_mix = self.rng.dirichlet(np.ones(NUM_UNIT_MIX))
             return MacroDecision(
                 posture=posture,
                 tech_target=tech,
@@ -268,6 +273,7 @@ class MacroPolicy:
                 value_est=val_est,
                 target_bases=tb,
                 target_gas=tg,
+                unit_mix=tuple(float(v) for v in raw_mix),  # type: ignore[arg-type]
             )
 
         if self.actor is None:
@@ -281,11 +287,13 @@ class MacroPolicy:
                 value_est=0.0,
                 target_bases=fallback_bases,
                 target_gas=fallback_gas,
+                unit_mix=tech_target_to_unit_mix(tech),
             )
 
         raw_out = self.actor.forward(state_vec)
-        if len(raw_out) in (FACTORIZED_ACTOR_DIM, 9, 8):
-            has_econ_heads = len(raw_out) == FACTORIZED_ACTOR_DIM
+        if len(raw_out) in (FACTORIZED_ACTOR_DIM, 11, 9, 8):
+            has_unit_mix = len(raw_out) == FACTORIZED_ACTOR_DIM
+            has_econ_heads = len(raw_out) in (FACTORIZED_ACTOR_DIM, 11)
             n_tech = NUM_TECH_TARGETS if has_econ_heads else (len(raw_out) - NUM_POSTURES - 1)
             p_logits = np.asarray(raw_out[:NUM_POSTURES], dtype=np.float64).copy()
             if snap.own_army_value < 500.0:
@@ -303,6 +311,17 @@ class MacroPolicy:
                 tg = decode_target_gas(_sigmoid(float(raw_out[NUM_POSTURES + n_tech + 2])))
             else:
                 tb, tg = fallback_bases, fallback_gas
+            if has_unit_mix:
+                m_start = NUM_POSTURES + n_tech + 3
+                mix_probs = _softmax(np.asarray(raw_out[m_start : m_start + NUM_UNIT_MIX], dtype=np.float64))
+                umix: tuple[float, float, float, float] = (
+                    float(mix_probs[0]),
+                    float(mix_probs[1]),
+                    float(mix_probs[2]),
+                    float(mix_probs[3]),
+                )
+            else:
+                umix = tech_target_to_unit_mix(TechTarget(t_idx))
             return MacroDecision(
                 posture=Posture(p_idx),
                 tech_target=TechTarget(t_idx),
@@ -310,12 +329,19 @@ class MacroPolicy:
                 value_est=val_est,
                 target_bases=tb,
                 target_gas=tg,
+                unit_mix=umix,
             )
 
         # Backwards compatibility with legacy 12/13-output weights
         act, v, dr = self.select_action(snap)
         posture, tech = legacy_action_to_factorized(act)
-        return MacroDecision(posture=posture, tech_target=tech, drone_ratio=dr, value_est=v)
+        return MacroDecision(
+            posture=posture,
+            tech_target=tech,
+            drone_ratio=dr,
+            value_est=v,
+            unit_mix=tech_target_to_unit_mix(tech),
+        )
 
     def select_action(self, snap: MacroSnapshot) -> tuple[MacroAction, float, float]:
         """Legacy 3-tuple helper (delegates to factorized decision when 8-output actor loaded)."""

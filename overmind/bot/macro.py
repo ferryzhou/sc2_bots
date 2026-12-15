@@ -37,12 +37,14 @@ class ZergMacroExecutor:
             dr = 0.5 if drone_ratio is None else float(drone_ratio)
             target_bases = min(6, max(2, bot.workers.amount // 16 + 1))
             target_gas = min(5, max(0, (bot.workers.amount - 14) // 12))
+            unit_mix = (0.35, 0.45, 0.15, 0.05)
         else:
             posture = decision.posture
             tech_target = decision.tech_target
             dr = float(decision.drone_ratio if drone_ratio is None else drone_ratio)
             target_bases = decision.target_bases
             target_gas = decision.target_gas
+            unit_mix = decision.unit_mix
 
         # 1. Mechanical invariants: mining, injects, supply headroom
         await self._manage_workers(bot, iteration)
@@ -50,9 +52,9 @@ class ZergMacroExecutor:
         self._ensure_overlords(bot, UnitTypeId)
         # 2. Model-directed strategy execution (Overlords -> Bases -> Larva -> Queens -> Tech)
         await self._ensure_base_infrastructure(bot, posture, target_bases, target_gas, UnitTypeId)
-        self._spend_larva(bot, posture, tech_target, UnitTypeId, drone_ratio=dr)
+        self._spend_larva(bot, posture, unit_mix, UnitTypeId, drone_ratio=dr)
         self._train_queens(bot, posture, UnitTypeId)
-        await self._execute_tech_and_upgrades(bot, posture, tech_target, UnitTypeId)
+        await self._execute_tech_and_upgrades(bot, posture, tech_target, unit_mix, UnitTypeId)
         self._morph_ravagers_and_banes(bot, AbilityId, UnitTypeId)
 
     async def _manage_workers(self, bot: Any, iteration: int) -> None:
@@ -216,7 +218,12 @@ class ZergMacroExecutor:
             )
 
     async def _execute_tech_and_upgrades(
-        self, bot: Any, posture: Posture, tech_target: TechTarget, UnitTypeId: Any
+        self,
+        bot: Any,
+        posture: Posture,
+        tech_target: TechTarget,
+        unit_mix: tuple[float, float, float, float],
+        UnitTypeId: Any,
     ) -> None:
         from sc2.ids.upgrade_id import UpgradeId
 
@@ -226,13 +233,14 @@ class ZergMacroExecutor:
         if posture == Posture.DEFEND or tech_target == TechTarget.ECONOMY_QUEEN:
             return
 
+        ling_f, roach_f, hydra_f, air_f = unit_mix
         total_hatches = bot.townhalls.amount + bot.already_pending(UnitTypeId.HATCHERY)
         has_lair = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).exists
         lair_ready = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).ready.exists
 
-        # 1. Prerequisite Tier-1.5 tech structures for the chosen TechTarget
+        # 1. Prerequisite Tier-1.5 tech structures driven by continuous unit_mix
         if (
-            tech_target in (TechTarget.ROACH_RAVAGER, TechTarget.ROACH_HYDRA)
+            roach_f >= 0.18
             and total_hatches >= 2
             and not bot.structures(UnitTypeId.ROACHWARREN).exists
             and not bot.already_pending(UnitTypeId.ROACHWARREN)
@@ -242,7 +250,7 @@ class ZergMacroExecutor:
             await bot.build(UnitTypeId.ROACHWARREN, near=pos)
 
         if (
-            tech_target == TechTarget.LING_BANE
+            ling_f >= 0.38
             and total_hatches >= 2
             and not bot.structures(UnitTypeId.BANELINGNEST).exists
             and not bot.already_pending(UnitTypeId.BANELINGNEST)
@@ -261,10 +269,10 @@ class ZergMacroExecutor:
         ):
             bot.townhalls(UnitTypeId.HATCHERY).ready.idle.first.build(UnitTypeId.LAIR)
 
-        # 3. Tier-2 tech structures once Lair is ready
+        # 3. Tier-2 tech structures once Lair is ready (non-mutually-exclusive!)
         if (
             lair_ready
-            and tech_target == TechTarget.ROACH_HYDRA
+            and hydra_f >= 0.12
             and not bot.structures(UnitTypeId.HYDRALISKDEN).exists
             and not bot.already_pending(UnitTypeId.HYDRALISKDEN)
             and bot.can_afford(UnitTypeId.HYDRALISKDEN)
@@ -273,7 +281,7 @@ class ZergMacroExecutor:
 
         if (
             lair_ready
-            and tech_target == TechTarget.SPIRE
+            and air_f >= 0.15
             and not bot.structures({UnitTypeId.SPIRE, UnitTypeId.GREATERSPIRE}).exists
             and not bot.already_pending(UnitTypeId.SPIRE)
             and bot.can_afford(UnitTypeId.SPIRE)
@@ -348,7 +356,7 @@ class ZergMacroExecutor:
         self,
         bot: Any,
         posture: Posture,
-        tech_target: TechTarget,
+        unit_mix: tuple[float, float, float, float],
         UnitTypeId: Any,
         drone_ratio: float = 0.5,
     ) -> None:
@@ -363,6 +371,22 @@ class ZergMacroExecutor:
         effective_dr = 0.0 if posture == Posture.DEFEND else max(0.0, min(1.0, float(drone_ratio)))
         if posture == Posture.DEFEND:
             self._drone_budget = 0.0
+
+        # Live army counts for continuous unit_mix deficit-matching [ling, roach, hydra, air]
+        cnt_ling = (
+            bot.units(UnitTypeId.ZERGLING).amount * 0.5
+            + bot.units(UnitTypeId.BANELING).amount
+        )
+        cnt_roach = bot.units(UnitTypeId.ROACH).amount + bot.units(UnitTypeId.RAVAGER).amount
+        cnt_hydra = bot.units(UnitTypeId.HYDRALISK).amount + bot.units(UnitTypeId.LURKERMP).amount
+        cnt_air = bot.units(UnitTypeId.CORRUPTOR).amount + bot.units(UnitTypeId.MUTALISK).amount
+        counts = [float(cnt_ling), float(cnt_roach), float(cnt_hydra), float(cnt_air)]
+        unit_specs = (
+            (UnitTypeId.ZERGLING, pool_ready, 0),
+            (UnitTypeId.ROACH, rw_ready, 25),
+            (UnitTypeId.HYDRALISK, hd_ready, 50),
+            (UnitTypeId.CORRUPTOR, spire_ready, 100),
+        )
 
         larva_list = list(bot.larva)
         n_larva = len(larva_list)
@@ -383,65 +407,37 @@ class ZergMacroExecutor:
                 continue
 
             # Model-driven continuous drone vs. army split via zero-drift Bresenham accumulator
-            # (only updates when a larva is actually trained, so empty mineral ticks never drift)
             can_drone = bot.workers.amount + bot.already_pending(UnitTypeId.DRONE) < worker_cap
             if can_drone and effective_dr > 0.0 and self._drone_budget >= 0.0:
                 if bot.can_afford(UnitTypeId.DRONE):
                     larva.train(UnitTypeId.DRONE)
                     self._drone_budget = max(-1.0, self._drone_budget - (1.0 - effective_dr))
                     continue
-                break  # wait for 50 minerals for the scheduled drone
+                break
+
+            # Model-driven continuous unit_mix deficit-matching (zero TechTarget if/elif trees)
+            total_army = max(1.0, sum(counts))
+            candidates = [
+                (unit_mix[i] - counts[i] / total_army, i, utype)
+                for i, (utype, ready, gas_req) in enumerate(unit_specs)
+                if ready and bot.vespene >= gas_req
+            ]
+            candidates.sort(reverse=True)
 
             trained_army = False
-
-            # TechTarget-directed army production (save minerals when tech & gas are ready)
-            if tech_target == TechTarget.SPIRE and spire_ready and bot.vespene >= 100:
-                if bot.can_afford(UnitTypeId.CORRUPTOR):
-                    larva.train(UnitTypeId.CORRUPTOR)
+            for deficit, idx_u, utype in candidates:
+                if bot.can_afford(utype):
+                    larva.train(utype)
+                    counts[idx_u] += 1.0
                     trained_army = True
-                elif n_larva < 6:
                     break
-
-            if not trained_army and tech_target == TechTarget.ROACH_HYDRA:
-                hydras = bot.units(UnitTypeId.HYDRALISK).amount
-                roaches = bot.units(UnitTypeId.ROACH).amount
-                if hd_ready and hydras <= roaches * 1.2 and bot.vespene >= 50:
-                    if bot.can_afford(UnitTypeId.HYDRALISK):
-                        larva.train(UnitTypeId.HYDRALISK)
-                        trained_army = True
-                    elif n_larva < 6:
-                        break
-                if not trained_army and rw_ready and bot.vespene >= 25:
-                    if bot.can_afford(UnitTypeId.ROACH):
-                        larva.train(UnitTypeId.ROACH)
-                        trained_army = True
-                    elif n_larva < 6:
-                        break
-
-            if not trained_army and tech_target == TechTarget.ROACH_RAVAGER and rw_ready and bot.vespene >= 25:
-                if bot.can_afford(UnitTypeId.ROACH):
-                    larva.train(UnitTypeId.ROACH)
-                    trained_army = True
-                elif n_larva < 6:
+                # Save minerals for the highest-deficit gas unit when not floating larva
+                if idx_u > 0 and deficit > 0.05 and n_larva < 6:
                     break
-
-            # Spend banked vespene on available higher-tech units when not on Ling/Bane
-            if not trained_army and tech_target != TechTarget.LING_BANE and bot.vespene >= 150:
-                if hd_ready and bot.can_afford(UnitTypeId.HYDRALISK):
-                    larva.train(UnitTypeId.HYDRALISK)
-                    trained_army = True
-                elif rw_ready and bot.can_afford(UnitTypeId.ROACH):
-                    larva.train(UnitTypeId.ROACH)
-                    trained_army = True
-
-            if not trained_army and pool_ready and bot.can_afford(UnitTypeId.ZERGLING):
-                larva.train(UnitTypeId.ZERGLING)
-                trained_army = True
 
             if trained_army:
                 self._drone_budget = min(1.0, self._drone_budget + effective_dr)
                 continue
 
-            # Only fall back to Drone if Pool is not ready yet (opening before Pool finishes)
             if not pool_ready and can_drone and bot.can_afford(UnitTypeId.DRONE):
                 larva.train(UnitTypeId.DRONE)

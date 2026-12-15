@@ -594,6 +594,31 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                 )
             else:
                 r = compute_step_reward(curr, nxt)
+            u_ling = la_births.get("ZERGLING", 0) * 0.5 + la_births.get("BANELING", 0)
+            u_roach = la_births.get("ROACH", 0) + la_births.get("RAVAGER", 0)
+            u_hydra = la_births.get("HYDRALISK", 0) + la_births.get("LURKERMP", 0)
+            u_air = la_births.get("MUTALISK", 0) + la_births.get("CORRUPTOR", 0)
+            u_sum = u_ling + u_roach + u_hydra + u_air
+            if u_sum > 0.0:
+                umix = [u_ling / u_sum, u_roach / u_sum, u_hydra / u_sum, u_air / u_sum]
+            else:
+                c_sum = (
+                    curr.own_ling_ratio
+                    + curr.own_roach_ravager_ratio
+                    + curr.own_hydra_ratio
+                    + curr.own_air_ratio
+                )
+                if c_sum > 0.05:
+                    umix = [
+                        curr.own_ling_ratio / c_sum,
+                        curr.own_roach_ravager_ratio / c_sum,
+                        curr.own_hydra_ratio / c_sum,
+                        curr.own_air_ratio / c_sum,
+                    ]
+                else:
+                    from overmind.bot.rl_schema import tech_target_to_unit_mix
+                    umix = list(tech_target_to_unit_mix(tech))
+
             steps.append(
                 {
                     "t": round(curr.game_time, 1),
@@ -604,6 +629,7 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                     "dr": round(float(obs_dr), 4),
                     "tb": round(encode_target_bases(la_bases), 4),
                     "tg": round(encode_target_gas(la_gas), 4),
+                    "umix": [round(float(v), 4) for v in umix],
                     "mask": mask.astype(int).tolist(),
                     "r": round(r, 5),
                     "s_next": nxt.to_vector().astype(float).tolist(),
@@ -630,6 +656,7 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
             )
         else:
             term_r = terminal_r
+        from overmind.bot.rl_schema import tech_target_to_unit_mix
         steps.append(
             {
                 "t": round(last.game_time, 1),
@@ -640,6 +667,7 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                 "dr": 0.0 if not won else 0.1,
                 "tb": round(encode_target_bases(per_pid_total_bases[pid][-1]), 4),
                 "tg": round(encode_target_gas(per_pid_extractors[pid][-1]), 4),
+                "umix": [round(float(v), 4) for v in tech_target_to_unit_mix(last_tech)],
                 "mask": valid_action_mask(last).astype(int).tolist(),
                 "r": round(term_r, 5),
                 "s_next": last_vec,
