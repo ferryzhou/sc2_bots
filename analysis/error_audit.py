@@ -128,8 +128,10 @@ def _extract_audit_rows(args: tuple[str, str, int | None]) -> list[dict[str, Any
     if dur < 180:
         return []
 
-    r1 = ev["players"][1]["race"]
-    r2 = ev["players"][2]["race"]
+    r1 = (ev["players"][1]["race"] or "?")[0].upper()
+    r2 = (ev["players"][2]["race"] or "?")[0].upper()
+    if r1 not in ("P", "T", "Z") or r2 not in ("P", "T", "Z"):
+        return []  # Skip custom-mod replays (e.g. SCBW)
     sym_mu = _sym_matchup(r1, r2)
     cutoffs = list(range(120, min(dur, 1080) + 1, 60))
     if not cutoffs:
@@ -157,6 +159,7 @@ def _extract_audit_rows(args: tuple[str, str, int | None]) -> list[dict[str, Any
         for pid in (1, 2):
             opp_pid = 3 - pid
             opp_race = r2 if pid == 1 else r1
+            intel = fow._combat_intel_at(ev, opp_pid, t)
             rows.append(
                 {
                     "replay_id": Path(rp_str).name,
@@ -174,7 +177,14 @@ def _extract_audit_rows(args: tuple[str, str, int | None]) -> list[dict[str, Any
                     "end_air_opp": end_air[opp_pid],
                     "diff": pair["diff"],
                     "context": pair["context"],
-                    "fow_vec": fow.build_fow_vector(pair[f"p{pid}"], t, opp_race, fow.FOW_COMBAT_KEYS),
+                    "fow_vec": fow.build_fow_vector(
+                        pair[f"p{pid}"],
+                        t,
+                        opp_race,
+                        fow.FOW_COMBAT_KEYS,
+                        include_derived=True,
+                        combat_intel=intel,
+                    ),
                 }
             )
     return rows
