@@ -69,7 +69,7 @@ peak_t, peak_p, _, _ = max(curve, key=lambda x: x[1])
 is_throw = (not our_won) and (peak_p >= 0.60)
 ```
 
-- **Multiprocessing pitfall (mandatory):** Never call `wpm.predict_win_prob()` inside forked `ProcessPoolExecutor` workers — `HistGradientBoostingClassifier` + OpenMP deadlocks on fork. Parse replays (`rf.load_replay_events` + `rf.extract_pair_at`) in worker processes, then run `wpm.predict_win_prob()` in the main process.
+- **Multiprocessing pitfall (mandatory):** Never call `wpm.predict_win_prob()` inside forked `ProcessPoolExecutor` workers — `HistGradientBoostingClassifier` + OpenMP deadlocks on fork. Parse replays (`rf.load_replay_events` + `rf.extract_pair_at`) in worker processes, then score in the main process using vectorized `wpm.predict_win_prob_batch(diffs, pids, contexts)` (~100x faster than row-by-row calls).
 - **Collapse diagnosis workflow:**
   1. For each throw (`not won` and `peak_p >= 0.60`), inspect the 30-second drop window (`peak_t` → `p < 20%`).
   2. Compare `our_s["army_val"]` vs `opp_s["army_val"]` and `our_s["tech_val"]` vs `opp_s["tech_val"]` alongside `workers`, `bases`, and upgrade completion timestamps (`ev["upgrades"][our_pid]`).
@@ -77,15 +77,38 @@ is_throw = (not our_won) and (peak_p >= 0.60)
 
 ---
 
-## 3. Modifying or Retraining `analysis/` (Mandatory Gates)
+## 3. Decision-Analysis, Fog-of-War, RL Shaping, & Error Audits
+
+- **Dense RL Reward Shaping (`analysis/shaping.py`):** Frozen Ng–Harada–Russell potential-based shaping $F(s_t, s_{t+1}) = \gamma \Phi(s_{t+1}) - \Phi(s_t)$ (`mode="win_prob"` or `"logit"`), ready for offline/online RL pipelines (`overmind/`):
+  ```python
+  from analysis.shaping import compute_replay_shaping, shaping_reward
+  traj = compute_replay_shaping("game.SC2Replay", our_pid=1, step_sec=15, gamma=0.99)
+  ```
+- **Fog-of-War Value Model (`analysis/fow_win_prob.py` + `analysis/fow_win_prob_gbdt.joblib`):** Strictly live-observable win probability (`self + combat kills/frontline`, `0.883` AUC on AI Arena bots, `94.4%` retention vs omniscient v5):
+  ```python
+  from analysis.fow_win_prob import predict_fow_win_prob
+  p_live = predict_fow_win_prob(self_snap, time_sec=420.0, opp_race="T")
+  ```
+- **Propensity-Adjusted (Doubly Robust) Macro Decision $Q(s, a)$ (`analysis/macro_decision_eval.py`):** Estimates state-conditioned and DR-debiased 90-second value lift across `EXPAND`, `ADD_TECH`, `ATTACK`, and `BUILD_ARMY`, including per-matchup splits:
+  ```bash
+  $PYTHON analysis/macro_decision_eval.py --pool aa:<aa_dir> --pool human:<human_dir> --workers 4
+  ```
+- **Per-Matchup Calibration & Confident-Error Audit (`analysis/error_audit.py`):** Audits top confident misses (`|y - p| > 0.70`) and per-matchup AUC/Brier/ECE for both omniscient v5 and $V_{\text{fow}}$:
+  ```bash
+  $PYTHON analysis/error_audit.py --pool aa:<aa_dir> --pool human:<human_dir> --workers 4
+  ```
+
+---
+
+## 4. Modifying or Retraining `analysis/` (Mandatory Gates)
 
 Any change to `analysis/replay_features.py`, `analysis/win_prob_model.py`, or `analysis/loss_analysis.py` MUST satisfy all invariants from `AGENTS.md`:
 
 1. **Result-blind & antisymmetric:** Every feature in `FEATURE_KEYS` must use only events `<= cutoff`, satisfy exact P1↔P2 antisymmetry (`f(P1, P2) == -f(P2, P1)`), be mapped in `FEATURE_PILLARS` in `analysis/win_prob_model.py`, and if lower-is-better (e.g. `supply_block_frac`, `army_lost_val`, `unspent_ratio`), be listed in `LOWER_IS_BETTER_FEATURES` so causal explanations stay sign-consistent.
-2. **Online-only training data:** Retrain `analysis/win_prob_weights.json`, `analysis/win_prob_gbdt.joblib`, and `analysis/win_prob_actions_gbdt.joblib` exclusively on online replays (AI Arena + Human Pro); never mix in Blizzard A.I. or local practice games.
+2. **Online-only training data:** Retrain `analysis/win_prob_weights.json`, `analysis/win_prob_gbdt.joblib`, `analysis/win_prob_actions_gbdt.joblib`, and `analysis/fow_win_prob_gbdt.joblib` exclusively on online replays (AI Arena + Human Pro); never mix in Blizzard A.I. or local practice games.
 3. **Run fast invariant tests + full benchmark before PR:**
    ```bash
-   $PYTHON -m pytest analysis/tests/test_analyzer_invariants.py
+   $PYTHON -m pytest analysis/tests/
    $PYTHON analysis/benchmark_analyzer.py
    ```
    Verify:
