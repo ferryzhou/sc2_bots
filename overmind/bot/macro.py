@@ -20,6 +20,7 @@ class ZergMacroExecutor:
     def __init__(self) -> None:
         self._last_distribute_iter: int = -100
         self._drone_budget: float = 0.0
+        self._last_expand_time: float = -999.0
 
     async def execute(
         self,
@@ -50,9 +51,18 @@ class ZergMacroExecutor:
         await self._manage_workers(bot, iteration)
         self._inject_and_creep(bot, AbilityId, BuffId, UnitTypeId)
         self._ensure_overlords(bot, UnitTypeId)
-        # 2. Model-directed strategy execution (Overlords -> Bases -> Larva -> Queens -> Tech)
+        # 2. Model-directed strategy execution (Overlords -> Bases -> Larva[reserved] -> Queens -> Tech)
         await self._ensure_base_infrastructure(bot, posture, target_bases, target_gas, UnitTypeId)
-        self._spend_larva(bot, posture, unit_mix, UnitTypeId, drone_ratio=dr)
+        res_m, res_g = self._compute_reservation(bot, posture, tech_target, unit_mix, UnitTypeId)
+        self._spend_larva(
+            bot,
+            posture,
+            unit_mix,
+            UnitTypeId,
+            drone_ratio=dr,
+            reserved_minerals=res_m,
+            reserved_vespene=res_g,
+        )
         self._train_queens(bot, posture, UnitTypeId)
         await self._execute_tech_and_upgrades(bot, posture, tech_target, unit_mix, UnitTypeId)
         self._morph_ravagers_and_banes(bot, AbilityId, UnitTypeId)
@@ -152,19 +162,36 @@ class ZergMacroExecutor:
             if lings.amount >= 6 and banes < cap:
                 lings.first(AbilityId.MORPHZERGLINGTOBANELING_BANELING)
 
+    def _overlord_buffer(self, bot: Any) -> int:
+        if bot.supply_used < 36:
+            return 4
+        if bot.supply_used < 90:
+            return 8
+        return 16
+
+    def _overlord_needed(self, bot: Any, UnitTypeId: Any) -> bool:
+        if bot.supply_cap >= 200:
+            return False
+        pending_ov = bot.already_pending(UnitTypeId.OVERLORD)
+        return (bot.supply_left + pending_ov * 8) <= self._overlord_buffer(bot)
+
     def _ensure_overlords(self, bot: Any, UnitTypeId: Any) -> None:
         if bot.supply_cap >= 200:
             return
+        max_per_tick = 2 if bot.supply_used >= 80 else 1
         pending_ov = bot.already_pending(UnitTypeId.OVERLORD)
-        if bot.supply_used < 36:
-            buffer = 4
-        elif bot.supply_used < 90:
-            buffer = 8
-        else:
-            buffer = 14
-        if bot.supply_left + pending_ov * 8 <= buffer:
-            if bot.larva.exists and bot.can_afford(UnitTypeId.OVERLORD):
-                bot.larva.first.train(UnitTypeId.OVERLORD)
+        buf = self._overlord_buffer(bot)
+        larva_list = list(bot.larva)
+        built = 0
+        for larva in larva_list:
+            if built >= max_per_tick:
+                break
+            if bot.supply_left + (pending_ov + built) * 8 > buf:
+                break
+            if not bot.can_afford(UnitTypeId.OVERLORD):
+                break
+            larva.train(UnitTypeId.OVERLORD)
+            built += 1
 
     async def _ensure_base_infrastructure(
         self, bot: Any, posture: Posture, target_bases: int, target_gas: int, UnitTypeId: Any
@@ -182,8 +209,14 @@ class ZergMacroExecutor:
 
         # Model-directed expansion count (zero hardcoded worker-count formula)
         desired_bases = bot.townhalls.amount if posture == Posture.DEFEND else max(1, min(6, int(target_bases)))
-        total_hatches = bot.townhalls.amount + bot.already_pending(UnitTypeId.HATCHERY)
-        if total_hatches < desired_bases and bot.can_afford(UnitTypeId.HATCHERY):
+        total_hatches = bot.townhalls.ready.amount + bot.already_pending(UnitTypeId.HATCHERY)
+        if (
+            total_hatches < desired_bases
+            and bot.supply_used >= 16
+            and (float(bot.time) - self._last_expand_time) >= 12.0
+            and bot.can_afford(UnitTypeId.HATCHERY)
+        ):
+            self._last_expand_time = float(bot.time)
             await bot.expand_now()
             return
 
@@ -202,7 +235,8 @@ class ZergMacroExecutor:
         # Model-directed extractor count (zero hardcoded <28/<40/<52 gas table)
         desired_gas = min(bot.townhalls.amount * 2, max(0, min(6, int(target_gas))))
         if (
-            bot.workers.exists
+            bot.supply_used >= 16
+            and bot.workers.exists
             and bot.gas_buildings.amount + bot.already_pending(UnitTypeId.EXTRACTOR) < desired_gas
             and bot.can_afford(UnitTypeId.EXTRACTOR)
         ):
@@ -374,6 +408,61 @@ class ZergMacroExecutor:
                 th.train(UnitTypeId.QUEEN)
                 break
 
+    def _compute_reservation(
+        self,
+        bot: Any,
+        posture: Posture,
+        tech_target: TechTarget,
+        unit_mix: tuple[float, float, float, float],
+        UnitTypeId: Any,
+    ) -> tuple[int, int]:
+        """Surgical reservation: Overlords (100m) + Tier-2 tech once Lair is ready.
+
+        Never reserves minerals for Hatcheries/Queens/Tier-1 tech so early ZvZ
+        Zergling & Drone production is never frozen.
+        """
+        # 1. Supply headroom (Overlord: 100m)
+        if self._overlord_needed(bot, UnitTypeId) and bot.larva.exists:
+            return (100, 0)
+
+        if posture == Posture.DEFEND or tech_target == TechTarget.ECONOMY_QUEEN:
+            return (0, 0)
+
+        _, _, hydra_f, air_f = unit_mix
+        lair_ready = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).ready.exists
+
+        # 2. Tier-2 tech structures once Lair is ready (zero impact on early ZvZ)
+        if (
+            lair_ready
+            and hydra_f >= 0.12
+            and not bot.structures(UnitTypeId.HYDRALISKDEN).exists
+            and not bot.already_pending(UnitTypeId.HYDRALISKDEN)
+        ):
+            return (100, 100)
+
+        if (
+            lair_ready
+            and air_f >= 0.15
+            and not bot.structures({UnitTypeId.SPIRE, UnitTypeId.GREATERSPIRE}).exists
+            and not bot.already_pending(UnitTypeId.SPIRE)
+        ):
+            return (200, 200)
+
+        # 3. Gas-only reservation for Lair when policy explicitly requests Hydra/Air
+        has_lair = (
+            bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).exists
+            or bot.already_pending(UnitTypeId.LAIR) > 0
+        )
+        if (
+            not has_lair
+            and (hydra_f >= 0.12 or air_f >= 0.15)
+            and bot.gas_buildings.exists
+            and bot.townhalls.ready.amount >= 2
+        ):
+            return (0, 100)
+
+        return (0, 0)
+
     def _spend_larva(
         self,
         bot: Any,
@@ -381,6 +470,8 @@ class ZergMacroExecutor:
         unit_mix: tuple[float, float, float, float],
         UnitTypeId: Any,
         drone_ratio: float = 0.5,
+        reserved_minerals: int = 0,
+        reserved_vespene: int = 0,
     ) -> None:
         if not bot.larva.exists:
             return
@@ -403,15 +494,17 @@ class ZergMacroExecutor:
         cnt_hydra = bot.units(UnitTypeId.HYDRALISK).amount + bot.units(UnitTypeId.LURKERMP).amount
         cnt_air = bot.units(UnitTypeId.CORRUPTOR).amount + bot.units(UnitTypeId.MUTALISK).amount
         counts = [float(cnt_ling), float(cnt_roach), float(cnt_hydra), float(cnt_air)]
+        # (UnitTypeId, tech_ready, min_cost, gas_cost)
         unit_specs = (
-            (UnitTypeId.ZERGLING, pool_ready, 0),
-            (UnitTypeId.ROACH, rw_ready, 25),
-            (UnitTypeId.HYDRALISK, hd_ready, 50),
-            (UnitTypeId.CORRUPTOR, spire_ready, 100),
+            (UnitTypeId.ZERGLING, pool_ready, 50, 0),
+            (UnitTypeId.ROACH, rw_ready, 75, 25),
+            (UnitTypeId.HYDRALISK, hd_ready, 100, 50),
+            (UnitTypeId.CORRUPTOR, spire_ready, 150, 100),
         )
 
+        avail_m = max(0, int(bot.minerals) - int(reserved_minerals))
+        avail_g = max(0, int(bot.vespene) - int(reserved_vespene))
         larva_list = list(bot.larva)
-        n_larva = len(larva_list)
         for larva in larva_list:
             if bot.supply_left < 2:
                 break
@@ -426,13 +519,15 @@ class ZergMacroExecutor:
                 and bot.can_afford(UnitTypeId.ZERGLING)
             ):
                 larva.train(UnitTypeId.ZERGLING)
+                avail_m = max(0, avail_m - 50)
                 continue
 
             # Model-driven continuous drone vs. army split via zero-drift Bresenham accumulator
             can_drone = bot.workers.amount + bot.already_pending(UnitTypeId.DRONE) < worker_cap
             if can_drone and effective_dr > 0.0 and self._drone_budget >= 0.0:
-                if bot.can_afford(UnitTypeId.DRONE):
+                if avail_m >= 50 and bot.can_afford(UnitTypeId.DRONE):
                     larva.train(UnitTypeId.DRONE)
+                    avail_m -= 50
                     self._drone_budget = max(-1.0, self._drone_budget - (1.0 - effective_dr))
                     continue
                 break
@@ -440,26 +535,29 @@ class ZergMacroExecutor:
             # Model-driven continuous unit_mix deficit-matching (zero TechTarget if/elif trees)
             total_army = max(1.0, sum(counts))
             candidates = [
-                (unit_mix[i] - counts[i] / total_army, i, utype)
-                for i, (utype, ready, gas_req) in enumerate(unit_specs)
-                if ready and bot.vespene >= gas_req
+                (unit_mix[i] - counts[i] / total_army, i, utype, m_cost, g_cost)
+                for i, (utype, ready, m_cost, g_cost) in enumerate(unit_specs)
+                if ready and avail_g >= g_cost
             ]
             candidates.sort(reverse=True)
 
             trained_army = False
-            for deficit, idx_u, utype in candidates:
-                if bot.can_afford(utype):
+            for deficit, idx_u, utype, m_cost, g_cost in candidates:
+                if avail_m >= m_cost and avail_g >= g_cost and bot.can_afford(utype):
                     larva.train(utype)
+                    avail_m -= m_cost
+                    avail_g -= g_cost
                     counts[idx_u] += 1.0
                     trained_army = True
                     break
-                # Save minerals for the highest-deficit gas unit when not floating larva
-                if idx_u > 0 and deficit > 0.05 and n_larva < 6:
+                # Save minerals for a ready gas unit with positive deficit when we have gas for it
+                if idx_u > 0 and deficit > 0.05 and not (posture == Posture.DEFEND and total_army < 6.0):
                     break
 
             if trained_army:
                 self._drone_budget = min(1.0, self._drone_budget + effective_dr)
                 continue
 
-            if not pool_ready and can_drone and bot.can_afford(UnitTypeId.DRONE):
+            if not pool_ready and can_drone and avail_m >= 50 and bot.can_afford(UnitTypeId.DRONE):
                 larva.train(UnitTypeId.DRONE)
+                avail_m -= 50

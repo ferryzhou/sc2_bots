@@ -336,7 +336,6 @@ def test_unit_mix_deficit_trains_highest_deficit_unit() -> None:
     assert trained and trained[0] == _MockUnitTypeId.HYDRALISK
 
 
-@pytest.mark.xfail(strict=False, reason="Known starvation in main macro.py: _spend_larva drains gas before _execute_tech_and_upgrades")
 def test_hydra_den_not_starved_by_larva_gas_spend() -> None:
     """When policy requests Hydra (hydra_f=0.40) and Lair is ready with 150m/100g,
     HydraliskDen MUST be built instead of spending gas on Roaches."""
@@ -365,7 +364,6 @@ def test_hydra_den_not_starved_by_larva_gas_spend() -> None:
     assert ("build", _MockUnitTypeId.HYDRALISKDEN) in bot.actions
 
 
-@pytest.mark.xfail(strict=False, reason="Known starvation in main macro.py: 50m Drone drains minerals before 100m Overlord")
 def test_overlord_reservation_blocks_50m_drone_drain() -> None:
     """When supply is low and minerals=75 (<100), executor must save for Overlord instead of training a 50m Drone."""
     bot = _FakeBot(minerals=75, vespene=0, supply_used=32, supply_cap=34, larva_count=3)
@@ -375,7 +373,6 @@ def test_overlord_reservation_blocks_50m_drone_drain() -> None:
     assert ("train", _MockUnitTypeId.DRONE) not in bot.actions
 
 
-@pytest.mark.xfail(strict=False, reason="Known starvation in main macro.py: n_larva >= 6 falls through to 50m Zergling while floating gas")
 def test_hydra_not_starved_by_50m_ling_when_floating_gas() -> None:
     """With 75m/400g and 8 larva, executor must save 25m for a 100m/50g Hydra rather than draining 50m on a Zergling."""
     bot = _FakeBot(
