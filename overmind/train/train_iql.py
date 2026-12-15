@@ -304,7 +304,8 @@ def train_iql(
 
             # 3. Advantage-Weighted Factorized Actor update (Posture + TechTarget + dr + tb + tg + unit_mix)
             adv = qt_sa - v_pred_1d
-            exp_w = np.minimum(np.exp(np.clip(beta * adv, -10.0, 10.0)), max_weight)
+            sw = train_ds.sample_weights[idx]
+            exp_w = np.minimum(np.exp(np.clip(beta * adv, -10.0, 10.0)), max_weight) * sw
             if time_jitter_std > 0.0 or tech_flag_dropout > 0.0:
                 s_actor = s.copy()
                 if time_jitter_std > 0.0:

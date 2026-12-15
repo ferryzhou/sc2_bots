@@ -126,6 +126,19 @@ class ZergMacroExecutor:
                 roaches.first(AbilityId.MORPHTORAVAGER_RAVAGER)
 
         if (
+            bot.structures(UnitTypeId.LURKERDENMP).ready.exists
+            and bot.minerals >= 50
+            and bot.vespene >= 100
+        ):
+            hydras = bot.units(UnitTypeId.HYDRALISK)
+            lurkers = (
+                bot.units({UnitTypeId.LURKERMP, UnitTypeId.LURKERMPBURROWED}).amount
+                + bot.units(UnitTypeId.LURKERMPEGG).amount
+            )
+            if hydras.amount >= 4 and lurkers < max(3, hydras.amount // 3):
+                hydras.first(AbilityId.MORPH_LURKER)
+
+        if (
             bot.structures(UnitTypeId.BANELINGNEST).ready.exists
             and bot.minerals >= 25
             and bot.vespene >= 25
@@ -278,6 +291,15 @@ class ZergMacroExecutor:
             and bot.can_afford(UnitTypeId.HYDRALISKDEN)
         ):
             await bot.build(UnitTypeId.HYDRALISKDEN, near=bot.start_location)
+
+        if (
+            bot.structures(UnitTypeId.HYDRALISKDEN).ready.exists
+            and hydra_f >= 0.12
+            and not bot.structures(UnitTypeId.LURKERDENMP).exists
+            and not bot.already_pending(UnitTypeId.LURKERDENMP)
+            and bot.can_afford(UnitTypeId.LURKERDENMP)
+        ):
+            await bot.build(UnitTypeId.LURKERDENMP, near=bot.start_location)
 
         if (
             lair_ready
