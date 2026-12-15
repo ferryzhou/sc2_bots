@@ -473,6 +473,21 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
             per_pid_total_bases[pid].append(total_bases_all)
             per_pid_extractors[pid].append(total_ext_all)
 
+    # Optional Ng-style potential-based dense shaping powered by the frozen v5 win-prob model
+    v5_ev = None
+    v5_rf = None
+    v5_wpm = None
+    v5_shaping_fn = None
+    try:
+        from analysis import replay_features as _rf, shaping as _shaping, win_prob_model as _wpm
+
+        v5_ev = _rf.load_replay_events(replay_path)
+        v5_rf = _rf
+        v5_wpm = _wpm
+        v5_shaping_fn = _shaping.shaping_reward
+    except Exception:
+        v5_ev = None
+
     trajectories: list[dict] = []
     map_name = str(replay.raw_data.get("replay.details", {}).get("map_name", "unknown"))
     for p in players:
@@ -485,6 +500,26 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
         won = bool(p["won"])
         terminal_r = 1.0 if won else -1.0
         opp_player = next(op for op in players if op["pid"] != pid)
+
+        v5_probs: list[float] | None = None
+        if v5_ev is not None and v5_rf is not None and v5_wpm is not None:
+            try:
+                pair_diffs, our_pids, contexts = [], [], []
+                eval_indices = []
+                for idx_s, s_obj in enumerate(snaps):
+                    if s_obj.game_time >= 60.0:
+                        pair = v5_rf.extract_pair_at(v5_ev, int(round(s_obj.game_time)))
+                        pair_diffs.append(pair["diff"])
+                        our_pids.append(pid)
+                        contexts.append(pair.get("context", {}))
+                        eval_indices.append(idx_s)
+                v5_probs = [0.5] * len(snaps)
+                if eval_indices:
+                    preds = v5_wpm.predict_win_prob_batch(pair_diffs, our_pids, contexts)
+                    for idx_s, pv in zip(eval_indices, preds):
+                        v5_probs[idx_s] = float(pv)
+            except Exception:
+                v5_probs = None
 
         # Before the GM initiates any tech structure (within the 60s lookahead),
         # label as ECONOMY_QUEEN so the model learns exact GM tech timing (Queens + Natural first).
@@ -546,7 +581,19 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
             else:
                 obs_dr = 0.0 if posture == Posture.DEFEND else (0.65 if (posture == Posture.MACRO_EXPAND and curr.workers < 55) else 0.15)
             mask = valid_action_mask(curr)
-            r = compute_step_reward(curr, nxt)
+            if v5_probs is not None and v5_shaping_fn is not None:
+                r = float(
+                    v5_shaping_fn(
+                        v5_probs[i],
+                        v5_probs[i + 1],
+                        gamma=0.97,
+                        scale=0.5,
+                        mode="win_prob",
+                        terminal=False,
+                    )["shaping_reward"]
+                )
+            else:
+                r = compute_step_reward(curr, nxt)
             steps.append(
                 {
                     "t": round(curr.game_time, 1),
@@ -561,13 +608,28 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                     "r": round(r, 5),
                     "s_next": nxt.to_vector().astype(float).tolist(),
                     "done": False,
-                    "v_est": 0.0,
+                    "v_est": round(v5_probs[i], 4) if v5_probs is not None else 0.0,
                 }
             )
         # Terminal transition
         last = snaps[-1]
         last_vec = last.to_vector().astype(float).tolist()
         term_p = Posture.ATTACK if won else Posture.DEFEND
+        if v5_probs is not None and v5_shaping_fn is not None:
+            term_r = float(
+                v5_shaping_fn(
+                    v5_probs[-1],
+                    0.5,
+                    gamma=0.97,
+                    scale=0.5,
+                    mode="win_prob",
+                    terminal=True,
+                    won=won,
+                    terminal_weight=1.0,
+                )["total_reward"]
+            )
+        else:
+            term_r = terminal_r
         steps.append(
             {
                 "t": round(last.game_time, 1),
@@ -579,10 +641,10 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                 "tb": round(encode_target_bases(per_pid_total_bases[pid][-1]), 4),
                 "tg": round(encode_target_gas(per_pid_extractors[pid][-1]), 4),
                 "mask": valid_action_mask(last).astype(int).tolist(),
-                "r": terminal_r,
+                "r": round(term_r, 5),
                 "s_next": last_vec,
                 "done": True,
-                "v_est": 0.0,
+                "v_est": round(v5_probs[-1], 4) if v5_probs is not None else 0.0,
             }
         )
 

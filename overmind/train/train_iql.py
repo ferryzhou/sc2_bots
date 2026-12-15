@@ -210,6 +210,7 @@ def train_iql(
     init_weights: Path | None = None,
     anchor_lambda: float = 0.0,
     time_jitter_std: float = 0.0,
+    tech_flag_dropout: float = 0.0,
 ) -> tuple[TrainableMLP, TrainableMLP, IQLMetrics]:
     """Train Twin-Q IQL with 3-head factorized actor (Posture + TechTarget + drone_ratio)."""
     if len(dataset.actions) == 0:
@@ -301,13 +302,19 @@ def train_iql(
             # 3. Advantage-Weighted Factorized Actor update (Posture + TechTarget + dr + tb + tg)
             adv = qt_sa - v_pred_1d
             exp_w = np.minimum(np.exp(np.clip(beta * adv, -10.0, 10.0)), max_weight)
-            if time_jitter_std > 0.0:
+            if time_jitter_std > 0.0 or tech_flag_dropout > 0.0:
                 s_actor = s.copy()
-                s_actor[:, 0] = np.clip(
-                    s_actor[:, 0] + rng.normal(0.0, time_jitter_std, size=bs).astype(np.float32),
-                    0.0,
-                    1.0,
-                )
+                if time_jitter_std > 0.0:
+                    s_actor[:, 0] = np.clip(
+                        s_actor[:, 0] + rng.normal(0.0, time_jitter_std, size=bs).astype(np.float32),
+                        0.0,
+                        1.0,
+                    )
+                if tech_flag_dropout > 0.0:
+                    # Drop own unit-tech flags [has_roach_warren..has_lurker_den] (16..20)
+                    # while keeping has_pool/has_lair/has_hive & enemy_air_ratio visible.
+                    drop_rows = rng.random(bs) < tech_flag_dropout
+                    s_actor[drop_rows, 16:21] = 0.0
             else:
                 s_actor = s
             raw_out, pi_cache = actor.forward(s_actor)
