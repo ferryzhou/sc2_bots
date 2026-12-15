@@ -23,13 +23,18 @@ from analysis.macro_decision_eval import ACTIONS, classify_macro_action
 
 
 def test_fow_feature_vector_shapes_and_no_leakage_keys() -> None:
+    from analysis.fow_win_prob import DERIVED_RATIO_KEYS
+
     snap = {"workers": 45, "bases": 3, "army_val": 2400, "res_killed": 900}
     v_self = build_fow_vector(snap, 420.0, "Terran", FOW_SELF_KEYS)
     v_combat = build_fow_vector(snap, 420.0, "Terran", FOW_COMBAT_KEYS)
+    v_derived = build_fow_vector(snap, 420.0, "Terran", FOW_COMBAT_KEYS, include_derived=True)
     assert len(v_self) == len(FOW_SELF_KEYS) + len(META_KEYS)
     assert len(v_combat) == len(FOW_COMBAT_KEYS) + len(META_KEYS)
+    assert len(v_derived) == len(FOW_COMBAT_KEYS) + len(DERIVED_RATIO_KEYS) + len(META_KEYS)
     # Opp race encoding: Terran -> (0, 1, 0)
     assert v_self[-3:] == [0.0, 1.0, 0.0]
+    assert v_derived[-3:] == [0.0, 1.0, 0.0]
     # Strictly no opponent economy/tech keys in FOW_SELF_KEYS
     for forbidden in ("res_killed", "killed_eco", "trade_eff", "frontline_pos_60s"):
         assert forbidden not in FOW_SELF_KEYS

@@ -112,6 +112,37 @@ def doubly_robust_scores(
     return psi
 
 
+def classify_binary_actions(
+    ev: dict[str, Any],
+    pid: int,
+    t: int,
+    snap_t: dict[str, Any],
+    snap_next: dict[str, Any],
+    window: int = 30,
+) -> dict[str, int]:
+    """Return independent binary macro action indicators in `[t, t + window)` (result-blind)."""
+    t_end = t + window
+    did_expand = 0
+    did_tech = 0
+    for u in ev["units"].values():
+        u_pid, u_name, born_sec = u[0], u[1], u[2]
+        if u_pid != pid or born_sec is None:
+            continue
+        if t <= born_sec < t_end:
+            if u_name in TOWNHALL_NAMES:
+                did_expand = 1
+            elif u_name in TECH_STRUCTURE_NAMES:
+                did_tech = 1
+
+    killed_delta = float(snap_next.get("res_killed", 0.0)) - float(snap_t.get("res_killed", 0.0))
+    lost_delta = float(snap_next.get("res_lost", 0.0)) - float(snap_t.get("res_lost", 0.0))
+    combat_vol = killed_delta + lost_delta
+    frontline = float(snap_next.get("frontline_pos_60s", 0.0))
+    pressure = float(snap_next.get("enemy_base_pressure_60s", 0.0))
+    did_attack = 1 if (combat_vol >= 400.0 and (frontline >= 0.52 or pressure > 0.0)) else 0
+    return {"did_expand": did_expand, "did_tech": did_tech, "did_attack": did_attack}
+
+
 def classify_macro_action(
     ev: dict[str, Any],
     pid: int,
@@ -121,30 +152,12 @@ def classify_macro_action(
     window: int = 30,
 ) -> str:
     """Classify dominant macro decision for `pid` in `[t, t + window)` (result-blind)."""
-    t_end = t + window
-    started_expand = False
-    started_tech = False
-    for u in ev["units"].values():
-        u_pid, u_name, born_sec = u[0], u[1], u[2]
-        if u_pid != pid or born_sec is None:
-            continue
-        if t <= born_sec < t_end:
-            if u_name in TOWNHALL_NAMES:
-                started_expand = True
-            elif u_name in TECH_STRUCTURE_NAMES:
-                started_tech = True
-
-    if started_expand:
+    b = classify_binary_actions(ev, pid, t, snap_t, snap_next, window=window)
+    if b["did_expand"]:
         return "EXPAND"
-    if started_tech:
+    if b["did_tech"]:
         return "ADD_TECH"
-
-    killed_delta = float(snap_next.get("res_killed", 0.0)) - float(snap_t.get("res_killed", 0.0))
-    lost_delta = float(snap_next.get("res_lost", 0.0)) - float(snap_t.get("res_lost", 0.0))
-    combat_vol = killed_delta + lost_delta
-    frontline = float(snap_next.get("frontline_pos_60s", 0.0))
-    pressure = float(snap_next.get("enemy_base_pressure_60s", 0.0))
-    if combat_vol >= 400.0 and (frontline >= 0.52 or pressure > 0.0):
+    if b["did_attack"]:
         return "ATTACK"
     return "BUILD_ARMY"
 
@@ -184,6 +197,10 @@ def _extract_decision_rows(args: tuple[str, str, int | None]) -> list[dict[str, 
     dur = int(ev["length"])
     if dur < 300:
         return []
+    r1 = _race_code(ev["players"][1]["race"])
+    r2 = _race_code(ev["players"][2]["race"])
+    if r1 not in ("P", "T", "Z") or r2 not in ("P", "T", "Z"):
+        return []  # Skip custom-mod replays (e.g. SCBW)
 
     max_t = min(dur, 1020)
     cutoffs = list(range(180, max_t + 1, 30))
@@ -202,15 +219,28 @@ def _extract_decision_rows(args: tuple[str, str, int | None]) -> list[dict[str, 
             opp_pid = 3 - pid
             s_now = p_now[f"p{pid}"]
             s_30 = p_30[f"p{pid}"]
-            act = classify_macro_action(ev, pid, t, s_now, s_30, window=30)
+            bin_a = classify_binary_actions(ev, pid, t, s_now, s_30, window=30)
+            act = (
+                "EXPAND"
+                if bin_a["did_expand"]
+                else ("ADD_TECH" if bin_a["did_tech"] else ("ATTACK" if bin_a["did_attack"] else "BUILD_ARMY"))
+            )
             army_v = float(s_now.get("army_val", 0.0))
             tech_v = float(s_now.get("tech_val", 0.0))
-            tech_to_army = tech_v / max(army_v, 200.0)
-            our_r = _race_code(ev["players"][pid]["race"])
-            opp_r = _race_code(ev["players"][opp_pid]["race"])
+            tech_to_army = min(tech_v / max(army_v, 200.0), 10.0)
+            bank_to_inc = min(float(s_now.get("bank", 0.0)) / max(float(s_now.get("income", 0.0)), 100.0), 10.0)
+            recent_upg = float(
+                sum(1 for sec, _ in ev["upgrades"][pid] if t - 60 <= sec <= t)
+            )
+            our_r = r1 if pid == 1 else r2
+            opp_r = r2 if pid == 1 else r1
             state_vec = [float(s_now.get(k, 0.0)) for k in STATE_KEYS] + [
                 float(t),
                 tech_to_army,
+                bank_to_inc,
+                recent_upg,
+                float(s_now.get("delta_army_60s", 0.0)),
+                float(s_now.get("delta_workers_60s", 0.0)),
                 1.0 if opp_r == "P" else 0.0,
                 1.0 if opp_r == "T" else 0.0,
                 1.0 if opp_r == "Z" else 0.0,
@@ -226,6 +256,7 @@ def _extract_decision_rows(args: tuple[str, str, int | None]) -> list[dict[str, 
                     "t": t,
                     "won": 1 if winner == pid else 0,
                     "action": act,
+                    **bin_a,
                     "army_val": army_v,
                     "tech_val": tech_v,
                     "tech_to_army": tech_to_army,
@@ -366,6 +397,71 @@ def run_study(pools: list[tuple[str, Path]], workers: int = 4) -> dict[str, Any]
         mu: _dr_summary((mu_arr == mu) & (t_arr >= 330)) for mu in matchup_keys
     }
 
+    # Independent binary DR treatments (eliminates priority-overlap distortion):
+    # Each treatment T_k in {0, 1} controls for state X_state + the other two binary actions.
+    bin_names = ("did_expand", "did_tech", "did_attack")
+    bin_mat = np.column_stack([np.asarray([r[k] for r in rows], dtype=np.int32) for k in bin_names])
+    binary_dr: dict[str, Any] = {}
+    for k_idx, bname in enumerate(bin_names):
+        treat = bin_mat[:, k_idx]
+        other_cols = [j for j in range(len(bin_names)) if j != k_idx]
+        X_ctrl = np.column_stack([X_state, bin_mat[:, other_cols].astype(np.float32)])
+        X_tr_feat = np.column_stack([X_ctrl, treat.astype(np.float32)])
+        q_bin = np.zeros((len(rows), 2), dtype=np.float64)
+        e_bin = np.zeros((len(rows), 2), dtype=np.float64)
+        for tr_i, va_i in gkf.split(X_tr_feat, y_dv, groups):
+            qm = HistGradientBoostingRegressor(
+                max_iter=160,
+                learning_rate=0.05,
+                max_leaf_nodes=24,
+                min_samples_leaf=40,
+                l2_regularization=2.0,
+                categorical_features=[X_tr_feat.shape[1] - 1],
+                random_state=42,
+            )
+            qm.fit(X_tr_feat[tr_i], y_dv[tr_i])
+            for tv in (0, 1):
+                Xc = X_tr_feat[va_i].copy()
+                Xc[:, -1] = float(tv)
+                q_bin[va_i, tv] = qm.predict(Xc)
+            em = HistGradientBoostingClassifier(
+                max_iter=140,
+                learning_rate=0.05,
+                max_leaf_nodes=24,
+                min_samples_leaf=40,
+                l2_regularization=2.0,
+                random_state=42,
+            )
+            em.fit(X_ctrl[tr_i], treat[tr_i])
+            e_bin[va_i] = em.predict_proba(X_ctrl[va_i])
+        psi_b = doubly_robust_scores(y_dv, treat, q_bin, e_bin, clip=PROPENSITY_CLIP)
+        tau = psi_b[:, 1] - psi_b[:, 0]
+
+        def _ate_slice(m: np.ndarray) -> dict[str, Any]:
+            nm = int(np.sum(m))
+            if nm < 40:
+                return {"n": nm}
+            return {
+                "n": nm,
+                "treat_rate": round(float(np.mean(treat[m])), 4),
+                "ate_delta_v90": round(float(np.mean(tau[m])), 4),
+                "se": round(float(np.std(tau[m], ddof=1) / np.sqrt(nm)), 4),
+            }
+
+        binary_dr[bname] = {
+            "all_states": _ate_slice(np.ones(len(rows), dtype=bool)),
+            "ahead_v_ge_60": _ate_slice(v_arr >= 0.60),
+            "even_40_60": _ate_slice((v_arr >= 0.40) & (v_arr < 0.60)),
+            "behind_v_lt_40": _ate_slice(v_arr < 0.40),
+            "low_army_lt_1500": _ate_slice((t_arr >= 360) & (army_arr < 1500.0)),
+            "mid_army_1500_3500": _ate_slice(
+                (t_arr >= 360) & (army_arr >= 1500.0) & (army_arr < 3500.0)
+            ),
+            "by_matchup_mid_late": {
+                mu: _ate_slice((mu_arr == mu) & (t_arr >= 330)) for mu in matchup_keys
+            },
+        }
+
     report: dict[str, Any] = {
         "n_replays": int(len(set(groups))),
         "n_decisions": int(len(rows)),
@@ -375,6 +471,7 @@ def run_study(pools: list[tuple[str, Path]], workers: int = 4) -> dict[str, Any]
             4,
         ),
         "overall_empirical": _summarize_bucket(rows),
+        "binary_dr_ate": binary_dr,
         "dr_regimes": {
             "all_states": _dr_summary(np.ones(len(rows), dtype=bool)),
             "early_3_5m": _dr_summary((t_arr >= 180) & (t_arr <= 300)),
