@@ -149,14 +149,22 @@ class ZergCombatExecutor:
 
         for u in army:
             if retreating:
-                u.move(rally)
+                if u.type_id == UnitTypeId.LURKERMPBURROWED:
+                    u(AbilityId.BURROWUP_LURKER)
+                else:
+                    u.move(rally)
             elif nearby_enemies.exists and (attacking or win_prob >= self.ENGAGE_THRESHOLD):
                 target = self._pick_target(u, nearby_enemies, tactic)
                 self._micro_unit(u, target, rally, engage=True, tactic=tactic, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
             elif attacking:
-                u.attack(enemy_target)
+                if u.type_id == UnitTypeId.LURKERMPBURROWED:
+                    u(AbilityId.BURROWUP_LURKER)
+                else:
+                    u.attack(enemy_target)
             else:
-                if u.distance_to(rally) > 8.0:
+                if u.type_id == UnitTypeId.LURKERMPBURROWED:
+                    u(AbilityId.BURROWUP_LURKER)
+                elif u.distance_to(rally) > 8.0:
                     u.attack(rally)
 
         return combat_snap
@@ -184,7 +192,20 @@ class ZergCombatExecutor:
         UnitTypeId: Any,
     ) -> None:
         if not engage:
-            unit.move(retreat_pos)
+            if unit.type_id == UnitTypeId.LURKERMPBURROWED:
+                unit(AbilityId.BURROWUP_LURKER)
+            else:
+                unit.move(retreat_pos)
+            return
+        if unit.type_id == UnitTypeId.LURKERMP:
+            if not getattr(target, "is_flying", False) and unit.distance_to(target) <= 8.0:
+                unit(AbilityId.BURROWDOWN_LURKER)
+            else:
+                unit.move(target.position)
+            return
+        if unit.type_id == UnitTypeId.LURKERMPBURROWED:
+            if getattr(target, "is_flying", False) or unit.distance_to(target) > 9.5:
+                unit(AbilityId.BURROWUP_LURKER)
             return
         if unit.type_id == UnitTypeId.RAVAGER and unit.distance_to(target) <= 9.0:
             unit(AbilityId.EFFECT_CORROSIVEBILE, target.position)

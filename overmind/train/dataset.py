@@ -38,6 +38,7 @@ class OfflineMacroDataset:
     target_bases: Optional[np.ndarray] = None  # (N,) float32 in [0, 1]
     target_gas: Optional[np.ndarray] = None    # (N,) float32 in [0, 1]
     unit_mix: Optional[np.ndarray] = None      # (N, 4) float32 [ling, roach, hydra, air]
+    sample_weights: Optional[np.ndarray] = None  # (N,) float32 trajectory EQ/macro weights
     num_games: int = 0
 
     def __post_init__(self) -> None:
@@ -67,6 +68,8 @@ class OfflineMacroDataset:
                 [tech_target_to_unit_mix(TechTarget(int(t))) for t in self.techs],
                 dtype=np.float32,
             )
+        if self.sample_weights is None:
+            self.sample_weights = np.ones(n, dtype=np.float32)
 
 
 @dataclass
@@ -126,6 +129,7 @@ def split_macro_by_game(
             target_bases=ds.target_bases[mask],
             target_gas=ds.target_gas[mask],
             unit_mix=ds.unit_mix[mask],
+            sample_weights=ds.sample_weights[mask],
             num_games=len(np.unique(gids)),
         )
 
@@ -196,6 +200,7 @@ def mix_rehearsal(
         target_bases=np.concatenate([live_ds.target_bases, boot_ds.target_bases[b_mask]], axis=0),
         target_gas=np.concatenate([live_ds.target_gas, boot_ds.target_gas[b_mask]], axis=0),
         unit_mix=np.concatenate([live_ds.unit_mix, boot_ds.unit_mix[b_mask]], axis=0),
+        sample_weights=np.concatenate([live_ds.sample_weights, boot_ds.sample_weights[b_mask]], axis=0),
         num_games=len(np.unique(all_gids)),
     )
 
@@ -231,12 +236,40 @@ def split_combat_by_game(
     return _slice(is_tr), _slice(is_val)
 
 
+def _trajectory_quality_weight(game: dict, steps: list[dict]) -> float:
+    """Compute trajectory weight favoring high-EQ 3-base macro ZvT/ZvP without downweighting ZvZ."""
+    # vs_zerg is feature index 3; ZvZ naturally stays 2-base early so keep uniform weight
+    if steps and float(steps[0]["s"][3]) > 0.5:
+        return 1.0
+    w5 = 0.0
+    b5 = 1.0
+    for st in steps:
+        t = float(st.get("t", st["s"][0] * 1200.0))
+        if t >= 290.0:
+            w5 = float(st["s"][4]) * 80.0
+            b5 = float(st["s"][5]) * 6.0
+            break
+    won = "Victory" in str(game.get("result", ""))
+    if w5 >= 35.0 and b5 >= 2.8:
+        w = 2.4
+    elif w5 >= 30.0:
+        w = 1.7
+    elif w5 > 0.0 and w5 < 22.0 and not won:
+        w = 0.3
+    else:
+        w = 0.7
+    eq = game.get("eq_score")
+    if eq is not None:
+        w *= float(max(0.35, min(1.3, (float(eq) - 60.0) / 30.0)))
+    return float(w)
+
+
 def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
     """Load all macro transitions from `*.jsonl` files under `trajectory_dir`."""
     from overmind.bot.rl_schema import TechTarget, tech_target_to_unit_mix
 
-    states, actions, rewards, next_states, dones, masks, gids, drs, postures, techs, tbs, tgs, umixes = (
-        [], [], [], [], [], [], [], [], [], [], [], [], []
+    states, actions, rewards, next_states, dones, masks, gids, drs, postures, techs, tbs, tgs, umixes, sws = (
+        [], [], [], [], [], [], [], [], [], [], [], [], [], []
     )
     num_games = 0
     for path in sorted(Path(trajectory_dir).glob("*.jsonl")):
@@ -250,6 +283,7 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
                 continue
             gid = num_games
             num_games += 1
+            traj_w = _trajectory_quality_weight(game, steps)
             for st in steps:
                 raw_a = int(st["a"])
                 if "posture" in st and "tech" in st:
@@ -285,6 +319,7 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
                     umixes.append([float(v) for v in raw_umix])
                 else:
                     umixes.append(list(tech_target_to_unit_mix(TechTarget(t_int))))
+                sws.append(traj_w)
                 gids.append(gid)
 
     if not states:
@@ -302,8 +337,12 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
             target_bases=np.zeros((0,), dtype=np.float32),
             target_gas=np.zeros((0,), dtype=np.float32),
             unit_mix=np.zeros((0, 4), dtype=np.float32),
+            sample_weights=np.zeros((0,), dtype=np.float32),
             num_games=0,
         )
+
+    sw_arr = np.asarray(sws, dtype=np.float32)
+    sw_arr = sw_arr / max(1e-6, float(np.mean(sw_arr)))
 
     return OfflineMacroDataset(
         states=np.asarray(states, dtype=np.float32),
@@ -319,6 +358,7 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
         target_bases=np.asarray(tbs, dtype=np.float32),
         target_gas=np.asarray(tgs, dtype=np.float32),
         unit_mix=np.asarray(umixes, dtype=np.float32),
+        sample_weights=sw_arr,
         num_games=num_games,
     )
 
