@@ -48,12 +48,12 @@ class ZergMacroExecutor:
         await self._manage_workers(bot, iteration)
         self._inject_and_creep(bot, AbilityId, BuffId, UnitTypeId)
         self._ensure_overlords(bot, UnitTypeId)
-        # 2. Model-directed strategy execution
+        # 2. Model-directed strategy execution (Overlords -> Bases -> Larva -> Queens -> Tech)
         await self._ensure_base_infrastructure(bot, posture, target_bases, target_gas, UnitTypeId)
+        self._spend_larva(bot, posture, tech_target, UnitTypeId, drone_ratio=dr)
         self._train_queens(bot, posture, UnitTypeId)
         await self._execute_tech_and_upgrades(bot, posture, tech_target, UnitTypeId)
         self._morph_ravagers_and_banes(bot, AbilityId, UnitTypeId)
-        self._spend_larva(bot, posture, tech_target, UnitTypeId, drone_ratio=dr)
 
     async def _manage_workers(self, bot: Any, iteration: int) -> None:
         """Eliminate idle-drone bleed and rebalance mineral/gas saturation."""
