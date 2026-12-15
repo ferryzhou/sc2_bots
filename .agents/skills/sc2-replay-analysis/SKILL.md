@@ -93,6 +93,11 @@ is_throw = (not our_won) and (peak_p >= 0.60)
   ```bash
   $PYTHON analysis/macro_decision_eval.py --pool aa:<aa_dir> --pool human:<human_dir> --workers 4
   ```
+- **Live Fog-of-War Macro Policy & DR-OPE (`analysis/fow_macro_policy.py` + `analysis/fow_macro_q.joblib`):** 100% live-observable macro director (`<1 ms`, zero omniscient inputs; DR-OPE `+0.79 pp`, `z=3.34` gated; `+0.56 pp`, `z=2.54` pure macro):
+  ```python
+  from analysis.fow_macro_policy import recommend_macro_action
+  rec = recommend_macro_action(self_snap, time_sec=420.0, opp_race="Z", use_attack_gate=True)
+  ```
 - **Per-Matchup Calibration & Confident-Error Audit (`analysis/error_audit.py`):** Audits top confident misses (`|y - p| > 0.70`) and per-matchup AUC/Brier/ECE for both omniscient v5 and $V_{\text{fow}}$:
   ```bash
   $PYTHON analysis/error_audit.py --pool aa:<aa_dir> --pool human:<human_dir> --workers 4
