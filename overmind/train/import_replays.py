@@ -711,9 +711,25 @@ def cmd_download(args: argparse.Namespace) -> int:
     s3 = requests.Session()  # omit Authorization for S3 presigned URLs
 
     bot_ids = [int(x.strip()) for x in args.bot_ids.split(",") if x.strip()]
+    bot_race_cache: dict[int, str] = {}
+
+    def _get_bot_race(b_id: int) -> str:
+        if b_id not in bot_race_cache:
+            br = api.get(f"https://aiarena.net/api/bots/{b_id}/", timeout=20)
+            if br.status_code == 200:
+                pr = br.json().get("plays_race") or {}
+                bot_race_cache[b_id] = str(pr.get("label", "")).upper()
+            else:
+                bot_race_cache[b_id] = ""
+        return bot_race_cache[b_id]
+
     downloaded = 0
     for bid in bot_ids:
-        url = f"https://aiarena.net/api/match-participations/?bot={bid}&ordering=-match&limit={args.limit_per_bot * 2}"
+        want_res = "loss" if args.losses_to_zerg else ("win" if args.wins_only else "")
+        page_limit = min(200, args.limit_per_bot * (6 if args.losses_to_zerg else 2))
+        url = f"https://aiarena.net/api/match-participations/?bot={bid}&ordering=-match&limit={page_limit}"
+        if want_res:
+            url += f"&result={want_res}"
         r = api.get(url, timeout=30)
         r.raise_for_status()
         parts = r.json().get("results", [])
@@ -722,7 +738,7 @@ def cmd_download(args: argparse.Namespace) -> int:
             if got_for_bot >= args.limit_per_bot:
                 break
             res_str = str(part.get("result", "")).lower()
-            if args.wins_only and res_str != "win":
+            if want_res and res_str != want_res:
                 continue
             mid = part.get("match")
             out_path = REPLAY_DIR / f"match_{mid}.SC2Replay"
@@ -733,6 +749,16 @@ def cmd_download(args: argparse.Namespace) -> int:
             if mr.status_code != 200:
                 continue
             mdata = mr.json()
+            if args.losses_to_zerg:
+                # Verify the winning opponent is Zerg before downloading
+                mp_r = api.get(f"https://aiarena.net/api/match-participations/?match={mid}", timeout=20)
+                if mp_r.status_code != 200:
+                    continue
+                opp_parts = [p for p in mp_r.json().get("results", []) if int(p.get("bot", -1)) != bid]
+                if not opp_parts or str(opp_parts[0].get("result", "")).lower() != "win":
+                    continue
+                if _get_bot_race(int(opp_parts[0]["bot"])) != "Z":
+                    continue
             result_obj = mdata.get("result") or {}
             replay_url = result_obj.get("replay_file") if isinstance(result_obj, dict) else None
             if not replay_url:
@@ -742,7 +768,8 @@ def cmd_download(args: argparse.Namespace) -> int:
                 out_path.write_bytes(dl.content)
                 downloaded += 1
                 got_for_bot += 1
-                print(f"  [bot {bid}] downloaded match_{mid}.SC2Replay ({res_str})", flush=True)
+                tag = "Zerg-win-vs" if args.losses_to_zerg else res_str
+                print(f"  [bot {bid}] downloaded match_{mid}.SC2Replay ({tag})", flush=True)
     print(f"Downloaded {downloaded} new replays into {REPLAY_DIR}", flush=True)
     return 0
 
@@ -755,9 +782,15 @@ def cmd_convert(args: argparse.Namespace) -> int:
         raise SystemExit(f"No .SC2Replay files found in {args.replay_dir}")
 
     converted_games = 0
+    skipped = 0
     total_steps = 0
     errors = 0
     for rp in replays:
+        if args.skip_existing:
+            existing = list(TRAJ_DIR.glob(f"bootstrap_{rp.stem}_p*.jsonl"))
+            if existing:
+                skipped += len(existing)
+                continue
         try:
             trajs = convert_replay(rp, sc2reader_mod)
         except Exception as exc:
@@ -772,7 +805,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
             converted_games += 1
             total_steps += tr["num_steps"]
     print(
-        f"Converted {converted_games} Zerg trajectories ({total_steps} steps, {errors} parse errors) -> {TRAJ_DIR}",
+        f"Converted {converted_games} new Zerg trajectories ({total_steps} steps, skipped={skipped}, {errors} parse errors) -> {TRAJ_DIR}",
         flush=True,
     )
     return 0
@@ -783,13 +816,15 @@ def main() -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_dl = sub.add_parser("download", help="Download AI Arena replays for top Zerg bots")
-    p_dl.add_argument("--bot-ids", required=True, help="Comma-separated AI Arena Zerg bot IDs")
+    p_dl.add_argument("--bot-ids", required=True, help="Comma-separated AI Arena bot IDs")
     p_dl.add_argument("--limit-per-bot", type=int, default=15)
     p_dl.add_argument("--wins-only", action="store_true")
+    p_dl.add_argument("--losses-to-zerg", action="store_true", help="Download replays where a Zerg opponent beat these bots")
 
     p_cv = sub.add_parser("convert", help="Convert .SC2Replay files into OvermindBot JSONL trajectories")
     p_cv.add_argument("--replay-dir", type=Path, default=REPLAY_DIR)
     p_cv.add_argument("--wins-only", action="store_true")
+    p_cv.add_argument("--skip-existing", action="store_true")
 
     args = parser.parse_args()
     if args.cmd == "download":
