@@ -82,9 +82,9 @@ All items below are merged to `main` (verified with `25/25` passing `pytest anal
 
 | Component | File(s) | Verified Quality (5-Fold `GroupKFold` OOF) |
 |---|---|---|
-| **Omniscient `v5`** | `analysis/win_prob_model.py`, `win_prob_weights.json`, `win_prob_gbdt.joblib` | Overall `0.8531` AUC (`pre-75%` `0.962`), AI Arena `0.9054`, Human Pro `0.7577`, ECE `0.0155`; `predict_win_prob_batch()` (~100x faster) |
+| **Omniscient `v5` (+ Comp Counters)** | `analysis/win_prob_model.py`, `win_prob_weights.json`, `win_prob_gbdt.joblib` | Retrained on `1,222` online replays with 5 exact-antisymmetric composition hard-counters: `pre-75%` **Human Pro `0.860`** (`+3.2 pp`), **AI Arena `0.999`**, **`TvZ 0.948`** (`+3.3 pp`); `predict_win_prob_batch()` (~100x faster) |
 | **Action-Aware `v5`** | `analysis/win_prob_actions_gbdt.joblib` (`--with-actions`) | `0.922` GBDT AUC on action-bearing games (`load_level=4`) |
-| **Live Fog-of-War `fow_v3`** | `analysis/fow_win_prob.py`, `fow_win_prob_gbdt.joblib` | Overall **`0.8189`** AUC (**`90.3%`** retention), AI Arena **`0.8884`** (**`95.8%`** retention), Human Pro `0.6863`, **ECE `0.0082`** (`<1 ms`, zero omniscient inputs) |
+| **Live FoW `fow_v3` & `fow_scout_v1`** | `analysis/fow_win_prob.py`, `fow_win_prob_gbdt.joblib`, `fow_scout_win_prob_gbdt.joblib` | Zero-scouting `fow_v3`: `0.888` AI Arena AUC (`0.0082` ECE). With optional 60s-lagged `scout_intel` (`fow_scout_v1`, `1,403` replays): **`0.9018` AI Arena AUC (`99.6%` of oracle)**, **`+3.05 pp` late game**, **`0.0030` ECE** (`<1 ms`) |
 | **Live FoW Macro Policy `v2`** | `analysis/fow_macro_policy.py`, `fow_macro_q.joblib` (`220 KB`) | `120s` horizon + live power-spike timing features; DR-OPE `q_gated` **`+1.19 ± 0.26 pp` (`z=4.56`)** overall, **`+1.22 pp` (`z=3.56`)** AI Arena; `q_macro_only` **`+0.86 pp` (`z=3.43`)** |
 | **Doubly Robust Macro $Q(s, a)$** | `analysis/macro_decision_eval.py`, `analysis/horizon_ablation.py` | 9-matchup DR tables + overlap-free binary DR ATEs + 5-horizon (`60s–terminal`) & power-spike timing ablation (`ATTACK` jumps `+1.63 → +4.51 pp` on fresh splash/Medivac spike) |
 | **Dense RL Shaping API** | `analysis/shaping.py`, `analysis/tests/test_shaping.py` | Frozen Ng–Harada–Russell potential-based shaping (`win_prob` & `logit` modes), exact telescoping & P1↔P2 zero-sum |

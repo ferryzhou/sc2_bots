@@ -5,9 +5,11 @@ Quick reference for plugging our frozen `analysis/` models into `phoenix/`, `arc
 ---
 
 ## 1. Live Fog-of-War Win Probability (`analysis/fow_win_prob.py`)
-- **Artifact:** `analysis/fow_win_prob_gbdt.joblib` (`~340 KB`, `<1 ms` per call)
-- **Quality (5-fold GroupKFold OOF):** **`~0.89` AI Arena AUC** (~`95.5%+` of omniscient `v5`), **`~0.010` ECE**
-- **Best use:** Query every 5–10s in `phoenix/` or `archon/` to detect **Ahead (`v_fow >= 0.60`)** (suppress extra tech sprawl!) vs **Behind (`v_fow < 0.40`)** (prioritize comeback expansion!).
+- **Artifacts:** `analysis/fow_win_prob_gbdt.joblib` (`fow_v3`, zero scouting) and `analysis/fow_scout_win_prob_gbdt.joblib` (`fow_scout_v1`, 60s-lagged scout memory, `340 KB`, `<1 ms` per call)
+- **Quality (5-fold GroupKFold OOF, `1,403` online replays):**
+  - Without scouting (`fow_v3`): `0.883–0.888` AI Arena AUC, `0.0082` ECE.
+  - **With `scout_intel` (`fow_scout_v1`):** **`0.9018` AI Arena AUC (`99.6%` of omniscient `v5` `0.9033`)**, **`+3.05 pp`** late-game AUC, **`0.0030` overall ECE**.
+- **Best use:** Query every 5–10s in `phoenix/` or `archon/` to detect **Ahead (`v_fow >= 0.60`)** (suppress extra tech sprawl!) vs **Behind (`v_fow < 0.40`)** (prioritize comeback expansion!). Passing `scout_intel` auto-routes to `fow_scout_v1`; omitting it falls back cleanly to `fow_v3`.
 
 ```python
 from analysis.fow_win_prob import predict_fow_win_prob
@@ -29,6 +31,13 @@ p_live = predict_fow_win_prob(
     },
     time_sec=self.time,
     opp_race="T",  # "P" | "T" | "Z"
+    scout_intel={  # Optional: omit to use zero-scouting fow_v3
+        "scouted_enemy_bases": last_seen_enemy_bases,
+        "scouted_enemy_tech_tier": last_seen_tech_tier,  # 1, 2, or 3
+        "scouted_enemy_air": 1.0 if seen_enemy_air else 0.0,
+        "scouted_enemy_cloak": 1.0 if seen_enemy_cloak else 0.0,
+        "scouted_army_val_lag60": last_seen_enemy_army_val,
+    },
 )
 ```
 

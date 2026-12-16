@@ -84,10 +84,15 @@ is_throw = (not our_won) and (peak_p >= 0.60)
   from analysis.shaping import compute_replay_shaping, shaping_reward
   traj = compute_replay_shaping("game.SC2Replay", our_pid=1, step_sec=15, gamma=0.99)
   ```
-- **Fog-of-War Value Model (`analysis/fow_win_prob.py` + `analysis/fow_win_prob_gbdt.joblib`):** Strictly live-observable win probability (`self + combat kills/frontline`, `0.883` AUC on AI Arena bots, `94.4%` retention vs omniscient v5):
+- **Fog-of-War Value Model (`analysis/fow_win_prob.py` + `fow_win_prob_gbdt.joblib` / `fow_scout_win_prob_gbdt.joblib`):** Strictly live-observable win probability (`0.888` AI Arena AUC without scouting; **`0.9018` AI Arena AUC = `99.6%` of oracle, `0.0030` ECE** when `scout_intel` is passed):
   ```python
   from analysis.fow_win_prob import predict_fow_win_prob
-  p_live = predict_fow_win_prob(self_snap, time_sec=420.0, opp_race="T")
+  p_live = predict_fow_win_prob(
+      self_snap,
+      time_sec=420.0,
+      opp_race="T",
+      scout_intel={"scouted_enemy_bases": 2, "scouted_enemy_tech_tier": 2, "scouted_army_val_lag60": 1400},
+  )
   ```
 - **Propensity-Adjusted (Doubly Robust) Macro Decision $Q(s, a)$ (`analysis/macro_decision_eval.py`):** Estimates state-conditioned and DR-debiased 90-second value lift across `EXPAND`, `ADD_TECH`, `ATTACK`, and `BUILD_ARMY`, including per-matchup splits:
   ```bash
