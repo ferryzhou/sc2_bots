@@ -76,13 +76,22 @@ The SC2 replay analyzer and live win-probability models live in `analysis/`:
 
 ---
 
-## 4. Open / Suggested Next Steps
+## 4. Completed Suite & Live Bot Handoff (PRs #273 – #303+)
 
-1. **Human Pro generalization gap (v5 complete & retrained on 825 replays — PR #273):**
-   - Fixed missing army/morph unit costs in `analysis/loss_analysis.py` and filtered cosmetic `RewardDance*` / `GameHeart*` upgrades in `analysis/replay_features.py`.
-   - Added 14 exact-antisymmetric v5 features, tightened Logistic L2 & GBDT regularization, shifted ensemble blend to `0.30 Log + 0.70 GBDT`, and retrained `win_prob_weights.json` & `win_prob_gbdt.joblib` on `825` clean online replays (`500` AI Arena + `325` Human Pro).
-   - Human Pro own-pool CV jumped `0.781 -> 0.832` (`load_level=3`) and **`0.876`** (`--with-actions`).
-2. **`SUPPLY_BLOCK` flag (calibrated — `1.09x NEUTRAL -> 1.67x SIGNAL` combined / `2.42x SIGNAL` Human Pro):**
-   - Tightened trigger in `analysis/replay_features.py` to `supply_block_frac >= 0.20 or supply_block_max_streak_sec >= 60.0` (100% opponent-blind). All **10/10 flags** are now `SIGNAL` on the 825-replay pool (`20/20` fault-injection recall).
-3. **Replay dataset on new PC / remote:** Raw `.SC2Replay` files in `results/` are gitignored and not in Git; re-fetch AI Arena replays via `harness/ladder_replays.py` (or `analysis/aa_download.py`) when running benchmarks on a fresh machine.
-4. **Workspace guardrails (complete):** Committed repo-level `AGENTS.md` and made `.agents/skills/aiarena-release/SKILL.md` machine-portable so anti-regression release rules and analyzer invariants are enforced automatically on every machine.
+All items below are merged to `main` (verified with `25/25` passing `pytest analysis/tests/` invariants, `max_err = 4.44e-16` antisymmetry, `20/20` fault-injection recall, `0` sign-inverted causal bullets, and online-only replay pools):
+
+| Component | File(s) | Verified Quality (5-Fold `GroupKFold` OOF) |
+|---|---|---|
+| **Omniscient `v5`** | `analysis/win_prob_model.py`, `win_prob_weights.json`, `win_prob_gbdt.joblib` | Overall `0.8531` AUC (`pre-75%` `0.962`), AI Arena `0.9054`, Human Pro `0.7577`, ECE `0.0155`; `predict_win_prob_batch()` (~100x faster) |
+| **Action-Aware `v5`** | `analysis/win_prob_actions_gbdt.joblib` (`--with-actions`) | `0.922` GBDT AUC on action-bearing games (`load_level=4`) |
+| **Live Fog-of-War `fow_v3`** | `analysis/fow_win_prob.py`, `fow_win_prob_gbdt.joblib` | Overall **`0.8189`** AUC (**`90.3%`** retention), AI Arena **`0.8884`** (**`95.8%`** retention), Human Pro `0.6863`, **ECE `0.0082`** (`<1 ms`, zero omniscient inputs) |
+| **Live FoW Macro Policy `v2`** | `analysis/fow_macro_policy.py`, `fow_macro_q.joblib` (`220 KB`) | `120s` horizon + live power-spike timing features; DR-OPE `q_gated` **`+1.19 ± 0.26 pp` (`z=4.56`)** overall, **`+1.22 pp` (`z=3.56`)** AI Arena; `q_macro_only` **`+0.86 pp` (`z=3.43`)** |
+| **Doubly Robust Macro $Q(s, a)$** | `analysis/macro_decision_eval.py`, `analysis/horizon_ablation.py` | 9-matchup DR tables + overlap-free binary DR ATEs + 5-horizon (`60s–terminal`) & power-spike timing ablation (`ATTACK` jumps `+1.63 → +4.51 pp` on fresh splash/Medivac spike) |
+| **Dense RL Shaping API** | `analysis/shaping.py`, `analysis/tests/test_shaping.py` | Frozen Ng–Harada–Russell potential-based shaping (`win_prob` & `logit` modes), exact telescoping & P1↔P2 zero-sum |
+| **Error & Calibration Audit** | `analysis/error_audit.py` | Per-matchup AUC (`PvP 0.881` → `TvZ 0.830`); `69.9%` of confident misses (`|y-p|>0.70`) are real future throws/base-races, only `7.4%` final-minute upsets |
+| **Repo Guardrails & Skills** | `AGENTS.md`, `.agents/skills/sc2-replay-analysis/SKILL.md`, `.agents/skills/aiarena-release/SKILL.md` | Machine-portable skills & mandatory anti-regression / analyzer invariants |
+
+### Ready-to-Execute Next Steps (in Separate Bot-Dev Conversations)
+1. **PhoenixBot (`phoenix/`):** Follow [`docs/phoenix_throw_forensics.md`](phoenix_throw_forensics.md) to implement & A/B-gate the 3 isolated throw fixes (tech-sprawl/HT gating, `Charge`-first / `DESIRED_UPGRADES` fix, 3+ base front Shield Batteries).
+2. **Live Bot & RL Integration (`phoenix/`, `archon/`, `overmind/`):** Follow [`docs/fow_bot_integration.md`](fow_bot_integration.md) to wire `predict_fow_win_prob`, `recommend_macro_action` (`q_gated` / `q_macro_only`), and `compute_replay_shaping` into live A/B-gated experiments.
+3. **Replay dataset on fresh machines:** Raw `.SC2Replay` files are gitignored; re-fetch AI Arena replays via `harness/ladder_replays.py` (or `analysis/aa_download.py`) and Human Pro replays via `analysis/spawningtool_download.py`.

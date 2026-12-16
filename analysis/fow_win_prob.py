@@ -154,6 +154,21 @@ FOW_COMBAT_EXTRA_KEYS: tuple[str, ...] = (
 
 FOW_COMBAT_KEYS: tuple[str, ...] = FOW_SELF_KEYS + FOW_COMBAT_EXTRA_KEYS
 
+_KEY_SPIKE_UPGRADES: frozenset[str] = frozenset(
+    {
+        "BlinkTech", "Charge", "ExtendedThermalLance", "WarpGateResearch", "PsiStormTech",
+        "ProtossGroundWeaponsLevel1", "ProtossGroundWeaponsLevel2",
+        "Stimpack", "ShieldWall", "PunisherGrenades", "TerranInfantryWeaponsLevel1",
+        "TerranInfantryWeaponsLevel2", "TerranVehicleWeaponsLevel1", "BansheeCloak",
+        "zerglingmovementspeed", "CentrificalHooks", "GlialReconstitution",
+        "EvolveMuscularAugments", "EvolveGroovedSpines", "ZergMeleeWeaponsLevel1",
+        "ZergMissileWeaponsLevel1",
+    }
+)
+_POWER_SPLASH_UNITS: frozenset[str] = frozenset(
+    {"Colossus", "HighTemplar", "Archon", "SiegeTank", "Medivac", "Liberator", "LurkerMP", "Mutalisk", "BroodLord"}
+)
+
 DERIVED_RATIO_KEYS: tuple[str, ...] = (
     "workers_per_min",
     "army_per_min",
@@ -166,6 +181,10 @@ DERIVED_RATIO_KEYS: tuple[str, ...] = (
     "enemy_bases_killed",
     "enemy_air_killed",
     "enemy_cloak_killed",
+    "recent_upgrades_60s",
+    "key_spike_just_finished_60s",
+    "key_spike_imminent_30s",
+    "splash_unit_spike_60s",
 )
 
 META_KEYS: tuple[str, ...] = (
@@ -225,6 +244,10 @@ def build_fow_vector(
                 float(intel.get("enemy_bases_killed", snap.get("enemy_bases_killed", 0.0))),
                 float(intel.get("enemy_air_killed", snap.get("enemy_air_killed", 0.0))),
                 float(intel.get("enemy_cloak_killed", snap.get("enemy_cloak_killed", 0.0))),
+                float(intel.get("recent_upgrades_60s", snap.get("recent_upgrades_60s", 0.0))),
+                float(intel.get("key_spike_just_finished_60s", snap.get("key_spike_just_finished_60s", 0.0))),
+                float(intel.get("key_spike_imminent_30s", snap.get("key_spike_imminent_30s", 0.0))),
+                float(intel.get("splash_unit_spike_60s", snap.get("splash_unit_spike_60s", 0.0))),
             ]
         )
     vec.extend([float(time_sec), opp_p, opp_t, opp_z])
@@ -232,24 +255,36 @@ def build_fow_vector(
 
 
 def _combat_intel_at(ev: dict[str, Any], opp_pid: int, cutoff: int) -> dict[str, float]:
-    """Strictly live-observable enemy unit kills by our player up to `cutoff`."""
+    """Strictly live-observable enemy unit kills + own power-spike timing signals at `cutoff`."""
+    our_pid = 3 - opp_pid
     bases_k = 0
     air_k = 0
     cloak_k = 0
+    splash_new = 0
     for u in ev["units"].values():
-        u_pid, u_name, _, died_s = u[0], u[1], u[2], u[3]
-        if u_pid != opp_pid or died_s is None or died_s > cutoff:
-            continue
-        if u_name in _TOWNHALL_TYPES:
-            bases_k += 1
-        if u_name in _AIR_KILL_TYPES:
-            air_k += 1
-        if u_name in _CLOAK_KILL_TYPES:
-            cloak_k += 1
+        u_pid, u_name, born_s, died_s = u[0], u[1], u[2], u[3]
+        if u_pid == opp_pid and died_s is not None and died_s <= cutoff:
+            if u_name in _TOWNHALL_TYPES:
+                bases_k += 1
+            if u_name in _AIR_KILL_TYPES:
+                air_k += 1
+            if u_name in _CLOAK_KILL_TYPES:
+                cloak_k += 1
+        elif u_pid == our_pid and u_name in _POWER_SPLASH_UNITS and born_s is not None and cutoff - 60 <= born_s <= cutoff:
+            splash_new += 1
+    upgs = ev["upgrades"][our_pid]
     return {
         "enemy_bases_killed": float(bases_k),
         "enemy_air_killed": float(air_k),
         "enemy_cloak_killed": float(cloak_k),
+        "recent_upgrades_60s": float(sum(1 for sec, _ in upgs if cutoff - 60 <= sec <= cutoff)),
+        "key_spike_just_finished_60s": float(
+            sum(1 for sec, name in upgs if name in _KEY_SPIKE_UPGRADES and cutoff - 60 <= sec <= cutoff)
+        ),
+        "key_spike_imminent_30s": float(
+            sum(1 for sec, name in upgs if name in _KEY_SPIKE_UPGRADES and cutoff < sec <= cutoff + 30)
+        ),
+        "splash_unit_spike_60s": float(min(splash_new, 5)),
     }
 
 
@@ -420,7 +455,7 @@ def run_benchmark(
         final_lr = _make_logreg()
         final_lr.fit(X_combat, y)
         bundle = {
-            "version": "fow_v2",
+            "version": "fow_v3",
             "feature_keys": list(FOW_COMBAT_KEYS) + list(DERIVED_RATIO_KEYS) + list(META_KEYS),
             "include_derived": True,
             "model": final_gbdt,
