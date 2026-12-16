@@ -1,0 +1,39 @@
+{
+  "since": "2026-12-16T21:31:06",
+  "games": 5,
+  "wins": 3,
+  "losses": 2,
+  "errors": 1,
+  "mle_elo": 1588.0,
+  "mean_pre75_win_prob": 0.4908,
+  "mean_gas_float": 98.4,
+  "never_built_tech_count": 0,
+  "per_opponent": {
+    "Krillin": {
+      "W": 1,
+      "L": 0,
+      "E": 0
+    },
+    "Chance": {
+      "W": 1,
+      "L": 0,
+      "E": 1
+    },
+    "CompetitiveBotTest": {
+      "W": 1,
+      "L": 0,
+      "E": 0
+    },
+    "Stockfish": {
+      "W": 0,
+      "L": 1,
+      "E": 0
+    },
+    "mini-puck": {
+      "W": 0,
+      "L": 1,
+      "E": 0
+    }
+  },
+  "win_rate": 0.6
+}
