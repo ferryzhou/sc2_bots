@@ -32,6 +32,28 @@ HIGH_VALUE_NAMES = frozenset({
     "VIPER",
 })
 
+LIGHT_BIO_NAMES = frozenset({
+    "MARINE",
+    "ZERGLING",
+    "BANELING",
+    "ZEALOT",
+    "ADEPT",
+    "HYDRALISK",
+    "SCV",
+    "PROBE",
+    "DRONE",
+})
+
+SIEGED_STATIC_NAMES = frozenset({
+    "SIEGETANKSIEGED",
+    "LURKERMPBURROWED",
+    "LIBERATORAG",
+    "PLANETARYFORTRESS",
+    "BUNKER",
+    "PHOTONCANNON",
+    "SHIELDBATTERY",
+})
+
 
 class ZergCombatExecutor:
     """Controls army posture and unit micro using (P(win_fight), CombatTactic) from CombatEvaluator."""
@@ -145,7 +167,11 @@ class ZergCombatExecutor:
             and win_prob >= 0.52
             and (combat_snap.own_value >= 1200.0 or bot.supply_used >= 145)
         )
-        retreating = nearby_enemies.exists and win_prob < self.RETREAT_THRESHOLD and bot.supply_used < 165
+        retreating = (
+            nearby_enemies.exists
+            and win_prob < self.RETREAT_THRESHOLD
+            and (bot.supply_used < 165 or combat_snap.enemy_splash_count >= 2)
+        )
 
         for u in army:
             if retreating:
@@ -170,6 +196,19 @@ class ZergCombatExecutor:
         return combat_snap
 
     def _pick_target(self, unit: Any, enemies: Any, tactic: CombatTactic) -> Any:
+        uname = getattr(unit.type_id, "name", "")
+        if uname == "BANELING":
+            light = enemies.filter(lambda e: getattr(e.type_id, "name", "") in LIGHT_BIO_NAMES)
+            if light.exists:
+                near_light = light.closer_than(10.0, unit)
+                if near_light.exists:
+                    return near_light.closest_to(unit)
+        if uname == "RAVAGER":
+            sieged = enemies.filter(lambda e: getattr(e.type_id, "name", "") in SIEGED_STATIC_NAMES)
+            if sieged.exists:
+                near_sieged = sieged.closer_than(9.5, unit)
+                if near_sieged.exists:
+                    return near_sieged.closest_to(unit)
         if tactic == CombatTactic.FOCUS_HIGH_VALUE:
             hv = enemies.filter(
                 lambda e: getattr(e.type_id, "name", "") in HIGH_VALUE_NAMES
