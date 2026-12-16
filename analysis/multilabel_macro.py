@@ -167,6 +167,89 @@ def classify_simultaneous_levers(
     }
 
 
+LOW_COST_SCOUT_UNITS: frozenset[str] = frozenset(
+    {
+        "Probe",
+        "SCV",
+        "Drone",
+        "Zergling",
+        "Overlord",
+        "Adept",
+        "Reaper",
+        "Observer",
+        "Overseer",
+        "Changeling",
+        "Phoenix",
+        "Hellion",
+        "Marine",
+        "Zealot",
+    }
+)
+
+LEVER_HORIZONS: dict[str, int] = {
+    "EXPAND": 120,
+    "UPGRADE": 180,
+    "SCOUT": 120,
+    "HARASS": 120,
+    "FULL_ATTACK": 120,
+}
+
+
+def compute_scout_age_sec(ev: dict[str, Any], pid: int, t: int, cap_sec: float = 180.0) -> float:
+    """Seconds since `pid`'s last intel/scouting contact <= t (strictly result-blind)."""
+    last_sec = 0.0
+    for u in ev["units"].values():
+        u_pid, u_name, born_sec = u[0], u[1], u[2]
+        if u_pid != pid or born_sec is None or born_sec > t:
+            continue
+        if u_name in EXPLICIT_SCOUT_UNITS or (born_sec < 360 and u_name in EARLY_SCOUT_AIR):
+            if born_sec > last_sec:
+                last_sec = float(born_sec)
+
+    opp_pid = 3 - pid
+    m_own = ev.get("main_loc", {}).get(pid)
+    m_opp = ev.get("main_loc", {}).get(opp_pid)
+    for d_sec, d_pid, d_name, dx, dy in ev.get("death_events", []):
+        if d_sec > t:
+            continue
+        # Killing an enemy unit or losing a scout on the enemy half refreshes intel
+        if d_pid == opp_pid:
+            if d_sec > last_sec:
+                last_sec = float(d_sec)
+        elif d_pid == pid and m_own and m_opp and dx is not None and dy is not None:
+            if math.hypot(dx - m_opp[0], dy - m_opp[1]) < math.hypot(dx - m_own[0], dy - m_own[1]):
+                if d_sec > last_sec:
+                    last_sec = float(d_sec)
+
+    return float(min(max(float(t) - last_sec, 0.0), cap_sec))
+
+
+def build_multilabel_state(
+    snap: dict[str, Any],
+    time_sec: float,
+    opp_race: str,
+    v_fow: float,
+    *,
+    scout_age_sec: float = 60.0,
+    recent_upgrades_60s: float = 0.0,
+    key_spike_just_finished_60s: float = 0.0,
+    key_spike_imminent_30s: float = 0.0,
+    splash_unit_spike_60s: float = 0.0,
+) -> list[float]:
+    """Build strictly live-observable state vector for Layer 2 simultaneous levers."""
+    base = fmp.build_fow_macro_state(
+        snap,
+        time_sec,
+        opp_race,
+        v_fow,
+        recent_upgrades_60s=recent_upgrades_60s,
+        key_spike_just_finished_60s=key_spike_just_finished_60s,
+        key_spike_imminent_30s=key_spike_imminent_30s,
+        splash_unit_spike_60s=splash_unit_spike_60s,
+    )
+    return base + [float(min(max(scout_age_sec, 0.0), 180.0))]
+
+
 def _extract_ml_rows(args: tuple[str, str, int | None, int]) -> list[dict[str, Any]]:
     """Worker-safe extractor for Layer 2 simultaneous binary levers."""
     pool_label, rp_str, winner_override, horizon_sec = args
@@ -188,17 +271,21 @@ def _extract_ml_rows(args: tuple[str, str, int | None, int]) -> list[dict[str, A
 
     max_t = min(dur, 1080)
     cutoffs = list(range(180, max_t + 1, 30))
-    pairs = {t: rf.extract_pair_at(ev, t) for t in cutoffs}
+    # Include 180s lookahead cutoffs for UPGRADE horizon when within replay length
+    all_t = sorted({t for t in cutoffs} | {t + 180 for t in cutoffs if t + 180 <= dur})
+    pairs = {t: rf.extract_pair_at(ev, t) for t in all_t}
 
     rows: list[dict[str, Any]] = []
     for t in cutoffs:
         t30 = t + 30
         th = t + horizon_sec
+        th180 = t + 180
         if t30 not in pairs or th not in pairs:
             continue
         p_now = pairs[t]
         p_30 = pairs[t30]
         p_h = pairs[th]
+        p_h180 = pairs.get(th180)
         for pid in (1, 2):
             opp_pid = 3 - pid
             our_r = r1 if pid == 1 else r2
@@ -208,6 +295,7 @@ def _extract_ml_rows(args: tuple[str, str, int | None, int]) -> list[dict[str, A
             levers = classify_simultaneous_levers(ev, pid, t, s_now, s_30, window=30)
             intel = fow._combat_intel_at(ev, opp_pid, t)
             spikes = fmp.extract_timing_spikes(ev, pid, t)
+            scout_age = compute_scout_age_sec(ev, pid, t)
             rows.append(
                 {
                     "replay_id": Path(rp_str).name,
@@ -218,6 +306,7 @@ def _extract_ml_rows(args: tuple[str, str, int | None, int]) -> list[dict[str, A
                     "t": t,
                     "levers": levers,
                     "spikes": spikes,
+                    "scout_age_sec": scout_age,
                     "snap_now": {
                         k: float(s_now.get(k, 0.0))
                         for k in set(fmp.FOW_MACRO_STATE_KEYS) | {"delta_army_60s", "delta_workers_60s"}
@@ -229,6 +318,8 @@ def _extract_ml_rows(args: tuple[str, str, int | None, int]) -> list[dict[str, A
                     "ctx_now": p_now["context"],
                     "diff_h": p_h["diff"],
                     "ctx_h": p_h["context"],
+                    "diff_h180": p_h180["diff"] if p_h180 is not None else None,
+                    "ctx_h180": p_h180["context"] if p_h180 is not None else None,
                 }
             )
     return rows
@@ -263,6 +354,9 @@ def lever_gate_mask(
         # Don't sink money into upgrades while actively being overrun at home with tiny army
         return ~((front < 0.25) & (army < 800.0))
     if lever == "SCOUT":
+        # Only prompt active scouting when intel is stale (>= 45s since last contact/scout)
+        if "scout_age_sec" in snap_arrays:
+            return snap_arrays["scout_age_sec"] >= 45.0
         return np.ones(n, dtype=bool)
     return np.ones(n, dtype=bool)
 
@@ -296,7 +390,20 @@ def run_multilabel_macro_eval(
     v_h = wpm.predict_win_prob_batch(
         [r["diff_h"] for r in rows], [r["pid"] for r in rows], [r["ctx_h"] for r in rows]
     )
-    y_dv = np.asarray([float(vh) - float(vn) for vn, vh in zip(v_now, v_h)], dtype=np.float64)
+    y_dv120 = np.asarray([float(vh) - float(vn) for vn, vh in zip(v_now, v_h)], dtype=np.float64)
+
+    # 180s horizon target for UPGRADE (only on rows where t + 180 <= replay length)
+    has_h180 = np.asarray([r["diff_h180"] is not None for r in rows], dtype=bool)
+    h180_idx = np.nonzero(has_h180)[0]
+    y_dv180 = y_dv120.copy()
+    if len(h180_idx) > 0:
+        v_h180 = wpm.predict_win_prob_batch(
+            [rows[i]["diff_h180"] for i in h180_idx],
+            [rows[i]["pid"] for i in h180_idx],
+            [rows[i]["ctx_h180"] for i in h180_idx],
+        )
+        for pos, row_i in enumerate(h180_idx):
+            y_dv180[row_i] = float(v_h180[pos]) - float(v_now[row_i])
 
     fow_b = fow.load_fow_bundle()
     X_fow = np.asarray([r["fow_vec"] for r in rows], dtype=np.float32)
@@ -306,7 +413,14 @@ def run_multilabel_macro_eval(
 
     X_state = np.asarray(
         [
-            fmp.build_fow_macro_state(r["snap_now"], r["t"], r["opp_race"], float(vf), **r["spikes"])
+            build_multilabel_state(
+                r["snap_now"],
+                r["t"],
+                r["opp_race"],
+                float(vf),
+                scout_age_sec=float(r["scout_age_sec"]),
+                **r["spikes"],
+            )
             for r, vf in zip(rows, v_fow)
         ],
         dtype=np.float32,
@@ -318,6 +432,7 @@ def run_multilabel_macro_eval(
         k: np.asarray([r["snap_now"][k] for r in rows], dtype=np.float64)
         for k in ("army_val", "bases", "workers", "frontline_pos_60s")
     }
+    snap_arrays["scout_age_sec"] = np.asarray([r["scout_age_sec"] for r in rows], dtype=np.float64)
 
     gkf = GroupKFold(n_splits=5)
     lever_reports: dict[str, Any] = {}
@@ -336,17 +451,26 @@ def run_multilabel_macro_eval(
         )
 
     for li, lever in enumerate(LEVERS):
-        a_bin = np.asarray([r["levers"][lever] for r in rows], dtype=np.int32)
-        obs_matrix[:, li] = a_bin
-        q0 = np.zeros(len(rows), dtype=np.float64)
-        q1 = np.zeros(len(rows), dtype=np.float64)
-        e1 = np.zeros(len(rows), dtype=np.float64)
+        lv_horizon = LEVER_HORIZONS.get(lever, horizon_sec)
+        valid_mask = has_h180 if lv_horizon == 180 else np.ones(len(rows), dtype=bool)
+        v_idx = np.nonzero(valid_mask)[0]
+        X_sub = X_state[v_idx]
+        y_sub = y_dv180[v_idx] if lv_horizon == 180 else y_dv120[v_idx]
+        g_sub = groups[v_idx]
 
-        for tr_i, va_i in gkf.split(X_state, y_dv, groups):
+        a_all = np.asarray([r["levers"][lever] for r in rows], dtype=np.int32)
+        obs_matrix[:, li] = a_all
+        a_bin = a_all[v_idx]
+
+        q0 = np.zeros(len(v_idx), dtype=np.float64)
+        q1 = np.zeros(len(v_idx), dtype=np.float64)
+        e1 = np.zeros(len(v_idx), dtype=np.float64)
+
+        for tr_i, va_i in gkf.split(X_sub, y_sub, g_sub):
             tr0 = tr_i[a_bin[tr_i] == 0]
             tr1 = tr_i[a_bin[tr_i] == 1]
-            q0[va_i] = _make_reg().fit(X_state[tr0], y_dv[tr0]).predict(X_state[va_i])
-            q1[va_i] = _make_reg().fit(X_state[tr1], y_dv[tr1]).predict(X_state[va_i])
+            q0[va_i] = _make_reg().fit(X_sub[tr0], y_sub[tr0]).predict(X_sub[va_i])
+            q1[va_i] = _make_reg().fit(X_sub[tr1], y_sub[tr1]).predict(X_sub[va_i])
             em = HistGradientBoostingClassifier(
                 max_iter=120,
                 learning_rate=0.05,
@@ -354,31 +478,34 @@ def run_multilabel_macro_eval(
                 min_samples_leaf=45,
                 l2_regularization=3.0,
                 random_state=42,
-            ).fit(X_state[tr_i], a_bin[tr_i])
-            e1[va_i] = em.predict_proba(X_state[va_i])[:, 1]
+            ).fit(X_sub[tr_i], a_bin[tr_i])
+            e1[va_i] = em.predict_proba(X_sub[va_i])[:, 1]
 
         e_clip = np.clip(e1, 0.05, 0.95)
-        psi1 = q1 + (a_bin == 1) * (y_dv - q1) / e_clip
-        psi0 = q0 + (a_bin == 0) * (y_dv - q0) / (1.0 - e_clip)
+        psi1 = q1 + (a_bin == 1) * (y_sub - q1) / e_clip
+        psi0 = q0 + (a_bin == 0) * (y_sub - q0) / (1.0 - e_clip)
         dr_ate_vec = psi1 - psi0
 
         ate = float(np.mean(dr_ate_vec))
-        ate_se = float(np.std(dr_ate_vec, ddof=1) / np.sqrt(len(rows)))
+        ate_se = float(np.std(dr_ate_vec, ddof=1) / np.sqrt(len(v_idx)))
 
         # Simultaneous gated policy for this lever: fire if CATE > min_lift_pp and gate open
         tau_hat = q1 - q0
-        gate_ok = lever_gate_mask(lever, snap_arrays, v_fow)
+        sub_snaps = {k: arr[v_idx] for k, arr in snap_arrays.items()}
+        gate_ok = lever_gate_mask(lever, sub_snaps, v_fow[v_idx])
         pi_bin = ((tau_hat > (min_lift_pp / 100.0)) & gate_ok).astype(np.int32)
-        rec_matrix[:, li] = pi_bin
+        rec_matrix[v_idx, li] = pi_bin
 
         psi_pi = np.where(pi_bin == 1, psi1, psi0)
-        ope_diff = psi_pi - y_dv
+        ope_diff = psi_pi - y_sub
         ope_lift = float(np.mean(ope_diff))
-        ope_se = float(np.std(ope_diff, ddof=1) / np.sqrt(len(rows)))
+        ope_se = float(np.std(ope_diff, ddof=1) / np.sqrt(len(v_idx)))
 
+        race_sub = race_arr[v_idx]
+        pool_sub = pool_arr[v_idx]
         by_race = {}
         for rc in ("P", "T", "Z"):
-            mr = race_arr == rc
+            mr = race_sub == rc
             by_race[rc] = {
                 "obs_rate": round(float(np.mean(a_bin[mr])), 3),
                 "rec_rate": round(float(np.mean(pi_bin[mr])), 3),
@@ -386,6 +513,8 @@ def run_multilabel_macro_eval(
             }
 
         lever_reports[lever] = {
+            "n": int(len(v_idx)),
+            "horizon_sec": lv_horizon,
             "obs_rate": round(float(np.mean(a_bin)), 4),
             "rec_rate": round(float(np.mean(pi_bin)), 4),
             "dr_ate_pp": round(ate * 100.0, 2),
@@ -394,15 +523,20 @@ def run_multilabel_macro_eval(
             "policy_dr_ope_lift_pp": round(ope_lift * 100.0, 2),
             "policy_dr_ope_se_pp": round(ope_se * 100.0, 2),
             "policy_dr_ope_z": round(ope_lift / ope_se if ope_se > 1e-12 else 0.0, 2),
-            "aa_dr_ate_pp": round(float(np.mean(dr_ate_vec[pool_arr == "aa"])) * 100.0, 2),
-            "human_dr_ate_pp": round(float(np.mean(dr_ate_vec[pool_arr == "human"])) * 100.0, 2),
+            "aa_dr_ate_pp": round(float(np.mean(dr_ate_vec[pool_sub == "aa"])) * 100.0, 2),
+            "human_dr_ate_pp": round(float(np.mean(dr_ate_vec[pool_sub == "human"])) * 100.0, 2),
             "by_race": by_race,
         }
 
         if save_model:
-            m0 = _make_reg().fit(X_state[a_bin == 0], y_dv[a_bin == 0])
-            m1 = _make_reg().fit(X_state[a_bin == 1], y_dv[a_bin == 1])
+            m0 = _make_reg().fit(X_sub[a_bin == 0], y_sub[a_bin == 0])
+            m1 = _make_reg().fit(X_sub[a_bin == 1], y_sub[a_bin == 1])
             saved_models[lever] = {"q0": m0, "q1": m1}
+
+    # FULL_ATTACK supersedes HARASS when both trigger simultaneously
+    atk_col = LEVERS.index("FULL_ATTACK")
+    har_col = LEVERS.index("HARASS")
+    rec_matrix[rec_matrix[:, atk_col] == 1, har_col] = 0
 
     # Simultaneous co-occurrence statistics (how often multiple levers fire together)
     n_active_obs = obs_matrix.sum(axis=1)
@@ -418,8 +552,10 @@ def run_multilabel_macro_eval(
 
     if save_model:
         bundle = {
-            "version": "multilabel_macro_v1",
+            "version": "multilabel_macro_v2",
             "horizon_sec": horizon_sec,
+            "lever_horizons": dict(LEVER_HORIZONS),
+            "uses_scout_age": True,
             "levers": list(LEVERS),
             "min_lift_pp": min_lift_pp,
             "models": saved_models,
@@ -432,6 +568,7 @@ def run_multilabel_macro_eval(
         "n_replays": int(len(set(groups))),
         "n_decisions": int(len(rows)),
         "horizon_sec": horizon_sec,
+        "lever_horizons": dict(LEVER_HORIZONS),
         "min_lift_pp": min_lift_pp,
         "levers": lever_reports,
         "simultaneous_stats": {
@@ -460,6 +597,7 @@ def recommend_simultaneous_levers(
     time_sec: float,
     opp_race: str,
     *,
+    scout_age_sec: float | None = None,
     recent_upgrades_60s: float = 0.0,
     key_spike_just_finished_60s: float = 0.0,
     key_spike_imminent_30s: float = 0.0,
@@ -475,44 +613,71 @@ def recommend_simultaneous_levers(
     v_fow = fow.predict_fow_win_prob(
         snap, time_sec, opp_race, combat_intel=combat_intel, scout_intel=scout_intel
     )
-    x_vec = np.asarray(
-        [
-            fmp.build_fow_macro_state(
-                snap,
-                time_sec,
-                opp_race,
-                v_fow,
-                recent_upgrades_60s=recent_upgrades_60s,
-                key_spike_just_finished_60s=key_spike_just_finished_60s,
-                key_spike_imminent_30s=key_spike_imminent_30s,
-                splash_unit_spike_60s=splash_unit_spike_60s,
-            )
-        ],
-        dtype=np.float32,
+    eff_scout_age = (
+        float(scout_age_sec)
+        if scout_age_sec is not None
+        else float(scout_intel.get("scout_age_sec", 60.0)) if scout_intel is not None else 60.0
     )
+    if b.get("uses_scout_age", False):
+        x_vec = np.asarray(
+            [
+                build_multilabel_state(
+                    snap,
+                    time_sec,
+                    opp_race,
+                    v_fow,
+                    scout_age_sec=eff_scout_age,
+                    recent_upgrades_60s=recent_upgrades_60s,
+                    key_spike_just_finished_60s=key_spike_just_finished_60s,
+                    key_spike_imminent_30s=key_spike_imminent_30s,
+                    splash_unit_spike_60s=splash_unit_spike_60s,
+                )
+            ],
+            dtype=np.float32,
+        )
+    else:
+        x_vec = np.asarray(
+            [
+                fmp.build_fow_macro_state(
+                    snap,
+                    time_sec,
+                    opp_race,
+                    v_fow,
+                    recent_upgrades_60s=recent_upgrades_60s,
+                    key_spike_just_finished_60s=key_spike_just_finished_60s,
+                    key_spike_imminent_30s=key_spike_imminent_30s,
+                    splash_unit_spike_60s=splash_unit_spike_60s,
+                )
+            ],
+            dtype=np.float32,
+        )
     snap_arr = {
         k: np.asarray([float(snap.get(k, 0.0))], dtype=np.float64)
         for k in ("army_val", "bases", "workers", "frontline_pos_60s")
     }
+    snap_arr["scout_age_sec"] = np.asarray([eff_scout_age], dtype=np.float64)
     vf_arr = np.asarray([v_fow], dtype=np.float64)
 
     out_levers: dict[str, dict[str, Any]] = {}
-    active_list: list[str] = []
     for lever in LEVERS:
         m = b["models"][lever]
         tau_pp = float(m["q1"].predict(x_vec)[0] - m["q0"].predict(x_vec)[0]) * 100.0
         gate_open = bool(lever_gate_mask(lever, snap_arr, vf_arr)[0])
         do_it = gate_open and (tau_pp > thresh)
-        if do_it:
-            active_list.append(lever)
         out_levers[lever] = {
             "do": do_it,
             "lift_pp": round(tau_pp, 2),
             "gate_open": gate_open,
         }
 
+    # FULL_ATTACK supersedes HARASS when main army is committing
+    if out_levers["FULL_ATTACK"]["do"]:
+        out_levers["HARASS"]["do"] = False
+
+    active_list = [lv for lv in LEVERS if out_levers[lv]["do"]]
     return {
         "v_fow": round(v_fow, 4),
+        "scout_age_sec": round(eff_scout_age, 1),
         "active_levers": active_list,
         "levers": out_levers,
     }
