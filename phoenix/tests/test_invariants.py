@@ -1809,6 +1809,57 @@ def test_version_logging_and_release_metadata():
     assert "BOT_VERSION" in src and "Tag:phoenix_" in src
 
 
+def test_iter57_air_upgrades_and_3base_pvp_colossus_transition():
+    """Iter 57 (Game Coach): Air weapons/armor research, 3-base PvP Colossus, and 6th-base bank expand."""
+    th = make_unit(UnitID.NEXUS, is_ready=True)
+    cc = make_unit(UnitID.CYBERNETICSCORE, is_ready=True, is_idle=True)
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True)
+
+    # 1. Idle CyberneticsCore researches Air Weapons 1 when _seen_capital_air and WarpGate done
+    bot1 = make_bot(
+        time=600.0,
+        enemy_race=Race.Terran,
+        minerals=300,
+        vespene=300,
+        structures=[th, th, th, cc],
+        upgrades={UpgradeId.WARPGATERESEARCH},
+    )
+    bot1._seen_capital_air = True
+    bot1._research_air_upgrades()
+    cc.research.assert_called_with(UpgradeId.PROTOSSAIRWEAPONSLEVEL1)
+
+    # 2. 3-base PvP at >= 06:00 with >= 2 Immortals triggers proactive Colossus transition
+    imms = [make_unit(UnitID.IMMORTAL, is_ready=True) for _ in range(2)]
+    bot2 = make_bot(
+        time=370.0,
+        enemy_race=Race.Protoss,
+        townhalls=[th, th, th],
+        structures=[th, th, th, robo],
+        units=imms,
+    )
+    assert bot2._proactive_colossus_timing(armored=12.0, light=4.0) is True
+    # Does NOT trigger prematurely on 2 bases (no early-game tech bloat)
+    bot2_early = make_bot(
+        time=300.0,
+        enemy_race=Race.Protoss,
+        townhalls=[th, th],
+        structures=[th, th, robo],
+        units=imms,
+    )
+    assert bot2_early._proactive_colossus_timing(armored=12.0, light=4.0) is False
+
+    # 3. Late-game mineral bank (>= 1500m) expands to 6th base
+    bot3 = make_bot(
+        time=780.0,
+        enemy_race=Race.Terran,
+        minerals=2000,
+        supply_workers=70,
+        townhalls=[th, th, th, th, th],
+        structures=[th, th, th, th, th],
+    )
+    assert bot3._desired_bases(army_supply=80.0) == 6
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

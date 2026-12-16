@@ -555,7 +555,17 @@ class MacroMixin:
         """Queue primary Robo #1 / Stargate / FleetBeacon / RoboBay / ThermalLance."""
         sgs_now = self.structures(UnitID.STARGATE).amount
         pend_sgs = self.already_pending(UnitID.STARGATE)
-        target_sgs = 3 if (len(self.townhalls) >= 4 and self.vespene >= 250) else 2
+        if (
+            self._seen_capital_air
+            and len(self.townhalls) >= 4
+            and self.minerals >= 800
+            and self.vespene >= 450
+        ):
+            target_sgs = 4
+        elif len(self.townhalls) >= 4 and self.vespene >= 250:
+            target_sgs = 3
+        else:
+            target_sgs = 2
         if want_robo and not self.structures(UnitID.ROBOTICSFACILITY):
             self._queue_structure(
                 macro_plan,
@@ -731,12 +741,15 @@ class MacroMixin:
         enemy_archons = len(self.mediator.get_enemy_army_dict[UnitID.ARCHON])
         enemy_mutas = len(self.mediator.get_enemy_army_dict[UnitID.MUTALISK])
         urgent_archon = enemy_archons >= 2 or enemy_mutas >= 5
+        ta_min_army = (
+            18.0 if (enemy_mutas >= 5 or self.enemy_race == Race.Protoss) else 26.0
+        )
         if (
             (not need_expand or enemy_mutas >= 5)
             and UnitID.VOIDRAY not in comp
             and (self.time >= 390.0 or urgent_archon)
             and len(self.townhalls.ready) >= (2 if enemy_mutas >= 5 else 3)
-            and army_supply >= (18.0 if enemy_mutas >= 5 else 26.0)
+            and army_supply >= ta_min_army
             and (robos_now + pend_robos >= 2 or urgent_archon)
             and bool(self.structures(UnitID.TWILIGHTCOUNCIL).ready)
             and self._can_queue_unique(UnitID.TEMPLARARCHIVE)
