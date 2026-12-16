@@ -64,7 +64,7 @@ class _MockAbilityId(Enum):
     MORPH_OVERSEER = "MORPH_OVERSEER"
     MORPHTORAVAGER_RAVAGER = "MORPHTORAVAGER_RAVAGER"
     MORPH_LURKER = "MORPH_LURKER"
-    MORPHZERGLINGTOBANELING_BANELING = "MORPHZERGLINGTOBANELING_BANELING"
+    MORPHTOBANELING_BANELING = "MORPHTOBANELING_BANELING"
 
 
 class _MockBuffId(Enum):
@@ -92,6 +92,7 @@ UNIT_COSTS: dict[_MockUnitTypeId, tuple[int, int]] = {
     _MockUnitTypeId.ROACH: (75, 25),
     _MockUnitTypeId.HYDRALISK: (100, 50),
     _MockUnitTypeId.CORRUPTOR: (150, 100),
+    _MockUnitTypeId.MUTALISK: (100, 100),
     _MockUnitTypeId.HATCHERY: (300, 0),
     _MockUnitTypeId.EXTRACTOR: (25, 0),
     _MockUnitTypeId.SPAWNINGPOOL: (200, 0),
@@ -452,3 +453,75 @@ def test_audit_execution_detects_starvation_and_policy_infeasibility(tmp_path: P
     assert hd_rep.t_first_req == 350.0
     assert hd_rep.starved is True
     assert hd_rep.lag_sec is not None and hd_rep.lag_sec > 100.0
+
+
+def test_baneling_morph_uses_valid_ability_and_batches() -> None:
+    """With BanelingNest ready, >=6 Lings, and >=200 gas, executor must batch-morph via MORPHTOBANELING_BANELING."""
+    bot = _FakeBot(
+        minerals=200,
+        vespene=300,
+        larva_count=0,
+        structure_types=[
+            _MockUnitTypeId.HATCHERY,
+            _MockUnitTypeId.LAIR,
+            _MockUnitTypeId.SPAWNINGPOOL,
+            _MockUnitTypeId.BANELINGNEST,
+            _MockUnitTypeId.EVOLUTIONCHAMBER,
+        ],
+        army_types=[_MockUnitTypeId.QUEEN] * 3 + [_MockUnitTypeId.ZERGLING] * 12,
+    )
+    dec = MacroDecision(Posture.MACRO_EXPAND, TechTarget.LING_BANE, drone_ratio=0.0, target_bases=2, target_gas=0)
+    with _patch_sc2_ids():
+        asyncio.run(ZergMacroExecutor().execute(bot, dec))
+    morphs = [a for a in bot.actions if a[0] == "ability" and a[1] == _MockAbilityId.MORPHTOBANELING_BANELING]
+    assert len(morphs) == 4
+
+
+def test_spire_honors_tech_target_even_with_low_air_f() -> None:
+    """TechTarget.SPIRE with air_f=0.10 (<0.15) must still reserve (200, 200) and build Spire once Lair is ready."""
+    bot = _FakeBot(
+        minerals=200,
+        vespene=200,
+        larva_count=6,
+        structure_types=[
+            _MockUnitTypeId.HATCHERY,
+            _MockUnitTypeId.LAIR,
+            _MockUnitTypeId.SPAWNINGPOOL,
+        ],
+    )
+    dec = MacroDecision(
+        posture=Posture.MACRO_EXPAND,
+        tech_target=TechTarget.SPIRE,
+        drone_ratio=0.5,
+        target_bases=2,
+        target_gas=0,
+        unit_mix=(0.72, 0.10, 0.08, 0.10),
+    )
+    with _patch_sc2_ids():
+        asyncio.run(ZergMacroExecutor().execute(bot, dec))
+    assert ("build", _MockUnitTypeId.SPIRE) in bot.actions
+
+
+def test_roach_warren_reserved_on_two_ready_bases() -> None:
+    """RoachWarren must be reserved (150m) on 2 ready bases so 50m Drones/Lings cannot starve it for 145s."""
+    bot = _FakeBot(
+        minerals=150,
+        vespene=50,
+        larva_count=6,
+        structure_types=[
+            _MockUnitTypeId.HATCHERY,
+            _MockUnitTypeId.HATCHERY,
+            _MockUnitTypeId.SPAWNINGPOOL,
+        ],
+    )
+    dec = MacroDecision(
+        posture=Posture.MACRO_EXPAND,
+        tech_target=TechTarget.ROACH_RAVAGER,
+        drone_ratio=0.85,
+        target_bases=2,
+        target_gas=0,
+        unit_mix=(0.15, 0.85, 0.0, 0.0),
+    )
+    with _patch_sc2_ids():
+        asyncio.run(ZergMacroExecutor().execute(bot, dec))
+    assert ("build", _MockUnitTypeId.ROACHWARREN) in bot.actions

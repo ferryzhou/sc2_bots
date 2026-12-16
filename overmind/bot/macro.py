@@ -53,7 +53,7 @@ class ZergMacroExecutor:
         self._ensure_overlords(bot, UnitTypeId)
         # 2. Model-directed strategy execution (Overlords -> Bases -> Larva[reserved] -> Queens -> Tech)
         await self._ensure_base_infrastructure(bot, posture, target_bases, target_gas, UnitTypeId)
-        res_m, res_g = self._compute_reservation(bot, posture, tech_target, unit_mix, UnitTypeId)
+        res_m, res_g = self._compute_reservation(bot, posture, tech_target, unit_mix, UnitTypeId, target_bases=target_bases)
         self._spend_larva(
             bot,
             posture,
@@ -63,8 +63,8 @@ class ZergMacroExecutor:
             reserved_minerals=res_m,
             reserved_vespene=res_g,
         )
-        self._train_queens(bot, posture, UnitTypeId)
         await self._execute_tech_and_upgrades(bot, posture, tech_target, unit_mix, UnitTypeId)
+        self._train_queens(bot, posture, UnitTypeId)
         self._morph_ravagers_and_banes(bot, AbilityId, UnitTypeId)
 
     async def _manage_workers(self, bot: Any, iteration: int) -> None:
@@ -127,46 +127,69 @@ class ZergMacroExecutor:
                 bot.units(UnitTypeId.OVERLORD).first(AbilityId.MORPH_OVERSEER)
 
         if bot.minerals >= 25 and bot.vespene >= 75:
-            roaches = bot.units(UnitTypeId.ROACH)
+            roaches = list(bot.units(UnitTypeId.ROACH))
             ravagers = (
                 bot.units(UnitTypeId.RAVAGER).amount
                 + bot.units(UnitTypeId.RAVAGERCOCOON).amount
             )
-            if roaches.amount >= 3 and ravagers < max(3, roaches.amount // 2):
-                roaches.first(AbilityId.MORPHTORAVAGER_RAVAGER)
+            cap = max(3, len(roaches) // 2)
+            max_morph = 2 if bot.vespene >= 200 else 1
+            morphed = 0
+            for r in roaches:
+                if morphed >= max_morph or ravagers + morphed >= cap:
+                    break
+                if bot.minerals < 25 * (morphed + 1) or bot.vespene < 75 * (morphed + 1):
+                    break
+                r(AbilityId.MORPHTORAVAGER_RAVAGER)
+                morphed += 1
 
         if (
             bot.structures(UnitTypeId.LURKERDENMP).ready.exists
             and bot.minerals >= 50
             and bot.vespene >= 100
         ):
-            hydras = bot.units(UnitTypeId.HYDRALISK)
+            hydras = list(bot.units(UnitTypeId.HYDRALISK))
             lurkers = (
                 bot.units({UnitTypeId.LURKERMP, UnitTypeId.LURKERMPBURROWED}).amount
                 + bot.units(UnitTypeId.LURKERMPEGG).amount
             )
-            if hydras.amount >= 4 and lurkers < max(3, hydras.amount // 3):
-                hydras.first(AbilityId.MORPH_LURKER)
+            cap = max(3, len(hydras) // 3)
+            max_morph = 2 if bot.vespene >= 250 else 1
+            morphed = 0
+            for h in hydras:
+                if len(hydras) < 4 or morphed >= max_morph or lurkers + morphed >= cap:
+                    break
+                if bot.minerals < 50 * (morphed + 1) or bot.vespene < 100 * (morphed + 1):
+                    break
+                h(AbilityId.MORPH_LURKER)
+                morphed += 1
 
         if (
             bot.structures(UnitTypeId.BANELINGNEST).ready.exists
             and bot.minerals >= 25
             and bot.vespene >= 25
         ):
-            lings = bot.units(UnitTypeId.ZERGLING)
+            lings = list(bot.units(UnitTypeId.ZERGLING))
             banes = (
                 bot.units(UnitTypeId.BANELING).amount
                 + bot.units(UnitTypeId.BANELINGCOCOON).amount
             )
-            cap = max(10, lings.amount // 3) if bot.vespene >= 200 else max(4, lings.amount // 4)
-            if lings.amount >= 6 and banes < cap:
-                lings.first(AbilityId.MORPHZERGLINGTOBANELING_BANELING)
+            cap = max(14, len(lings) // 2) if bot.vespene >= 250 else max(6, len(lings) // 3)
+            max_morph = 4 if bot.vespene >= 200 else 2
+            morphed = 0
+            for lg in lings:
+                if len(lings) < 6 or morphed >= max_morph or banes + morphed >= cap:
+                    break
+                if bot.minerals < 25 * (morphed + 1) or bot.vespene < 25 * (morphed + 1):
+                    break
+                lg(AbilityId.MORPHTOBANELING_BANELING)
+                morphed += 1
 
     def _overlord_buffer(self, bot: Any) -> int:
         if bot.supply_used < 36:
             return 4
         if bot.supply_used < 90:
-            return 8
+            return 10
         return 16
 
     def _overlord_needed(self, bot: Any, UnitTypeId: Any) -> bool:
@@ -196,7 +219,7 @@ class ZergMacroExecutor:
     async def _ensure_base_infrastructure(
         self, bot: Any, posture: Posture, target_bases: int, target_gas: int, UnitTypeId: Any
     ) -> None:
-        # Always ensure Spawning Pool by 17 supply
+        # Always ensure Spawning Pool by 16 supply (0:49 Pool keeps ZvZ & rush defense safe)
         if (
             bot.supply_used >= 16
             and not bot.structures(UnitTypeId.SPAWNINGPOOL).exists
@@ -232,12 +255,15 @@ class ZergMacroExecutor:
             await bot.build(UnitTypeId.HATCHERY, near=pos)
             return
 
-        # Model-directed extractor count (zero hardcoded <28/<40/<52 gas table)
+        # Model-directed extractor count (throttle 3rd+ gas when already banking >= 150 vespene)
+        cur_gas = bot.gas_buildings.amount + bot.already_pending(UnitTypeId.EXTRACTOR)
         desired_gas = min(bot.townhalls.amount * 2, max(0, min(6, int(target_gas))))
+        if cur_gas >= 2 and bot.vespene >= 150:
+            desired_gas = min(desired_gas, cur_gas)
         if (
             bot.supply_used >= 16
             and bot.workers.exists
-            and bot.gas_buildings.amount + bot.already_pending(UnitTypeId.EXTRACTOR) < desired_gas
+            and cur_gas < desired_gas
             and bot.can_afford(UnitTypeId.EXTRACTOR)
         ):
             for th in bot.townhalls.ready:
@@ -284,10 +310,43 @@ class ZergMacroExecutor:
         total_hatches = bot.townhalls.amount + bot.already_pending(UnitTypeId.HATCHERY)
         has_lair = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).exists
         lair_ready = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).ready.exists
+        want_rw = roach_f >= 0.18 or tech_target == TechTarget.ROACH_RAVAGER
+        want_bn = ling_f >= 0.38 or tech_target == TechTarget.LING_BANE
+        want_hydra = hydra_f >= 0.12 or tech_target == TechTarget.ROACH_HYDRA
+        want_spire = air_f >= 0.15 or tech_target == TechTarget.SPIRE
 
-        # 1. Prerequisite Tier-1.5 tech structures driven by continuous unit_mix
+        # 1. Tier-2 tech structures once Lair is ready (matches reservation priority!)
         if (
-            roach_f >= 0.18
+            lair_ready
+            and want_hydra
+            and not bot.structures(UnitTypeId.HYDRALISKDEN).exists
+            and not bot.already_pending(UnitTypeId.HYDRALISKDEN)
+            and bot.can_afford(UnitTypeId.HYDRALISKDEN)
+        ):
+            await bot.build(UnitTypeId.HYDRALISKDEN, near=bot.start_location)
+
+        if (
+            bot.structures(UnitTypeId.HYDRALISKDEN).ready.exists
+            and want_hydra
+            and not bot.structures(UnitTypeId.LURKERDENMP).exists
+            and not bot.already_pending(UnitTypeId.LURKERDENMP)
+            and bot.can_afford(UnitTypeId.LURKERDENMP)
+        ):
+            await bot.build(UnitTypeId.LURKERDENMP, near=bot.start_location)
+
+        if (
+            lair_ready
+            and want_spire
+            and not bot.structures({UnitTypeId.SPIRE, UnitTypeId.GREATERSPIRE}).exists
+            and not bot.already_pending(UnitTypeId.SPIRE)
+            and bot.can_afford(UnitTypeId.SPIRE)
+        ):
+            pos = bot.start_location.towards(bot.game_info.map_center, 6.0)
+            await bot.build(UnitTypeId.SPIRE, near=pos)
+
+        # 2. Prerequisite Tier-1.5 tech structures (unified TechTarget OR unit_mix contract)
+        if (
+            want_rw
             and total_hatches >= 2
             and not bot.structures(UnitTypeId.ROACHWARREN).exists
             and not bot.already_pending(UnitTypeId.ROACHWARREN)
@@ -297,7 +356,7 @@ class ZergMacroExecutor:
             await bot.build(UnitTypeId.ROACHWARREN, near=pos)
 
         if (
-            ling_f >= 0.38
+            want_bn
             and total_hatches >= 2
             and not bot.structures(UnitTypeId.BANELINGNEST).exists
             and not bot.already_pending(UnitTypeId.BANELINGNEST)
@@ -306,7 +365,7 @@ class ZergMacroExecutor:
             pos = bot.start_location.towards(bot.game_info.map_center, 4.0)
             await bot.build(UnitTypeId.BANELINGNEST, near=pos)
 
-        # 2. Lair (required for Overseers, Roach speed, Hydra Den, Spire)
+        # 3. Lair (required for Overseers, Roach speed, Hydra Den, Spire)
         if (
             total_hatches >= 2
             and not has_lair
@@ -315,35 +374,6 @@ class ZergMacroExecutor:
             and bot.townhalls(UnitTypeId.HATCHERY).ready.idle.exists
         ):
             bot.townhalls(UnitTypeId.HATCHERY).ready.idle.first.build(UnitTypeId.LAIR)
-
-        # 3. Tier-2 tech structures once Lair is ready (non-mutually-exclusive!)
-        if (
-            lair_ready
-            and hydra_f >= 0.12
-            and not bot.structures(UnitTypeId.HYDRALISKDEN).exists
-            and not bot.already_pending(UnitTypeId.HYDRALISKDEN)
-            and bot.can_afford(UnitTypeId.HYDRALISKDEN)
-        ):
-            await bot.build(UnitTypeId.HYDRALISKDEN, near=bot.start_location)
-
-        if (
-            bot.structures(UnitTypeId.HYDRALISKDEN).ready.exists
-            and hydra_f >= 0.12
-            and not bot.structures(UnitTypeId.LURKERDENMP).exists
-            and not bot.already_pending(UnitTypeId.LURKERDENMP)
-            and bot.can_afford(UnitTypeId.LURKERDENMP)
-        ):
-            await bot.build(UnitTypeId.LURKERDENMP, near=bot.start_location)
-
-        if (
-            lair_ready
-            and air_f >= 0.15
-            and not bot.structures({UnitTypeId.SPIRE, UnitTypeId.GREATERSPIRE}).exists
-            and not bot.already_pending(UnitTypeId.SPIRE)
-            and bot.can_afford(UnitTypeId.SPIRE)
-        ):
-            pos = bot.start_location.towards(bot.game_info.map_center, 6.0)
-            await bot.build(UnitTypeId.SPIRE, near=pos)
 
         # 4. Evolution Chamber on 2+ bases
         if (
@@ -415,12 +445,9 @@ class ZergMacroExecutor:
         tech_target: TechTarget,
         unit_mix: tuple[float, float, float, float],
         UnitTypeId: Any,
+        target_bases: int = 2,
     ) -> tuple[int, int]:
-        """Surgical reservation: Overlords (100m) + Tier-2 tech once Lair is ready.
-
-        Never reserves minerals for Hatcheries/Queens/Tier-1 tech so early ZvZ
-        Zergling & Drone production is never frozen.
-        """
+        """Surgical reservation: Overlords (100m), 2nd/3rd Hatch (300m), and active tech prerequisites."""
         # 1. Supply headroom (Overlord: 100m)
         if self._overlord_needed(bot, UnitTypeId) and bot.larva.exists:
             return (100, 0)
@@ -428,13 +455,18 @@ class ZergMacroExecutor:
         if posture == Posture.DEFEND or tech_target == TechTarget.ECONOMY_QUEEN:
             return (0, 0)
 
-        _, _, hydra_f, air_f = unit_mix
+        ling_f, roach_f, hydra_f, air_f = unit_mix
+        pool_ready = bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists
         lair_ready = bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).ready.exists
+        want_rw = roach_f >= 0.18 or tech_target == TechTarget.ROACH_RAVAGER
+        want_bn = ling_f >= 0.38 or tech_target == TechTarget.LING_BANE
+        want_hydra = hydra_f >= 0.12 or tech_target == TechTarget.ROACH_HYDRA
+        want_spire = air_f >= 0.15 or tech_target == TechTarget.SPIRE
 
-        # 2. Tier-2 tech structures once Lair is ready (zero impact on early ZvZ)
+        # 3. Tier-2 tech structures once Lair is ready (zero impact on early ZvZ)
         if (
             lair_ready
-            and hydra_f >= 0.12
+            and want_hydra
             and not bot.structures(UnitTypeId.HYDRALISKDEN).exists
             and not bot.already_pending(UnitTypeId.HYDRALISKDEN)
         ):
@@ -442,24 +474,39 @@ class ZergMacroExecutor:
 
         if (
             lair_ready
-            and air_f >= 0.15
+            and want_spire
             and not bot.structures({UnitTypeId.SPIRE, UnitTypeId.GREATERSPIRE}).exists
             and not bot.already_pending(UnitTypeId.SPIRE)
         ):
             return (200, 200)
 
-        # 3. Gas-only reservation for Lair when policy explicitly requests Hydra/Air
+        # 4. Tier-1.5 tech reservation on 2+ ready bases (eliminates 145s RW / 30s BN starvation)
+        if pool_ready and bot.townhalls.ready.amount >= 2:
+            if (
+                want_rw
+                and not bot.structures(UnitTypeId.ROACHWARREN).exists
+                and not bot.already_pending(UnitTypeId.ROACHWARREN)
+            ):
+                return (150, 0)
+            if (
+                want_bn
+                and not bot.structures(UnitTypeId.BANELINGNEST).exists
+                and not bot.already_pending(UnitTypeId.BANELINGNEST)
+            ):
+                return (100, 50)
+
+        # 5. Lair reservation when policy explicitly requests Hydra/Air
         has_lair = (
             bot.structures({UnitTypeId.LAIR, UnitTypeId.HIVE}).exists
             or bot.already_pending(UnitTypeId.LAIR) > 0
         )
         if (
             not has_lair
-            and (hydra_f >= 0.12 or air_f >= 0.15)
+            and (want_hydra or want_spire)
             and bot.gas_buildings.exists
             and bot.townhalls.ready.amount >= 2
         ):
-            return (0, 100)
+            return (150, 100)
 
         return (0, 0)
 
@@ -499,7 +546,7 @@ class ZergMacroExecutor:
             (UnitTypeId.ZERGLING, pool_ready, 50, 0),
             (UnitTypeId.ROACH, rw_ready, 75, 25),
             (UnitTypeId.HYDRALISK, hd_ready, 100, 50),
-            (UnitTypeId.CORRUPTOR, spire_ready, 150, 100),
+            (UnitTypeId.MUTALISK, spire_ready, 100, 100),
         )
 
         avail_m = max(0, int(bot.minerals) - int(reserved_minerals))
