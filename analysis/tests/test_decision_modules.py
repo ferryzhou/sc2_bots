@@ -71,6 +71,22 @@ def test_fow_saved_model_predicts_valid_probability() -> None:
     p_weak = predict_fow_win_prob(weak, 600.0, "Z")
     assert 0.0 < p_weak < p_strong < 1.0
 
+    # Verify scout-memory vector length & optional scout_intel inference
+    from analysis.fow_win_prob import DERIVED_RATIO_KEYS, FOW_SCOUT_GBDT_PATH, SCOUT_MEMORY_KEYS
+
+    v_scout = build_fow_vector(
+        strong, 600.0, "Z", FOW_COMBAT_KEYS, include_derived=True, scout_intel={"scouted_enemy_bases": 2.0}
+    )
+    assert len(v_scout) == len(FOW_COMBAT_KEYS) + len(DERIVED_RATIO_KEYS) + len(SCOUT_MEMORY_KEYS) + len(META_KEYS)
+    if FOW_SCOUT_GBDT_PATH.exists():
+        p_ahead_scout = predict_fow_win_prob(
+            strong, 600.0, "Z", scout_intel={"scouted_enemy_bases": 2.0, "scouted_army_val_lag60": 1000.0}
+        )
+        p_behind_scout = predict_fow_win_prob(
+            weak, 600.0, "Z", scout_intel={"scouted_enemy_bases": 4.0, "scouted_army_val_lag60": 5000.0}
+        )
+        assert 0.0 < p_behind_scout < p_ahead_scout < 1.0
+
 
 def test_classify_macro_action_priority() -> None:
     base_snap = {"res_killed": 500.0, "frontline_pos_60s": 0.30, "enemy_base_pressure_60s": 0.0}

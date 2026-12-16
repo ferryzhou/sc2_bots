@@ -72,6 +72,36 @@ ANTI_AIR_UNITS = {
     "VikingFighter", "WidowMine", "WidowMineBurrowed", "Battlecruiser", "Liberator", "LiberatorAG",
 }
 
+ARMORED_GROUND_UNITS = {
+    "Stalker", "Immortal", "Colossus", "Disruptor",
+    "Marauder", "SiegeTank", "SiegeTankSieged", "Thor", "ThorAP", "Cyclone", "Hellbat",
+    "Roach", "RoachBurrowed", "Ravager", "Ultralisk", "LurkerMP", "LurkerMPBurrowed",
+}
+
+LIGHT_GROUND_UNITS = {
+    "Zealot", "Adept", "Sentry", "HighTemplar", "DarkTemplar",
+    "Marine", "Reaper", "Hellion", "Ghost", "GhostAlternate",
+    "Zergling", "Baneling", "Hydralisk", "Infestor",
+}
+
+ANTI_ARMORED_UNITS = {
+    "Immortal", "VoidRay", "Tempest", "Disruptor", "Stalker",
+    "Marauder", "SiegeTank", "SiegeTankSieged", "Cyclone", "Thor", "ThorAP", "LiberatorAG",
+    "LurkerMP", "LurkerMPBurrowed", "Ravager", "BroodLord",
+}
+
+ANTI_LIGHT_UNITS = {
+    "Colossus", "HighTemplar", "Archon", "Disruptor", "Oracle", "Adept",
+    "Hellion", "Hellbat", "WidowMine", "WidowMineBurrowed", "SiegeTank", "SiegeTankSieged", "LiberatorAG", "Ghost", "GhostAlternate",
+    "Baneling", "LurkerMP", "LurkerMPBurrowed", "Ultralisk",
+}
+
+SIEGE_ZONE_UNITS = {
+    "Colossus", "Disruptor", "Tempest",
+    "SiegeTank", "SiegeTankSieged", "LiberatorAG", "WidowMineBurrowed",
+    "LurkerMP", "LurkerMPBurrowed", "BroodLord",
+}
+
 COSMETIC_UPGRADE_PREFIXES = ("spray", "rewarddance", "gameheart", "skin")
 
 COMBAT_UPGRADE_TOKENS = (
@@ -109,6 +139,9 @@ PLAYER_FEATURE_KEYS = [
     "splash_val",
     "anti_air_val",
     "air_uncontested",
+    "siege_zone_val",
+    "anti_armored_edge",
+    "anti_light_edge",
     "tech_val",
     "upgrades",
     "combat_upgrades",
@@ -213,6 +246,8 @@ RATIO_FEATURE_KEYS = [
     "log_prod_ratio",
     "log_splash_ratio",
     "log_air_ratio",
+    "log_anti_armored_ratio",
+    "log_anti_light_ratio",
     "delta_log_net_worth_120s",
 ]
 
@@ -584,6 +619,8 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
 
     # Alive composition buckets, production capacity, and townhalls lost.
     air_val = splash_val = aa_val = enemy_aa_val = 0.0
+    siege_zone_val = anti_armored_val = anti_light_val = 0.0
+    enemy_armored_val = enemy_light_val = 0.0
     prod_buildings = 0.0
     bases_lost = 0.0
     for o, n, b, d in units.values():
@@ -602,12 +639,27 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
                         splash_val += uv
                     if n in ANTI_AIR_UNITS:
                         aa_val += uv
+                    if n in SIEGE_ZONE_UNITS:
+                        siege_zone_val += uv
+                    if n in ANTI_ARMORED_UNITS:
+                        anti_armored_val += uv
+                    if n in ANTI_LIGHT_UNITS:
+                        anti_light_val += uv
             elif n in TH_NAMES:
                 bases_lost += 1.0
-        elif o == enemy and alive and n in ANTI_AIR_UNITS:
-            enemy_aa_val += float(val(n))
+        elif o == enemy and alive:
+            uv = float(val(n))
+            if uv > 0:
+                if n in ANTI_AIR_UNITS:
+                    enemy_aa_val += uv
+                if n in ARMORED_GROUND_UNITS:
+                    enemy_armored_val += uv
+                if n in LIGHT_GROUND_UNITS:
+                    enemy_light_val += uv
 
     air_uncontested = max(0.0, air_val - enemy_aa_val)
+    anti_armored_edge = min(anti_armored_val, enemy_armored_val)
+    anti_light_edge = min(anti_light_val, enemy_light_val)
     army_supply_frac = max(0.0, food_used - workers) / max(1.0, food_used)
     race = (parsed["players"].get(pid) or {}).get("race", "?")
 
@@ -781,6 +833,9 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
         "splash_val": splash_val,
         "anti_air_val": aa_val,
         "air_uncontested": air_uncontested,
+        "siege_zone_val": siege_zone_val,
+        "anti_armored_edge": anti_armored_edge,
+        "anti_light_edge": anti_light_edge,
         "tech_val": tech_val,
         "upgrades": upg_count,
         "combat_upgrades": combat_upg,
@@ -924,6 +979,8 @@ def extract_pair_at(parsed: dict[str, Any], cutoff: int) -> dict[str, Any]:
     diff["log_prod_ratio"] = _log_ratio(s1["prod_buildings"], s2["prod_buildings"], 2.0)
     diff["log_splash_ratio"] = _log_ratio(s1["splash_val"], s2["splash_val"], 250.0)
     diff["log_air_ratio"] = _log_ratio(s1["air_army_val"], s2["air_army_val"], 250.0)
+    diff["log_anti_armored_ratio"] = _log_ratio(s1["anti_armored_edge"], s2["anti_armored_edge"], 250.0)
+    diff["log_anti_light_ratio"] = _log_ratio(s1["anti_light_edge"], s2["anti_light_edge"], 250.0)
     diff["delta_log_net_worth_120s"] = (
         diff["log_net_worth_ratio"]
         - _log_ratio(s1["_prev_net_worth120"], s2["_prev_net_worth120"], 500.0)

@@ -122,8 +122,13 @@ FEATURE_PILLARS: dict[str, str] = {
     "splash_val": "Tech & Composition",
     "anti_air_val": "Tech & Composition",
     "air_uncontested": "Tech & Composition",
+    "siege_zone_val": "Tech & Composition",
+    "anti_armored_edge": "Tech & Composition",
+    "anti_light_edge": "Tech & Composition",
     "log_splash_ratio": "Tech & Composition",
     "log_air_ratio": "Tech & Composition",
+    "log_anti_armored_ratio": "Tech & Composition",
+    "log_anti_light_ratio": "Tech & Composition",
     # 7) Map Control & Positioning (v4 spatial)
     "home_deaths_60s": "Map Control & Positioning",
     "enemy_base_pressure_60s": "Map Control & Positioning",
