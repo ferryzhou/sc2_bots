@@ -113,7 +113,14 @@ class MacroMixin:
             and bool(self.structures(UnitID.GATEWAY).ready)
         ):
             return ZEALOT_DUMP_COMP
-        if enemy_marauders >= 1 and self.time < 300.0 and emerg_air < 4.0:
+        if (
+            (enemy_marauders >= 1 and self.time < 300.0)
+            or (
+                self.enemy_race == Race.Zerg
+                and self.time < 360.0
+                and len(enemy_dict[UnitID.ZERGLING]) >= 10
+            )
+        ) and emerg_air < 4.0:
             return ZEALOT_IMMORTAL_COMP
         prefer_stalker = (
             (self._defense_opening and enemy_marauders == 0)
@@ -1409,8 +1416,10 @@ class MacroMixin:
         return robo_u_g
 
     def _desired_workers_per_gas(self) -> int:
-        """Throttle gas workers earlier so mineral saturation isn't starved by 600+ gas banks."""
-        if self.vespene > 600:
+        """Throttle gas workers earlier so mineral saturation isn't starved by gas banks."""
+        if self.vespene > 600 or (
+            self._emergency and self.vespene >= 200 and self.minerals < 150
+        ):
             return 1
         if self.vespene > 350:
             return 2
