@@ -80,12 +80,82 @@ FOW_MACRO_STATE_KEYS: tuple[str, ...] = (
 )
 
 
+KEY_SPIKE_UPGRADES: frozenset[str] = frozenset(
+    {
+        # Protoss
+        "BlinkTech",
+        "Charge",
+        "ExtendedThermalLance",
+        "WarpGateResearch",
+        "PsiStormTech",
+        "ProtossGroundWeaponsLevel1",
+        "ProtossGroundWeaponsLevel2",
+        # Terran
+        "Stimpack",
+        "ShieldWall",
+        "PunisherGrenades",
+        "TerranInfantryWeaponsLevel1",
+        "TerranInfantryWeaponsLevel2",
+        "TerranVehicleWeaponsLevel1",
+        "BansheeCloak",
+        # Zerg
+        "zerglingmovementspeed",
+        "CentrificalHooks",
+        "GlialReconstitution",
+        "EvolveMuscularAugments",
+        "EvolveGroovedSpines",
+        "ZergMeleeWeaponsLevel1",
+        "ZergMissileWeaponsLevel1",
+    }
+)
+
+POWER_SPLASH_UNITS: frozenset[str] = frozenset(
+    {
+        "Colossus",
+        "HighTemplar",
+        "Archon",
+        "SiegeTank",
+        "Medivac",
+        "Liberator",
+        "LurkerMP",
+        "Mutalisk",
+        "BroodLord",
+    }
+)
+
+
+def extract_timing_spikes(ev: dict[str, Any], pid: int, t: int) -> dict[str, float]:
+    """Extract strictly live-observable power-spike timing signals for `pid` at time `t`.
+
+    All three signals are known in real time by a live bot (it knows its own completed
+    upgrades, its own upgrades within 30s of finishing, and its own newly completed units).
+    """
+    upgs = ev["upgrades"][pid]
+    recent_any = sum(1 for sec, _ in upgs if t - 60 <= sec <= t)
+    key_fin = sum(1 for sec, name in upgs if name in KEY_SPIKE_UPGRADES and t - 60 <= sec <= t)
+    key_imm = sum(1 for sec, name in upgs if name in KEY_SPIKE_UPGRADES and t < sec <= t + 30)
+    splash_new = sum(
+        1
+        for u in ev["units"].values()
+        if u[0] == pid and u[1] in POWER_SPLASH_UNITS and u[2] is not None and t - 60 <= u[2] <= t
+    )
+    return {
+        "recent_upgrades_60s": float(recent_any),
+        "key_spike_just_finished_60s": float(key_fin),
+        "key_spike_imminent_30s": float(key_imm),
+        "splash_unit_spike_60s": float(min(splash_new, 5)),
+    }
+
+
 def build_fow_macro_state(
     snap: dict[str, Any],
     time_sec: float,
     opp_race: str,
     v_fow: float,
     recent_upgrades_60s: float = 0.0,
+    key_spike_just_finished_60s: float = 0.0,
+    key_spike_imminent_30s: float = 0.0,
+    splash_unit_spike_60s: float = 0.0,
 ) -> list[float]:
     """Build strictly live-observable state vector for Q_fow(s_fow, a)."""
     army_v = float(snap.get("army_val", 0.0))
@@ -101,6 +171,9 @@ def build_fow_macro_state(
         min(tech_v / max(army_v, 200.0), 10.0),
         min(bank / max(inc, 100.0), 10.0),
         float(recent_upgrades_60s),
+        float(key_spike_just_finished_60s),
+        float(key_spike_imminent_30s),
+        float(splash_unit_spike_60s),
         float(snap.get("delta_army_60s", 0.0)),
         float(snap.get("delta_workers_60s", 0.0)),
         opp_p,
@@ -141,9 +214,9 @@ def evaluate_policy_dr_ope(
     }
 
 
-def _extract_rows(args: tuple[str, str, int | None]) -> list[dict[str, Any]]:
+def _extract_rows(args: tuple[str, str, int | None, int]) -> list[dict[str, Any]]:
     """Worker-safe extractor (NO joblib/GBDT calls inside forked workers)."""
-    pool_label, rp_str, winner_override = args
+    pool_label, rp_str, winner_override, horizon_sec = args
     ev = rf.load_replay_events(rp_str)
     if not ev:
         return []
@@ -153,26 +226,26 @@ def _extract_rows(args: tuple[str, str, int | None]) -> list[dict[str, Any]]:
     if winner not in (1, 2):
         return []
     dur = int(ev["length"])
-    if dur < 300:
+    if dur < 180 + horizon_sec:
         return []
     r1 = (ev["players"][1]["race"] or "?")[0].upper()
     r2 = (ev["players"][2]["race"] or "?")[0].upper()
     if r1 not in ("P", "T", "Z") or r2 not in ("P", "T", "Z"):
         return []
 
-    max_t = min(dur, 1020)
+    max_t = min(dur, 1080)
     cutoffs = list(range(180, max_t + 1, 30))
     pairs = {t: rf.extract_pair_at(ev, t) for t in cutoffs}
 
     rows: list[dict[str, Any]] = []
     for t in cutoffs:
         t30 = t + 30
-        t90 = t + 90
-        if t30 not in pairs or t90 not in pairs:
+        th = t + horizon_sec
+        if t30 not in pairs or th not in pairs:
             continue
         p_now = pairs[t]
         p_30 = pairs[t30]
-        p_90 = pairs[t90]
+        p_h = pairs[th]
         for pid in (1, 2):
             opp_pid = 3 - pid
             our_r = r1 if pid == 1 else r2
@@ -181,7 +254,7 @@ def _extract_rows(args: tuple[str, str, int | None]) -> list[dict[str, Any]]:
             s_30 = p_30[f"p{pid}"]
             act = mde.classify_macro_action(ev, pid, t, s_now, s_30, window=30)
             intel = fow._combat_intel_at(ev, opp_pid, t)
-            recent_upg = float(sum(1 for sec, _ in ev["upgrades"][pid] if t - 60 <= sec <= t))
+            spikes = extract_timing_spikes(ev, pid, t)
             rows.append(
                 {
                     "replay_id": Path(rp_str).name,
@@ -192,15 +265,15 @@ def _extract_rows(args: tuple[str, str, int | None]) -> list[dict[str, Any]]:
                     "t": t,
                     "action": act,
                     "army_val": float(s_now.get("army_val", 0.0)),
-                    "recent_upg": recent_upg,
+                    "spikes": spikes,
                     "snap_now": {k: float(s_now.get(k, 0.0)) for k in set(FOW_MACRO_STATE_KEYS) | {"delta_army_60s", "delta_workers_60s"}},
                     "fow_vec": fow.build_fow_vector(
                         s_now, t, opp_r, fow.FOW_COMBAT_KEYS, include_derived=True, combat_intel=intel
                     ),
                     "diff_now": p_now["diff"],
                     "ctx_now": p_now["context"],
-                    "diff_90": p_90["diff"],
-                    "ctx_90": p_90["context"],
+                    "diff_h": p_h["diff"],
+                    "ctx_h": p_h["context"],
                 }
             )
     return rows
@@ -210,15 +283,16 @@ def run_fow_macro_ope(
     pools: list[tuple[str, Path]],
     workers: int = 4,
     save_model: bool = False,
+    horizon_sec: int = 120,
 ) -> dict[str, Any]:
     """Train Fog-of-War Macro Q(s_fow, a) and evaluate policies via 5-fold DR-OPE."""
-    tasks: list[tuple[str, str, int | None]] = []
+    tasks: list[tuple[str, str, int | None, int]] = []
     for label, pdir in pools:
         meta_w = fow._resolve_meta_winners(pdir)
         for rp in sorted(pdir.glob("*.SC2Replay")):
             parts = rp.stem.split("_")
             mid = parts[1] if len(parts) > 1 and parts[0] == "aa" else rp.stem
-            tasks.append((label, str(rp), meta_w.get(mid)))
+            tasks.append((label, str(rp), meta_w.get(mid), horizon_sec))
 
     rows: list[dict[str, Any]] = []
     with ProcessPoolExecutor(max_workers=workers) as ex:
@@ -227,18 +301,18 @@ def run_fow_macro_ope(
     if not rows:
         raise RuntimeError("No valid rows extracted for FoW macro OPE.")
 
-    # Compute omniscient supervision targets Y = Delta_V90 in main process
+    # Compute omniscient supervision targets Y = Delta_V_h in main process
     v_now_all = wpm.predict_win_prob_batch(
         [r["diff_now"] for r in rows],
         [r["pid"] for r in rows],
         [r["ctx_now"] for r in rows],
     )
-    v_90_all = wpm.predict_win_prob_batch(
-        [r["diff_90"] for r in rows],
+    v_h_all = wpm.predict_win_prob_batch(
+        [r["diff_h"] for r in rows],
         [r["pid"] for r in rows],
-        [r["ctx_90"] for r in rows],
+        [r["ctx_h"] for r in rows],
     )
-    y_dv = np.asarray([float(v90) - float(vn) for vn, v90 in zip(v_now_all, v_90_all)], dtype=np.float64)
+    y_dv = np.asarray([float(vh) - float(vn) for vn, vh in zip(v_now_all, v_h_all)], dtype=np.float64)
 
     # Compute live V_fow predictions in batch using saved fow_v2 bundle
     fow_b = fow.load_fow_bundle()
@@ -252,7 +326,16 @@ def run_fow_macro_ope(
 
     X_state = np.asarray(
         [
-            build_fow_macro_state(r["snap_now"], r["t"], r["opp_race"], float(vf), r["recent_upg"])
+            build_fow_macro_state(
+                r["snap_now"],
+                r["t"],
+                r["opp_race"],
+                float(vf),
+                recent_upgrades_60s=r["spikes"]["recent_upgrades_60s"],
+                key_spike_just_finished_60s=r["spikes"]["key_spike_just_finished_60s"],
+                key_spike_imminent_30s=r["spikes"]["key_spike_imminent_30s"],
+                splash_unit_spike_60s=r["spikes"]["splash_unit_spike_60s"],
+            )
             for r, vf in zip(rows, v_fow_all)
         ],
         dtype=np.float32,
@@ -314,7 +397,8 @@ def run_fow_macro_ope(
         final_q = _make_q()
         final_q.fit(X_sa, y_dv)
         bundle = {
-            "version": "fow_macro_q_v1",
+            "version": "fow_macro_q_v2",
+            "horizon_sec": horizon_sec,
             "actions": list(ACTIONS),
             "state_keys": list(FOW_MACRO_STATE_KEYS),
             "model": final_q,
@@ -369,6 +453,9 @@ def recommend_macro_action(
     opp_race: str,
     *,
     recent_upgrades_60s: float = 0.0,
+    key_spike_just_finished_60s: float = 0.0,
+    key_spike_imminent_30s: float = 0.0,
+    splash_unit_spike_60s: float = 0.0,
     combat_intel: dict[str, float] | None = None,
     allow_attack: bool = True,
     use_attack_gate: bool = True,
@@ -377,7 +464,16 @@ def recommend_macro_action(
     """Live Fog-of-War macro recommendation (<1ms, zero omniscient inputs)."""
     b = bundle if bundle is not None else load_fow_macro_bundle()
     v_fow = fow.predict_fow_win_prob(snap, time_sec, opp_race, combat_intel=combat_intel)
-    s_vec = build_fow_macro_state(snap, time_sec, opp_race, v_fow, recent_upgrades_60s)
+    s_vec = build_fow_macro_state(
+        snap,
+        time_sec,
+        opp_race,
+        v_fow,
+        recent_upgrades_60s=recent_upgrades_60s,
+        key_spike_just_finished_60s=key_spike_just_finished_60s,
+        key_spike_imminent_30s=key_spike_imminent_30s,
+        splash_unit_spike_60s=splash_unit_spike_60s,
+    )
     X_cf = np.asarray([s_vec + [float(a_i)] for a_i in range(len(ACTIONS))], dtype=np.float32)
     q_preds = b["model"].predict(X_cf)
     q_map = {ACTIONS[i]: round(float(q_preds[i]), 5) for i in range(len(ACTIONS))}
