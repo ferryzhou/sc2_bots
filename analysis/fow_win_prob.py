@@ -44,7 +44,9 @@ import replay_features as rf
 import win_prob_model as wpm
 
 FOW_GBDT_PATH = Path(__file__).resolve().parent / "fow_win_prob_gbdt.joblib"
+FOW_SCOUT_GBDT_PATH = Path(__file__).resolve().parent / "fow_scout_win_prob_gbdt.joblib"
 _CACHED_FOW_BUNDLE: dict[str, Any] | None = None
+_CACHED_FOW_SCOUT_BUNDLE: dict[str, Any] | None = None
 
 _AIR_KILL_TYPES: frozenset[str] = frozenset(
     {
@@ -187,6 +189,24 @@ DERIVED_RATIO_KEYS: tuple[str, ...] = (
     "splash_unit_spike_60s",
 )
 
+SCOUT_MEMORY_KEYS: tuple[str, ...] = (
+    "scouted_enemy_bases",
+    "scouted_base_diff",
+    "scouted_enemy_tech_tier",
+    "scouted_enemy_air",
+    "scouted_enemy_cloak",
+    "scouted_army_val_lag60",
+)
+
+_TIER2_TECH: frozenset[str] = frozenset(
+    {"RoboticsFacility", "TwilightCouncil", "Stargate", "Factory", "Starport", "Lair", "RoachWarren", "BanelingNest"}
+)
+_TIER3_TECH: frozenset[str] = frozenset(
+    {"RoboticsBay", "TemplarArchive", "DarkShrine", "FleetBeacon", "Armory", "FusionCore", "GhostAcademy", "Hive", "Spire", "GreaterSpire", "LurkerDenMP", "InfestationPit", "UltraliskCavern"}
+)
+_AIR_TECH_STRUCTS: frozenset[str] = frozenset({"Stargate", "FleetBeacon", "Starport", "Spire", "GreaterSpire"})
+_CLOAK_TECH_STRUCTS: frozenset[str] = frozenset({"DarkShrine", "GhostAcademy", "LurkerDenMP", "StarportTechLab"})
+
 META_KEYS: tuple[str, ...] = (
     "game_time_sec",
     "opp_is_protoss",
@@ -212,6 +232,7 @@ def build_fow_vector(
     *,
     include_derived: bool = False,
     combat_intel: dict[str, float] | None = None,
+    scout_intel: dict[str, float] | None = None,
 ) -> list[float]:
     """Convert a single-player snapshot + clock + opponent race into a flat feature vector."""
     opp_p, opp_t, opp_z = _opp_race_flags(opp_race)
@@ -250,8 +271,56 @@ def build_fow_vector(
                 float(intel.get("splash_unit_spike_60s", snap.get("splash_unit_spike_60s", 0.0))),
             ]
         )
+    if scout_intel is not None:
+        our_bases = float(snap.get("bases", 1.0))
+        s_bases = float(scout_intel.get("scouted_enemy_bases", 1.0))
+        vec.extend(
+            [
+                s_bases,
+                our_bases - s_bases,
+                float(scout_intel.get("scouted_enemy_tech_tier", 1.0)),
+                float(scout_intel.get("scouted_enemy_air", 0.0)),
+                float(scout_intel.get("scouted_enemy_cloak", 0.0)),
+                float(scout_intel.get("scouted_army_val_lag60", 0.0)),
+            ]
+        )
     vec.extend([float(time_sec), opp_p, opp_t, opp_z])
     return vec
+
+
+def _scout_memory_at(ev: dict[str, Any], opp_pid: int, cutoff: int, lag_sec: int = 60) -> dict[str, float]:
+    """Realistic 60s-lagged scouted enemy memory (bases, tech tier, air/cloak spotted, army)."""
+    t_s = max(0, cutoff - lag_sec)
+    bases = 0
+    tier = 1.0
+    air_seen = 0.0
+    cloak_seen = 0.0
+    army_val = 0.0
+    for u in ev["units"].values():
+        u_pid, u_name, born_s, died_s = u[0], u[1], u[2], u[3]
+        if u_pid != opp_pid or born_s is None or born_s > t_s:
+            continue
+        alive = died_s is None or died_s > t_s
+        if alive:
+            if u_name in _TOWNHALL_TYPES:
+                bases += 1
+            if rf.is_army(u_name):
+                army_val += float(rf.val(u_name))
+        if u_name in _TIER3_TECH:
+            tier = max(tier, 3.0)
+        elif u_name in _TIER2_TECH:
+            tier = max(tier, 2.0)
+        if u_name in _AIR_TECH_STRUCTS or u_name in _AIR_KILL_TYPES:
+            air_seen = 1.0
+        if u_name in _CLOAK_TECH_STRUCTS or u_name in _CLOAK_KILL_TYPES:
+            cloak_seen = 1.0
+    return {
+        "scouted_enemy_bases": float(max(bases, 1)),
+        "scouted_enemy_tech_tier": tier,
+        "scouted_enemy_air": air_seen,
+        "scouted_enemy_cloak": cloak_seen,
+        "scouted_army_val_lag60": army_val,
+    }
 
 
 def _combat_intel_at(ev: dict[str, Any], opp_pid: int, cutoff: int) -> dict[str, float]:
@@ -334,6 +403,7 @@ def _extract_replay_rows(args: tuple[str, str, int | None]) -> list[dict[str, An
             snap = pair[f"p{pid}"]
             opp_race = ev["players"][opp_pid]["race"]
             intel = _combat_intel_at(ev, opp_pid, t)
+            scout = _scout_memory_at(ev, opp_pid, t, lag_sec=60)
             rows.append(
                 {
                     "replay_id": Path(rp_str).name,
@@ -344,6 +414,15 @@ def _extract_replay_rows(args: tuple[str, str, int | None]) -> list[dict[str, An
                     "self_vec": build_fow_vector(snap, t, opp_race, FOW_SELF_KEYS),
                     "combat_vec": build_fow_vector(
                         snap, t, opp_race, FOW_COMBAT_KEYS, include_derived=True, combat_intel=intel
+                    ),
+                    "scout_vec": build_fow_vector(
+                        snap,
+                        t,
+                        opp_race,
+                        FOW_COMBAT_KEYS,
+                        include_derived=True,
+                        combat_intel=intel,
+                        scout_intel=scout,
                     ),
                     "diff": diff,
                     "context": ctx,
@@ -418,6 +497,7 @@ def run_benchmark(
 
     X_self = np.asarray([r["self_vec"] for r in all_rows], dtype=np.float32)
     X_combat = np.asarray([r["combat_vec"] for r in all_rows], dtype=np.float32)
+    X_scout = np.asarray([r["scout_vec"] for r in all_rows], dtype=np.float32)
     y = np.asarray([r["won"] for r in all_rows], dtype=np.int32)
     groups = np.asarray([r["replay_id"] for r in all_rows])
     times = np.asarray([r["t"] for r in all_rows], dtype=np.int32)
@@ -435,6 +515,7 @@ def run_benchmark(
     gkf = GroupKFold(n_splits=5)
     oof_self = np.zeros(len(y), dtype=np.float64)
     oof_combat = np.zeros(len(y), dtype=np.float64)
+    oof_scout = np.zeros(len(y), dtype=np.float64)
     for tr_idx, va_idx in gkf.split(X_self, y, groups):
         m_s = _make_gbdt()
         m_s.fit(X_self[tr_idx], y[tr_idx])
@@ -449,6 +530,15 @@ def run_benchmark(
             + 0.20 * lr_c.predict_proba(X_combat[va_idx])[:, 1]
         )
 
+        m_sc = _make_gbdt()
+        m_sc.fit(X_scout[tr_idx], y[tr_idx])
+        lr_sc = _make_logreg()
+        lr_sc.fit(X_scout[tr_idx], y[tr_idx])
+        oof_scout[va_idx] = (
+            0.80 * m_sc.predict_proba(X_scout[va_idx])[:, 1]
+            + 0.20 * lr_sc.predict_proba(X_scout[va_idx])[:, 1]
+        )
+
     if save_model:
         final_gbdt = _make_gbdt()
         final_gbdt.fit(X_combat, y)
@@ -458,6 +548,7 @@ def run_benchmark(
             "version": "fow_v3",
             "feature_keys": list(FOW_COMBAT_KEYS) + list(DERIVED_RATIO_KEYS) + list(META_KEYS),
             "include_derived": True,
+            "include_scout": False,
             "model": final_gbdt,
             "logreg": final_lr,
             "gbdt_weight": 0.80,
@@ -466,6 +557,24 @@ def run_benchmark(
             "oof_auc": round(float(roc_auc_score(y, oof_combat)), 4),
         }
         joblib.dump(bundle, FOW_GBDT_PATH, compress=3)
+
+        sc_gbdt = _make_gbdt()
+        sc_gbdt.fit(X_scout, y)
+        sc_lr = _make_logreg()
+        sc_lr.fit(X_scout, y)
+        sc_bundle = {
+            "version": "fow_scout_v1",
+            "feature_keys": list(FOW_COMBAT_KEYS) + list(DERIVED_RATIO_KEYS) + list(SCOUT_MEMORY_KEYS) + list(META_KEYS),
+            "include_derived": True,
+            "include_scout": True,
+            "model": sc_gbdt,
+            "logreg": sc_lr,
+            "gbdt_weight": 0.80,
+            "n_replays": int(len(set(groups))),
+            "n_rows": int(len(y)),
+            "oof_auc": round(float(roc_auc_score(y, oof_scout)), 4),
+        }
+        joblib.dump(sc_bundle, FOW_SCOUT_GBDT_PATH, compress=3)
 
     phases = {
         "overall": np.ones(len(y), dtype=bool),
@@ -484,6 +593,7 @@ def run_benchmark(
     for name, preds in (
         ("self_only", oof_self),
         ("self_plus_combat", oof_combat),
+        ("fow_plus_scout", oof_scout),
         ("omniscient_v5", p_omni),
     ):
         report["models"][name] = {
@@ -504,16 +614,40 @@ def load_fow_bundle() -> dict[str, Any]:
     return _CACHED_FOW_BUNDLE
 
 
+def load_fow_scout_bundle() -> dict[str, Any]:
+    """Load the saved Scout-Memory Fog-of-War model bundle from disk (cached)."""
+    global _CACHED_FOW_SCOUT_BUNDLE
+    if _CACHED_FOW_SCOUT_BUNDLE is None:
+        if not FOW_SCOUT_GBDT_PATH.exists():
+            raise FileNotFoundError(
+                f"Scout FoW model not found at {FOW_SCOUT_GBDT_PATH}. Train with --save-model."
+            )
+        _CACHED_FOW_SCOUT_BUNDLE = joblib.load(FOW_SCOUT_GBDT_PATH)
+    return _CACHED_FOW_SCOUT_BUNDLE
+
+
 def predict_fow_win_prob(
     snap: dict[str, Any],
     time_sec: float,
     opp_race: str,
     bundle: dict[str, Any] | None = None,
     combat_intel: dict[str, float] | None = None,
+    scout_intel: dict[str, float] | None = None,
 ) -> float:
-    """Predict live win probability from strictly fog-of-war observable features."""
-    b = bundle if bundle is not None else load_fow_bundle()
+    """Predict live win probability from strictly fog-of-war observable features.
+
+    When `scout_intel` is provided (e.g. `scouted_enemy_bases`, `scouted_enemy_tech_tier`,
+    `scouted_enemy_air`, `scouted_enemy_cloak`, `scouted_army_val_lag60`), automatically
+    uses the scout-memory bundle (`fow_scout_win_prob_gbdt.joblib`) if available.
+    """
+    if bundle is not None:
+        b = bundle
+    elif scout_intel is not None and FOW_SCOUT_GBDT_PATH.exists():
+        b = load_fow_scout_bundle()
+    else:
+        b = load_fow_bundle()
     inc_d = bool(b.get("include_derived", False))
+    inc_s = bool(b.get("include_scout", False))
     vec = np.asarray(
         [
             build_fow_vector(
@@ -523,6 +657,7 @@ def predict_fow_win_prob(
                 FOW_COMBAT_KEYS,
                 include_derived=inc_d,
                 combat_intel=combat_intel,
+                scout_intel=(scout_intel or {}) if inc_s else None,
             )
         ],
         dtype=np.float32,
