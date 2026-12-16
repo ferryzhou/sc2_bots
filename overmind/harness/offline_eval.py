@@ -117,6 +117,20 @@ class O4Metrics:
     passed: bool = False
 
 
+@dataclass
+class O5Metrics:
+    champion_version: str
+    live_games: int
+    early_steps: int
+    mid_steps: int
+    early_dr_mad: float
+    early_posture_flip: float
+    early_tech_flip: float
+    mid_tech_flip: float
+    mid_ha_delta: float
+    passed: bool = False
+
+
 def eval_o1_calibration(
     macro_path: Path,
     combat_path: Path,
@@ -470,6 +484,17 @@ def build_golden_probes() -> list[tuple[str, str, Any, str, Callable[[Any], tupl
             "win_prob < 0.50 or tactic == PULL_WORKERS",
             lambda r: (r[0] < 0.50 or r[1] == CombatTactic.PULL_WORKERS, f"p={r[0]:.2f} {r[1].name}"),
         ),
+        (
+            "combat_no_worker_pull_with_army",
+            "combat",
+            CombatSnapshot(
+                own_value=550, enemy_value=700, own_hp_frac=0.95, enemy_hp_frac=0.95,
+                own_dps=55, enemy_dps=85, own_range_avg=1.0, enemy_range_avg=5.0,
+                own_anti_air_ratio=0.20, enemy_air_ratio=0.0, own_splash_count=0, enemy_splash_count=0, on_creep=True,
+            ),
+            "tactic != PULL_WORKERS (do not feed Drones into Marines when army >= 500v)",
+            lambda r: (r[1] != CombatTactic.PULL_WORKERS, f"p={r[0]:.2f} {r[1].name}"),
+        ),
     ]
     return macro_probes + combat_probes
 
@@ -507,14 +532,106 @@ def eval_o4_execution(with_tier2: bool = False, map_name: str = "PylonAIE_v4") -
     venv_py = Path("/home/antigravity/venv312/bin/python")
     py_bin = str(venv_py) if venv_py.is_file() else sys.executable
     rc2 = subprocess.call(
-        [py_bin, "-m", "overmind.harness.bench_macro", "--map", map_name],
+        [py_bin, "-m", "overmind.harness.bench_macro", "--style", "all", "--map", map_name],
         cwd=str(REPO_ROOT),
     )
     t2_ok = rc2 == 0
     return O4Metrics(tier1_passed=t1_ok, tier2_ran=True, tier2_passed=t2_ok, passed=(t1_ok and t2_ok))
 
 
-def print_scorecard(o1: O1Metrics, o2: O2Metrics, o3: O3Metrics, o4: O4Metrics | None = None) -> None:
+def eval_o5_shadow_diff(
+    macro_path: Path,
+    champion_path: Path,
+    live_dir: Path,
+    max_games: int = 20,
+    max_early_dr_mad: float = 0.12,
+    max_early_posture_flip: float = 0.20,
+    max_early_tech_flip: float = 0.35,
+) -> O5Metrics:
+    """Gate O5: Live-trajectory shadow diff vs champion to catch silent early-game drift (< 5s)."""
+    cand = MacroPolicy(model_path=macro_path)
+    champ = MacroPolicy(model_path=champion_path)
+    if not live_dir.is_dir():
+        return O5Metrics(champ.model_version, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, passed=True)
+
+    files = sorted(live_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:max_games]
+    early_s: list[list[float]] = []
+    mid_s: list[list[float]] = []
+    used_games = 0
+    for p in files:
+        try:
+            g = json.loads(p.read_text().splitlines()[0])
+        except Exception:
+            continue
+        steps = g.get("steps", [])
+        if not steps:
+            continue
+        used_games += 1
+        for st in steps:
+            s = st.get("s")
+            if not s:
+                continue
+            t = float(st.get("t", s[0] * 1200.0))
+            if t <= 240.0:
+                early_s.append(s)
+            else:
+                mid_s.append(s)
+
+    if not early_s and not mid_s:
+        return O5Metrics(champ.model_version, used_games, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, passed=True)
+
+    def _pred_batch(pol: MacroPolicy, arr: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        raw = pol.actor.forward(arr)
+        p_idx = np.argmax(raw[:, :NUM_POSTURES], axis=1)
+        t_idx = np.argmax(raw[:, NUM_POSTURES : NUM_POSTURES + NUM_TECH_TARGETS], axis=1)
+        c_idx = NUM_POSTURES + NUM_TECH_TARGETS
+        dr = 1.0 / (1.0 + np.exp(-np.clip(raw[:, c_idx], -30.0, 30.0)))
+        mix = _softmax(raw[:, c_idx + 3 : c_idx + 7])
+        return p_idx, t_idx, dr, mix
+
+    early_dr_mad = early_p_flip = early_t_flip = 0.0
+    if early_s:
+        xe = np.asarray(early_s, dtype=np.float32)
+        cp, ct, cdr, _ = _pred_batch(cand, xe)
+        bp, bt, bdr, _ = _pred_batch(champ, xe)
+        early_dr_mad = float(np.mean(np.abs(cdr - bdr)))
+        early_p_flip = float(np.mean(cp != bp))
+        early_t_flip = float(np.mean(ct != bt))
+
+    mid_t_flip = mid_ha_delta = 0.0
+    if mid_s:
+        xm = np.asarray(mid_s, dtype=np.float32)
+        _, ct_m, _, cmix = _pred_batch(cand, xm)
+        _, bt_m, _, bmix = _pred_batch(champ, xm)
+        mid_t_flip = float(np.mean(ct_m != bt_m))
+        mid_ha_delta = float(np.mean((cmix[:, 2] + cmix[:, 3]) - (bmix[:, 2] + bmix[:, 3])))
+
+    passed = (
+        early_dr_mad <= max_early_dr_mad
+        and early_p_flip <= max_early_posture_flip
+        and early_t_flip <= max_early_tech_flip
+    )
+    return O5Metrics(
+        champion_version=champ.model_version,
+        live_games=used_games,
+        early_steps=len(early_s),
+        mid_steps=len(mid_s),
+        early_dr_mad=early_dr_mad,
+        early_posture_flip=early_p_flip,
+        early_tech_flip=early_t_flip,
+        mid_tech_flip=mid_t_flip,
+        mid_ha_delta=mid_ha_delta,
+        passed=passed,
+    )
+
+
+def print_scorecard(
+    o1: O1Metrics,
+    o2: O2Metrics,
+    o3: O3Metrics,
+    o4: O4Metrics | None = None,
+    o5: O5Metrics | None = None,
+) -> None:
     print(f"\n=== OVERMIND OFFLINE VALIDATION GATE ({o1.macro_version} | {o1.combat_version}) ===")
     brier_s = f"{o1.combat_brier:.4f}" if o1.combat_brier is not None else "N/A"
     print(
@@ -536,18 +653,32 @@ def print_scorecard(o1: O1Metrics, o2: O2Metrics, o3: O3Metrics, o4: O4Metrics |
     if o4 is not None:
         t2_s = f" | Tier2={'PASS' if o4.tier2_passed else 'FAIL'}" if o4.tier2_ran else ""
         print(f"  [O4 Execution]   {'PASS' if o4.passed else 'FAIL'} | Tier1={'PASS' if o4.tier1_passed else 'FAIL'}{t2_s}")
-    all_ok = o1.passed and o2.passed and o3.passed and (True if o4 is None else o4.passed)
-    print(f"\n  OVERALL OFFLINE GATE: {'PASS — CLEARED FOR ONLINE 7-OPP BENCHMARK' if all_ok else 'FAIL — ITERATE OFFLINE BEFORE SC2 MATCHES'}")
+    if o5 is not None:
+        print(
+            f"  [O5 ShadowDiff]  {'PASS' if o5.passed else 'FAIL'} | vs {o5.champion_version} "
+            f"({o5.live_games} live g, {o5.early_steps} early/{o5.mid_steps} mid) | "
+            f"early dr_MAD={o5.early_dr_mad:.3f} P_flip={o5.early_posture_flip:.1%} T_flip={o5.early_tech_flip:.1%} | "
+            f"mid T_flip={o5.mid_tech_flip:.1%} H+A_delta={o5.mid_ha_delta:+.3f}"
+        )
+    all_ok = (
+        o1.passed
+        and o2.passed
+        and o3.passed
+        and (True if o4 is None else o4.passed)
+        and (True if o5 is None else o5.passed)
+    )
+    print(f"\n  OVERALL OFFLINE GATE: {'PASS — CLEARED FOR ONLINE BENCHMARK' if all_ok else 'FAIL — ITERATE OFFLINE BEFORE SC2 MATCHES'}")
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Run OvermindBot Fast Offline Validation Gate (O1-O4).")
+    ap = argparse.ArgumentParser(description="Run OvermindBot Fast Offline Validation Gate (O1-O5).")
     ap.add_argument("--macro", type=Path, default=DEFAULT_MACRO)
+    ap.add_argument("--champion", type=Path, default=DEFAULT_MACRO, help="Champion macro_policy.npz for O5 shadow diff")
     ap.add_argument("--combat", type=Path, default=DEFAULT_COMBAT)
     ap.add_argument("--boot-dir", type=Path, default=DEFAULT_BOOT_DIR)
     ap.add_argument("--live-dir", type=Path, default=DEFAULT_LIVE_DIR)
     ap.add_argument("--skip-o4", action="store_true", help="Skip Tier 1/2 execution subprocesses")
-    ap.add_argument("--with-tier2", action="store_true", help="Also run Tier 2 scripted SC2 macro benchmark")
+    ap.add_argument("--with-tier2", action="store_true", help="Also run Tier 2 4-style scripted SC2 macro matrix")
     ap.add_argument("--json", type=Path, default=None, help="Optional JSON report output path")
     args = ap.parse_args()
 
@@ -558,7 +689,8 @@ def main() -> int:
     o2 = eval_o2_dr_ope(args.macro, val_ds)
     o3 = eval_o3_probes(args.macro, args.combat)
     o4 = None if args.skip_o4 else eval_o4_execution(with_tier2=args.with_tier2)
-    print_scorecard(o1, o2, o3, o4)
+    o5 = eval_o5_shadow_diff(args.macro, args.champion, args.live_dir)
+    print_scorecard(o1, o2, o3, o4, o5)
 
     if args.json is not None:
         payload = {
@@ -566,6 +698,7 @@ def main() -> int:
             "o2": asdict(o2),
             "o3": asdict(o3),
             "o4": asdict(o4) if o4 is not None else None,
+            "o5": asdict(o5),
         }
         args.json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 

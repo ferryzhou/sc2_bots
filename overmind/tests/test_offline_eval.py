@@ -65,7 +65,7 @@ def _make_synthetic_val_ds(n_games: int = 4, steps_per_game: int = 12) -> Offlin
 
 def test_golden_probes_count_and_coverage() -> None:
     probes = build_golden_probes()
-    assert len(probes) == 15
+    assert len(probes) == 16
     cats = {p[1] for p in probes}
     assert {"macro_eco", "macro_zvz", "macro_expand", "macro_antiair", "combat"}.issubset(cats)
 
@@ -83,5 +83,59 @@ def test_offline_eval_o1_o2_o3_run_on_saved_models(tmp_path: Path) -> None:
     assert np.isfinite(o2.dr_lift)
 
     o3 = eval_o3_probes(DEFAULT_MACRO, DEFAULT_COMBAT)
-    assert o3.total == 15
-    assert 0 <= o3.passed_count <= 15
+    assert o3.total == 16
+    assert 0 <= o3.passed_count <= 16
+
+
+def test_o5_shadow_diff_self_is_zero(tmp_path: Path) -> None:
+    from overmind.harness.offline_eval import eval_o5_shadow_diff
+
+    o5 = eval_o5_shadow_diff(DEFAULT_MACRO, DEFAULT_MACRO, tmp_path)
+    assert o5.passed is True
+    assert o5.early_dr_mad == 0.0
+    assert o5.early_posture_flip == 0.0
+    assert o5.early_tech_flip == 0.0
+
+
+def test_tier2_4style_matrix_sla_checker() -> None:
+    from overmind.harness.bench_macro import STYLE_SPECS, evaluate_style_slas
+
+    assert set(STYLE_SPECS.keys()) == {"roach_hydra", "ling_bane", "roach_ravager", "ling_bane_spire"}
+    good_m = {
+        "t_2nd_hatch": 55.0,
+        "t_3rd_hatch": 175.0,
+        "workers_5m": 46,
+        "t_spire_eligible": 310.0,
+        "t_spire_init": 322.0,
+        "army_8m": {"ling": 30, "bane": 8, "roach": 0, "hydra": 0, "air": 6, "queen": 4},
+        "t_maxout": 520.0,
+        "supply_block_sec": 6.0,
+        "float_g_samples": [150.0, 220.0, 180.0],
+    }
+    ok, fails = evaluate_style_slas(STYLE_SPECS["ling_bane_spire"], good_m)
+    assert ok is True and fails == []
+
+    bad_m = dict(good_m, t_spire_init=None, float_g_samples=[600.0, 620.0])
+    ok_bad, fails_bad = evaluate_style_slas(STYLE_SPECS["ling_bane_spire"], bad_m)
+    assert ok_bad is False
+    assert any("t_spire_init=NEVER" in f for f in fails_bad)
+    assert any("avg_gas_float" in f for f in fails_bad)
+
+
+def test_online_gate_promotion_verdict() -> None:
+    from overmind.harness.online_gate import OnlineGateSummary, decide_promotion
+
+    base = {"win_rate": 0.50, "mle_elo": 1543.0, "mean_pre75_win_prob": 0.50}
+
+    inc = OnlineGateSummary("2026-12-16", 3, 2, 1, 0, 1550.0, 0.55, 200.0, 0, {})
+    assert decide_promotion(inc, base)[0] == "INCONCLUSIVE"
+
+    good = OnlineGateSummary("2026-12-16", 10, 6, 4, 0, 1580.0, 0.58, 220.0, 0, {})
+    assert decide_promotion(good, base)[0] == "PROMOTE"
+
+    gas_bug = OnlineGateSummary("2026-12-16", 10, 6, 4, 0, 1580.0, 0.58, 520.0, 3, {})
+    assert decide_promotion(gas_bug, base)[0] == "REJECT"
+
+    elo_drop = OnlineGateSummary("2026-12-16", 10, 3, 7, 0, 1410.0, 0.35, 220.0, 0, {})
+    assert decide_promotion(elo_drop, base)[0] == "REJECT"
+

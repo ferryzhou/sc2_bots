@@ -410,20 +410,37 @@ def main() -> None:
     parser.add_argument("--data", type=Path, default=Path("overmind/data/trajectories"))
     parser.add_argument("--out", type=Path, default=Path("overmind/models/macro_policy.npz"))
     parser.add_argument("--epochs", type=int, default=60)
+    parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--hidden", type=int, default=64)
+    parser.add_argument("--lr", type=float, default=3e-3)
+    parser.add_argument("--beta", type=float, default=1.5)
+    parser.add_argument("--horizon-steps", type=int, default=9, help="N-step v5 reward horizon (9 = 90s Delta_V90)")
+    parser.add_argument("--init-weights", type=Path, default=None)
+    parser.add_argument("--anchor-lambda", type=float, default=0.0)
     parser.add_argument("--version", type=str, default="iql_v4")
     args = parser.parse_args()
 
-    ds = load_macro_dataset(args.data)
+    ds = load_macro_dataset(args.data, horizon_steps=args.horizon_steps)
     if ds.num_games == 0:
         raise SystemExit(f"No trajectory games found in {args.data}")
 
-    actor, v_net, m = train_iql(ds, epochs=args.epochs, hidden=args.hidden)
+    gamma_eff = 0.97 ** max(1, args.horizon_steps)
+    actor, v_net, m = train_iql(
+        ds,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        hidden=args.hidden,
+        gamma=gamma_eff,
+        beta=args.beta,
+        lr=args.lr,
+        init_weights=args.init_weights,
+        anchor_lambda=args.anchor_lambda,
+    )
     save_macro_policy(args.out, actor, v_net, version=args.version)
     print(
-        f"Trained Twin-Q IQL on {ds.num_games} games (train={m.num_samples}, val={m.val_samples}, "
-        f"best_ep={m.best_epoch}): train_v={m.v_loss:.4f} train_q={m.q_loss:.4f} "
-        f"val_v={m.val_v_loss:.4f} val_actor={m.val_actor_loss:.4f}"
+        f"Trained Twin-Q IQL (horizon={args.horizon_steps}x10s, gamma={gamma_eff:.3f}) on {ds.num_games} games "
+        f"(train={m.num_samples}, val={m.val_samples}, best_ep={m.best_epoch}): "
+        f"train_v={m.v_loss:.4f} train_q={m.q_loss:.4f} val_v={m.val_v_loss:.4f} val_actor={m.val_actor_loss:.4f}"
     )
     print(f"Saved weights to {args.out}")
 

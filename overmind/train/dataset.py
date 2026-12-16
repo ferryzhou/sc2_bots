@@ -249,13 +249,13 @@ def _trajectory_quality_weight(game: dict, steps: list[dict]) -> float:
             w5 = float(st["s"][4]) * 80.0
             b5 = float(st["s"][5]) * 6.0
             break
-    won = "Victory" in str(game.get("result", ""))
     if w5 >= 35.0 and b5 >= 2.8:
         w = 2.4
     elif w5 >= 30.0:
         w = 1.7
-    elif w5 > 0.0 and w5 < 22.0 and not won:
-        w = 0.3
+    elif w5 > 0.0 and w5 < 28.0:
+        # Downweight non-ZvZ low-drone cheese/all-in games (even wins) to protect 2:30 macro openings
+        w = 0.25
     else:
         w = 0.7
     eq = game.get("eq_score")
@@ -264,8 +264,14 @@ def _trajectory_quality_weight(game: dict, steps: list[dict]) -> float:
     return float(w)
 
 
-def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
-    """Load all macro transitions from `*.jsonl` files under `trajectory_dir`."""
+def load_macro_dataset(trajectory_dir: Path, horizon_steps: int = 1, gamma: float = 0.97) -> OfflineMacroDataset:
+    """Load all macro transitions from `*.jsonl` files under `trajectory_dir`.
+
+    When `horizon_steps > 1` (e.g. `9` for 90s `Delta_V90` on 10s steps) and the game has
+    v5 `v_est` values, constructs exact telescoping n-step potential-based shaped returns:
+        r_n = 0.5 * (gamma^k * v_est[i+k] - v_est[i]) [+ gamma^k * term_r if terminal]
+    with `s_next = steps[i+k]["s"]` and `done = (i+k == T-1)`.
+    """
     from overmind.bot.rl_schema import TechTarget, tech_target_to_unit_mix
 
     states, actions, rewards, next_states, dones, masks, gids, drs, postures, techs, tbs, tgs, umixes, sws = (
@@ -284,7 +290,10 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
             gid = num_games
             num_games += 1
             traj_w = _trajectory_quality_weight(game, steps)
-            for st in steps:
+            n_st = len(steps)
+            has_v_est = horizon_steps > 1 and any(abs(float(st.get("v_est", 0.0))) > 1e-6 for st in steps)
+            term_r = float(steps[-1].get("r", 0.0))
+            for i, st in enumerate(steps):
                 raw_a = int(st["a"])
                 if "posture" in st and "tech" in st:
                     p_int = int(st["posture"])
@@ -299,9 +308,24 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
                 actions.append(joint_a)
                 postures.append(p_int)
                 techs.append(t_int)
-                rewards.append(float(st["r"]))
-                next_states.append(st["s_next"])
-                dones.append(1.0 if st["done"] else 0.0)
+                if has_v_est and not st["done"]:
+                    j = min(i + horizon_steps, n_st - 1)
+                    k = j - i
+                    v_i = float(st.get("v_est", 0.5))
+                    v_j = float(steps[j].get("v_est", v_i))
+                    r_n = 0.5 * ((gamma ** k) * v_j - v_i)
+                    if j == n_st - 1:
+                        r_n += (gamma ** k) * term_r
+                        done_n = 1.0
+                    else:
+                        done_n = 0.0
+                    rewards.append(float(r_n))
+                    next_states.append(steps[j]["s"])
+                    dones.append(done_n)
+                else:
+                    rewards.append(float(st["r"]))
+                    next_states.append(st["s_next"])
+                    dones.append(1.0 if st["done"] else 0.0)
                 raw_mask = st.get("mask")
                 if raw_mask is not None and len(raw_mask) == NUM_MACRO_ACTIONS:
                     masks.append([bool(m) for m in raw_mask])
