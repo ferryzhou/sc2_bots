@@ -161,6 +161,30 @@ def test_saved_two_layer_models_live_apis() -> None:
     assert l1["target_style"] in RACE_STYLES["P"]
     assert len(l1["q_dv150"]) == 4
 
-    l2 = recommend_simultaneous_levers(snap, 420.0, "T")
+    l2 = recommend_simultaneous_levers(snap, 420.0, "T", scout_age_sec=90.0)
     assert set(l2["levers"].keys()) == set(LEVERS)
     assert isinstance(l2["active_levers"], list)
+    assert l2["scout_age_sec"] == 90.0
+    # FULL_ATTACK and HARASS must never both be active simultaneously
+    assert not (l2["levers"]["FULL_ATTACK"]["do"] and l2["levers"]["HARASS"]["do"])
+
+    # Fresh intel (<45s) must close the SCOUT gate
+    l2_fresh = recommend_simultaneous_levers(snap, 420.0, "T", scout_age_sec=15.0)
+    assert l2_fresh["levers"]["SCOUT"]["gate_open"] is False
+    assert l2_fresh["levers"]["SCOUT"]["do"] is False
+
+
+def test_compute_scout_age_sec_and_upgrade_horizon() -> None:
+    from analysis.multilabel_macro import LEVER_HORIZONS, compute_scout_age_sec
+
+    assert LEVER_HORIZONS["UPGRADE"] == 180
+    ev = {
+        "units": {1: (1, "Observer", 310, None)},
+        "main_loc": {1: (20.0, 20.0), 2: (140.0, 140.0)},
+        "death_events": [(340, 2, "Marine", 130.0, 130.0)],
+    }
+    # At t=360, last contact was enemy death at 340 -> 20s old
+    assert compute_scout_age_sec(ev, 1, 360) == pytest.approx(20.0)
+    # At t=600, capped at 180s
+    assert compute_scout_age_sec(ev, 1, 600) == pytest.approx(180.0)
+

@@ -1,0 +1,566 @@
+"""Unified Post-Game SC2 Replay Coach (`analysis/game_coach.py`).
+
+Combines all three pillars of the `analysis/` stack into a single actionable coaching
+report (JSON + plain-English summary + optional 3-panel visual scorecard PNG):
+  1. `v5` Win-Probability Trajectory, Turning Point (biggest collapse), & Throw Detection
+  2. Layer 1 Army Style Coaching (`army_style_eval.py`): tracks Our Style vs Opponent Style
+     and flags high-EV composition counter-transition windows
+  3. Layer 2 Simultaneous Macro/Tempo Coaching (`multilabel_macro.py`): flags missed
+     high-EV `EXPAND` / `HARASS` / `FULL_ATTACK` / `SCOUT` / `UPGRADE` windows,
+     unforced gate violations, and stale-intel stretches (`scout_age_sec >= 90s`)
+
+Usage:
+    python analysis/game_coach.py path/to/match.SC2Replay \
+        --player-name PhoenixBot --out-png /tmp/coach_card.png --out-json /tmp/coach.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+_ANALYSIS_DIR = str(Path(__file__).resolve().parent)
+if _ANALYSIS_DIR not in sys.path:
+    sys.path.insert(0, _ANALYSIS_DIR)
+
+import army_style_eval as ase
+import fow_macro_policy as fmp
+import fow_win_prob as fow
+import multilabel_macro as mlm
+import replay_features as rf
+import win_prob_model as wpm
+
+
+def _fmt_time(sec: float) -> str:
+    s = int(round(sec))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def _resolve_target_pid(
+    ev: dict[str, Any],
+    pid: int | None,
+    player_name: str | None,
+    winner_pid: int | None,
+) -> int:
+    if pid in (1, 2):
+        return int(pid)
+    if player_name:
+        needle = player_name.lower()
+        for p in (1, 2):
+            nm = str(ev["players"][p].get("name", "")).lower()
+            if needle in nm:
+                return p
+    # Default: coach the loser if winner is known, else player 1
+    if winner_pid in (1, 2):
+        return 3 - int(winner_pid)
+    return 1
+
+
+def coach_replay(
+    replay_path: str | Path,
+    *,
+    pid: int | None = None,
+    player_name: str | None = None,
+    winner_override: int | None = None,
+    min_comp_gap_pp: float = 1.5,
+    min_lever_lift_pp: float = 1.2,
+) -> dict[str, Any]:
+    """Generate a unified coaching report for one SC2 replay."""
+    rp = Path(replay_path)
+    ev = rf.load_replay_events(str(rp))
+    if not ev:
+        raise ValueError(f"Could not parse replay: {rp}")
+
+    winner = ev.get("winner_pid")
+    if winner not in (1, 2):
+        if winner_override in (1, 2):
+            winner = winner_override
+        else:
+            meta_w = fow._resolve_meta_winners(rp.parent)
+            parts = rp.stem.split("_")
+            mid = parts[1] if len(parts) > 1 and parts[0] == "aa" else rp.stem
+            winner = meta_w.get(mid)
+
+    target_pid = _resolve_target_pid(ev, pid, player_name, winner)
+    opp_pid = 3 - target_pid
+    our_info = ev["players"][target_pid]
+    opp_info = ev["players"][opp_pid]
+    our_race = (our_info.get("race") or "?")[0].upper()
+    opp_race = (opp_info.get("race") or "?")[0].upper()
+    if our_race not in ("P", "T", "Z") or opp_race not in ("P", "T", "Z"):
+        raise ValueError(f"Unsupported non-standard races: {our_race} vs {opp_race}")
+
+    dur = int(ev["length"])
+    if dur < 210:
+        raise ValueError(f"Replay too short for macro coaching ({dur}s < 210s): {rp.name}")
+
+    cutoffs = list(range(180, min(dur, 1500) + 1, 30))
+    pairs = {t: rf.extract_pair_at(ev, t) for t in cutoffs}
+
+    # 1. Batch v5 omniscient win probability + live FoW win probability
+    v5_list = wpm.predict_win_prob_batch(
+        [pairs[t]["diff"] for t in cutoffs],
+        [target_pid for _ in cutoffs],
+        [pairs[t]["context"] for t in cutoffs],
+    )
+    style_bundle = ase.load_army_style_bundle()
+    ml_bundle = mlm.load_multilabel_bundle()
+
+    timeline: list[dict[str, Any]] = []
+    comp_mismatches: list[dict[str, Any]] = []
+    missed_levers: list[dict[str, Any]] = []
+    unforced_errors: list[dict[str, Any]] = []
+    stale_intel_times: list[int] = []
+
+    for idx, t in enumerate(cutoffs):
+        p_now = pairs[t]
+        s_now = p_now[f"p{target_pid}"]
+        s_opp = p_now[f"p{opp_pid}"]
+        v5 = float(v5_list[idx])
+        intel = fow._combat_intel_at(ev, opp_pid, t)
+        spikes = fmp.extract_timing_spikes(ev, target_pid, t)
+        scout_age = mlm.compute_scout_age_sec(ev, target_pid, t)
+        if scout_age >= 90.0:
+            stale_intel_times.append(t)
+
+        # Layer 1 Army Style (every 60s from 4:00+)
+        our_style, _ = ase.classify_army_style_at(ev, target_pid, our_race, t)
+        opp_style, _ = ase.classify_army_style_at(ev, opp_pid, opp_race, t)
+        opp_style_lag, _ = ase.classify_army_style_at(ev, opp_pid, opp_race, max(180, t - 60))
+        l1_rec = ase.recommend_army_style(
+            s_now,
+            float(t),
+            our_race,
+            opp_race,
+            our_style,
+            scout_opp_style=opp_style_lag,
+            combat_intel=intel,
+            bundle=style_bundle,
+        )
+        v_fow = float(l1_rec["v_fow"])
+        rec_style = l1_rec["target_style"]
+        comp_gap_pp = (l1_rec["q_dv150"][rec_style] - l1_rec["q_dv150"][our_style]) * 100.0
+
+        if t >= 240 and t % 60 == 0 and rec_style != our_style and comp_gap_pp >= min_comp_gap_pp:
+            comp_mismatches.append(
+                {
+                    "t": t,
+                    "time_str": _fmt_time(t),
+                    "our_style": our_style,
+                    "opp_style": opp_style,
+                    "recommended_style": rec_style,
+                    "expected_gain_pp": round(comp_gap_pp, 2),
+                }
+            )
+
+        # Layer 2 Simultaneous Levers (compare recommended vs actual in [t, t+30))
+        l2_rec = mlm.recommend_simultaneous_levers(
+            s_now,
+            float(t),
+            opp_race,
+            scout_age_sec=scout_age,
+            combat_intel=intel,
+            bundle=ml_bundle,
+            **spikes,
+        )
+        obs_levers: dict[str, int] | None = None
+        if t + 30 in pairs:
+            s_30 = pairs[t + 30][f"p{target_pid}"]
+            obs_levers = mlm.classify_simultaneous_levers(ev, target_pid, t, s_now, s_30, window=30)
+            for lv in mlm.LEVERS:
+                info = l2_rec["levers"][lv]
+                if info["do"] and info["lift_pp"] >= min_lever_lift_pp and obs_levers[lv] == 0:
+                    missed_levers.append(
+                        {
+                            "t": t,
+                            "time_str": _fmt_time(t),
+                            "lever": lv,
+                            "lift_pp": info["lift_pp"],
+                            "v_fow": round(v_fow, 3),
+                            "army_val": round(float(s_now.get("army_val", 0.0)), 0),
+                            "bases": int(round(float(s_now.get("bases", 0.0)))),
+                        }
+                    )
+                if obs_levers[lv] == 1 and not info["gate_open"] and lv in ("EXPAND", "FULL_ATTACK"):
+                    unforced_errors.append(
+                        {
+                            "t": t,
+                            "time_str": _fmt_time(t),
+                            "lever": lv,
+                            "reason": (
+                                f"Expanded while behind/under attack (V_fow={v_fow:.2f}, bases={int(s_now.get('bases', 0))})"
+                                if lv == "EXPAND"
+                                else f"Forced full attack with weak army/position (army={int(s_now.get('army_val', 0))}, V_fow={v_fow:.2f})"
+                            ),
+                        }
+                    )
+
+        timeline.append(
+            {
+                "t": t,
+                "time_str": _fmt_time(t),
+                "v5": round(v5, 4),
+                "v_fow": round(v_fow, 4),
+                "our_style": our_style,
+                "opp_style": opp_style,
+                "rec_style": rec_style,
+                "comp_gap_pp": round(comp_gap_pp, 2),
+                "workers": int(round(float(s_now.get("workers", 0.0)))),
+                "opp_workers": int(round(float(s_opp.get("workers", 0.0)))),
+                "army_val": round(float(s_now.get("army_val", 0.0)), 0),
+                "opp_army_val": round(float(s_opp.get("army_val", 0.0)), 0),
+                "bases": int(round(float(s_now.get("bases", 0.0)))),
+                "bank": round(float(s_now.get("bank", 0.0)), 0),
+                "supply_block_frac": round(float(s_now.get("supply_block_frac", 0.0)), 3),
+                "scout_age_sec": round(scout_age, 1),
+                "obs_levers": obs_levers,
+                "rec_levers": l2_rec["active_levers"],
+            }
+        )
+
+    # 2. Identify Peak V5 & Biggest 60s-120s Collapse (Turning Point)
+    v5_arr = np.asarray([row["v5"] for row in timeline], dtype=np.float64)
+    peak_i = int(np.argmax(v5_arr))
+    peak_v5 = float(v5_arr[peak_i])
+    peak_t = int(timeline[peak_i]["t"])
+    final_v5 = float(v5_arr[-1])
+    won = (winner == target_pid) if winner in (1, 2) else None
+    was_throw = bool(won is False and peak_v5 >= 0.65)
+
+    worst_drop = 0.0
+    tp_start_i = 0
+    tp_end_i = min(1, len(timeline) - 1)
+    for i in range(len(timeline)):
+        for step in (2, 3, 4):  # 60s, 90s, 120s windows
+            j = i + step
+            if j < len(timeline):
+                drop = float(v5_arr[j] - v5_arr[i])
+                if drop < worst_drop:
+                    worst_drop = drop
+                    tp_start_i, tp_end_i = i, j
+
+    tp_s, tp_e = timeline[tp_start_i], timeline[tp_end_i]
+    turning_point = {
+        "t_start": tp_s["t"],
+        "t_end": tp_e["t"],
+        "window_str": f"{tp_s['time_str']} -> {tp_e['time_str']}",
+        "v5_start": tp_s["v5"],
+        "v5_end": tp_e["v5"],
+        "delta_v5_pp": round(worst_drop * 100.0, 1),
+        "army_delta": round(tp_e["army_val"] - tp_s["army_val"], 0),
+        "worker_delta": tp_e["workers"] - tp_s["workers"],
+        "bank_at_end": tp_e["bank"],
+        "supply_block_at_end": tp_e["supply_block_frac"],
+    }
+
+    # 3. Aggregate Missed Levers & Build Top-3 Prioritized Actionable Coaching Takeaways
+    missed_by_lever: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for m in missed_levers:
+        missed_by_lever[m["lever"]].append(m)
+
+    missed_summary = {
+        lv: {
+            "count": len(items),
+            "total_lift_pp": round(sum(x["lift_pp"] for x in items), 1),
+            "best_window": max(items, key=lambda x: x["lift_pp"])["time_str"] if items else None,
+            "max_lift_pp": round(max(x["lift_pp"] for x in items), 2) if items else 0.0,
+        }
+        for lv, items in sorted(missed_by_lever.items(), key=lambda kv: -sum(x["lift_pp"] for x in kv[1]))
+    }
+
+    takeaways: list[dict[str, Any]] = []
+    # Candidate 1: Turning point collapse
+    if worst_drop <= -0.15:
+        causes = []
+        if turning_point["army_delta"] <= -600:
+            causes.append(f"army dropped by {int(-turning_point['army_delta'])} res")
+        if turning_point["worker_delta"] <= -5:
+            causes.append(f"lost {-turning_point['worker_delta']} workers")
+        if turning_point["bank_at_end"] >= 1000:
+            causes.append(f"floated {int(turning_point['bank_at_end'])} bank")
+        if turning_point["supply_block_at_end"] >= 0.15:
+            causes.append(f"supply-blocked {turning_point['supply_block_at_end']*100:.0f}%")
+        cause_txt = f" ({', '.join(causes)})" if causes else ""
+        takeaways.append(
+            {
+                "priority_score": round(abs(worst_drop) * 100.0, 1),
+                "category": "TURNING_POINT",
+                "headline": (
+                    f"Game-deciding swing at {turning_point['window_str']}: "
+                    f"win prob fell {tp_s['v5']*100:.0f}% -> {tp_e['v5']*100:.0f}% "
+                    f"({turning_point['delta_v5_pp']:+.1f} pp){cause_txt}."
+                ),
+            }
+        )
+
+    # Candidate 2: Army Style Comp Mismatch
+    if comp_mismatches:
+        by_pair: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+        for cm in comp_mismatches:
+            by_pair[(cm["our_style"], cm["opp_style"], cm["recommended_style"])].append(cm)
+        best_key, best_items = max(by_pair.items(), key=lambda kv: sum(x["expected_gain_pp"] for x in kv[1]))
+        our_st, opp_st, rec_st = best_key
+        avg_gain = float(np.mean([x["expected_gain_pp"] for x in best_items]))
+        times_s = ", ".join(x["time_str"] for x in best_items[:3])
+        takeaways.append(
+            {
+                "priority_score": round(sum(x["expected_gain_pp"] for x in best_items) * 2.0, 1),
+                "category": "ARMY_STYLE",
+                "headline": (
+                    f"Comp transition ({times_s}): stayed {our_st} vs {opp_race} {opp_st}; "
+                    f"shifting to {rec_st} had +{avg_gain:.1f} pp higher expected Delta_V150."
+                ),
+            }
+        )
+
+    # Candidate 3+: Top Missed Simultaneous Levers
+    for lv, info in list(missed_summary.items())[:2]:
+        takeaways.append(
+            {
+                "priority_score": round(info["total_lift_pp"], 1),
+                "category": f"MISSED_{lv}",
+                "headline": (
+                    f"Missed {info['count']} high-EV {lv} window(s) "
+                    f"(strongest at {info['best_window']}, +{info['max_lift_pp']:.1f} pp)."
+                ),
+            }
+        )
+
+    # Candidate: Unforced Errors
+    if unforced_errors:
+        ue = unforced_errors[0]
+        takeaways.append(
+            {
+                "priority_score": 12.0 + 3.0 * len(unforced_errors),
+                "category": "UNFORCED_ERROR",
+                "headline": f"Unforced {ue['lever']} at {ue['time_str']}: {ue['reason']}.",
+            }
+        )
+
+    takeaways.sort(key=lambda x: -x["priority_score"])
+    top3 = takeaways[:3]
+
+    return {
+        "replay": rp.name,
+        "duration_sec": dur,
+        "duration_str": _fmt_time(dur),
+        "coached_player": {
+            "pid": target_pid,
+            "name": our_info.get("name", f"P{target_pid}"),
+            "race": our_race,
+            "won": won,
+        },
+        "opponent": {
+            "pid": opp_pid,
+            "name": opp_info.get("name", f"P{opp_pid}"),
+            "race": opp_race,
+        },
+        "matchup": f"{our_race}v{opp_race}",
+        "summary": {
+            "peak_v5": round(peak_v5, 4),
+            "peak_time": _fmt_time(peak_t),
+            "final_v5": round(final_v5, 4),
+            "was_throw": was_throw,
+            "n_comp_mismatches": len(comp_mismatches),
+            "n_missed_levers": len(missed_levers),
+            "n_unforced_errors": len(unforced_errors),
+            "n_stale_intel_windows": len(stale_intel_times),
+        },
+        "turning_point": turning_point,
+        "top_takeaways": top3,
+        "comp_mismatches": comp_mismatches,
+        "missed_lever_summary": missed_summary,
+        "missed_levers": missed_levers[:15],
+        "unforced_errors": unforced_errors[:10],
+        "timeline": timeline,
+    }
+
+
+def render_coaching_scorecard(report: dict[str, Any], out_png: str | Path) -> Path:
+    """Render a 3-panel visual Post-Game Coaching Scorecard PNG."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import matplotlib.gridspec as gridspec
+
+    tl = report["timeline"]
+    times = np.asarray([r["t"] / 60.0 for r in tl])
+    v5 = np.asarray([r["v5"] * 100.0 for r in tl])
+    vf = np.asarray([r["v_fow"] * 100.0 for r in tl])
+    tp = report["turning_point"]
+    cp = report["coached_player"]
+    opp = report["opponent"]
+    res_lbl = "WIN" if cp["won"] is True else ("LOSS" if cp["won"] is False else "UNKNOWN")
+    throw_tag = " [THROW]" if report["summary"]["was_throw"] else ""
+
+    fig = plt.figure(figsize=(15, 11), dpi=140)
+    gs = gridspec.GridSpec(3, 2, height_ratios=[1.55, 0.85, 1.15], hspace=0.42, wspace=0.25)
+    fig.suptitle(
+        f"Unified SC2 Game Coach — {cp['name']} ({cp['race']}) vs {opp['name']} ({opp['race']}) | {res_lbl}{throw_tag} ({report['duration_str']})",
+        fontsize=13.5,
+        fontweight="bold",
+        y=0.98,
+    )
+
+    # Panel 1 (Top full width): Win Probability Curve + Turning Point + Missed Lever Markers
+    ax1 = fig.add_subplot(gs[0, :])
+    ax1.plot(times, v5, color="#1a365d", lw=2.5, label="v5 Omniscient Win Prob (%)")
+    ax1.plot(times, vf, color="#3182ce", lw=1.8, ls="--", alpha=0.85, label="FoW Live Win Prob (%)")
+    ax1.axhline(50, color="#718096", lw=0.9, ls=":")
+    ax1.axvspan(tp["t_start"] / 60.0, tp["t_end"] / 60.0, color="#feb2b2", alpha=0.45, label=f"Turning Point ({tp['window_str']}, {tp['delta_v5_pp']:+.1f} pp)")
+
+    lv_colors = {"EXPAND": "#2f855a", "HARASS": "#dd6b20", "FULL_ATTACK": "#c53030", "SCOUT": "#805ad5", "UPGRADE": "#3182ce"}
+    plotted_lv = set()
+    for m in report["missed_levers"][:10]:
+        mt = m["t"] / 60.0
+        idx = int(np.argmin(np.abs(times - mt)))
+        lv = m["lever"]
+        lbl = f"Missed {lv}" if lv not in plotted_lv else None
+        plotted_lv.add(lv)
+        ax1.scatter([mt], [v5[idx]], color=lv_colors.get(lv, "#4a5568"), s=55, zorder=5, edgecolor="white", lw=0.8, label=lbl)
+
+    ax1.set_ylim(0, 102)
+    ax1.set_xlim(times[0] - 0.2, times[-1] + 0.3)
+    ax1.set_ylabel("Win Probability (%)")
+    ax1.set_xlabel("Game Time (min)")
+    ax1.set_title("1. Win-Probability Trajectory, Turning Point & Missed High-EV Levers", fontweight="bold")
+    ax1.legend(loc="best", fontsize=8.0, ncol=3)
+    ax1.grid(alpha=0.25)
+
+    # Panel 2 (Middle full width): Army Style Timeline (Ours vs Opponent) + Comp Mismatches
+    ax2 = fig.add_subplot(gs[1, :])
+    palette = ["#3182ce", "#2f855a", "#805ad5", "#dd6b20", "#c53030", "#d69e2e", "#319795", "#b83280"]
+    all_seen = sorted({r["our_style"] for r in tl} | {r["opp_style"] for r in tl})
+    st_color = {st: palette[i % len(palette)] for i, st in enumerate(all_seen)}
+
+    for i, r in enumerate(tl):
+        t0 = r["t"] / 60.0
+        w = 0.5
+        ax2.barh(1.0, w, left=t0, height=0.36, color=st_color[r["our_style"]], edgecolor="white", lw=0.4)
+        ax2.barh(0.35, w, left=t0, height=0.36, color=st_color[r["opp_style"]], edgecolor="white", lw=0.4)
+        if i == 0 or tl[i - 1]["our_style"] != r["our_style"]:
+            ax2.text(t0 + 0.06, 1.0, r["our_style"].replace("_", "\n"), va="center", ha="left", fontsize=6.8, color="white", fontweight="bold")
+        if i == 0 or tl[i - 1]["opp_style"] != r["opp_style"]:
+            ax2.text(t0 + 0.06, 0.35, r["opp_style"].replace("_", "\n"), va="center", ha="left", fontsize=6.8, color="white", fontweight="bold")
+
+    for ci, cm in enumerate(report["comp_mismatches"][:4]):
+        y_txt = 1.40 if ci % 2 == 0 else 1.60
+        ax2.annotate(
+            f"-> {cm['recommended_style']} (+{cm['expected_gain_pp']:.1f}pp)",
+            xy=(cm["t"] / 60.0 + 0.25, 1.19),
+            xytext=(cm["t"] / 60.0 + 0.25, y_txt),
+            ha="center",
+            fontsize=7.3,
+            fontweight="bold",
+            color="#c05621",
+            arrowprops=dict(arrowstyle="->", color="#c05621", lw=1.1),
+        )
+    ax2.set_yticks([0.35, 1.0])
+    ax2.set_yticklabels([f"Opp ({opp['race']})", f"Ours ({cp['race']})"], fontsize=9, fontweight="bold")
+    ax2.set_ylim(0.0, 1.72)
+    ax2.set_xlim(times[0] - 0.2, times[-1] + 0.6)
+    ax2.set_xlabel("Game Time (min)")
+    ax2.set_title("2. Layer 1 Army Style Timeline & Recommended Counter-Transitions", fontweight="bold")
+
+    # Panel 3 Left: Missed Opportunities by Lever
+    ax3 = fig.add_subplot(gs[2, 0])
+    ms = report["missed_lever_summary"]
+    if ms:
+        lvs = list(ms.keys())
+        tots = [ms[lv]["total_lift_pp"] for lv in lvs]
+        cnts = [ms[lv]["count"] for lv in lvs]
+        y = np.arange(len(lvs))
+        ax3.barh(y, tots, color=[lv_colors.get(lv, "#4a5568") for lv in lvs], alpha=0.9, height=0.58)
+        for i, (tot, c) in enumerate(zip(tots, cnts)):
+            ax3.text(tot + 0.3, i, f"+{tot:.1f} pp ({c}x)", va="center", fontsize=8.5, fontweight="bold")
+        ax3.set_yticks(y)
+        ax3.set_yticklabels(lvs, fontsize=9, fontweight="bold")
+        ax3.invert_yaxis()
+        ax3.set_xlim(0, max(tots) * 1.28)
+    else:
+        ax3.text(0.5, 0.5, "No major missed lever windows!", ha="center", va="center", fontsize=10)
+    ax3.set_xlabel("Cumulative Missed Expected Lift (pp)")
+    ax3.set_title("3a. Layer 2 Missed Opportunities by Lever", fontweight="bold")
+    ax3.grid(axis="x", alpha=0.25)
+
+    # Panel 3 Right: Top-3 Actionable Coaching Takeaways Card
+    ax4 = fig.add_subplot(gs[2, 1])
+    ax4.axis("off")
+    ax4.set_title("3b. Top-3 Actionable Coaching Takeaways", fontweight="bold")
+    lines = []
+    for idx, tk in enumerate(report["top_takeaways"], 1):
+        lines.append(f"{idx}. [{tk['category']}]\n   {tk['headline']}\n")
+    if not lines:
+        lines.append("Clean macro game — no major errors flagged.")
+    ax4.text(
+        0.02,
+        0.95,
+        "\n".join(lines),
+        va="top",
+        ha="left",
+        fontsize=8.8,
+        wrap=True,
+        bbox=dict(boxstyle="round,pad=0.6", facecolor="#f7fafc", edgecolor="#cbd5e0", lw=1.2),
+        transform=ax4.transAxes,
+    )
+
+    out_p = Path(out_png)
+    fig.savefig(out_p, dpi=140, bbox_inches="tight")
+    plt.close(fig)
+    return out_p
+
+
+def format_text_report(report: dict[str, Any]) -> str:
+    """Format a concise plain-English terminal coaching summary."""
+    cp = report["coached_player"]
+    opp = report["opponent"]
+    sm = report["summary"]
+    res = "WIN" if cp["won"] is True else ("LOSS" if cp["won"] is False else "UNKNOWN")
+    out = [
+        f"=== Unified SC2 Game Coach: {report['replay']} ===",
+        f"Player: {cp['name']} ({cp['race']}) vs {opp['name']} ({opp['race']}) | {res} ({report['duration_str']})",
+        f"Win Prob: Peak {sm['peak_v5']*100:.1f}% @ {sm['peak_time']} -> Final {sm['final_v5']*100:.1f}%"
+        + ("  [THROW DETECTED]" if sm["was_throw"] else ""),
+        "",
+        "Top-3 Coaching Takeaways:",
+    ]
+    for i, tk in enumerate(report["top_takeaways"], 1):
+        out.append(f"  {i}. [{tk['category']}] {tk['headline']}")
+    if report["missed_lever_summary"]:
+        out.append("\nMissed Macro/Tempo Windows (Layer 2):")
+        for lv, info in report["missed_lever_summary"].items():
+            out.append(f"  - {lv:11s}: {info['count']}x missed (total +{info['total_lift_pp']:.1f} pp, best @ {info['best_window']})")
+    return "\n".join(out)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Unified Post-Game SC2 Replay Coach")
+    ap.add_argument("replay", type=str, help="Path to .SC2Replay file")
+    ap.add_argument("--pid", type=int, choices=[1, 2], default=None)
+    ap.add_argument("--player-name", type=str, default=None)
+    ap.add_argument("--winner", type=int, choices=[1, 2], default=None)
+    ap.add_argument("--out-json", type=str, default="")
+    ap.add_argument("--out-png", type=str, default="")
+    args = ap.parse_args()
+
+    rep = coach_replay(
+        args.replay,
+        pid=args.pid,
+        player_name=args.player_name,
+        winner_override=args.winner,
+    )
+    if args.out_json:
+        Path(args.out_json).write_text(json.dumps(rep, indent=2))
+    if args.out_png:
+        render_coaching_scorecard(rep, args.out_png)
+    print(format_text_report(rep))
+
+
+if __name__ == "__main__":
+    main()
