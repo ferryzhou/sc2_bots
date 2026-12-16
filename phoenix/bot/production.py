@@ -217,13 +217,18 @@ class ProductionMixin:
                 for s in self.enemy_structures
             )
         )
+        ground_air_sup = max(
+            0.0,
+            air_sup
+            - 2.0 * len(self.mediator.get_enemy_army_dict[UnitID.PHOENIX]),
+        )
         if armored_ground >= 12.0:
             max_imm = 6
         elif armored_ground >= 6.0:
             max_imm = 4
-        elif armored_ground >= 3.0 and air_sup < 16.0 and not emerg_stargate:
+        elif armored_ground >= 3.0 and ground_air_sup < 16.0 and not emerg_stargate:
             max_imm = 3
-        elif air_sup < 16.0 and not emerg_stargate:
+        elif ground_air_sup < 16.0 and not emerg_stargate:
             max_imm = 2
         else:
             max_imm = 0

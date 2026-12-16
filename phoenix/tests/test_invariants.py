@@ -1860,6 +1860,69 @@ def test_iter57_air_upgrades_and_3base_pvp_colossus_transition():
     assert bot3._desired_bases(army_supply=80.0) == 6
 
 
+def test_iter58_periodic_observer_scout_ling_flood_and_phoenix_robo():
+    """Iter 58 (Game Coach): Periodic Observer scout after enemy expands, Zergling-flood Zealots+gas throttle, and Phoenixes don't lock out Immortals."""
+    from bot.consts import ARMY_COMP, ZEALOT_IMMORTAL_COMP
+
+    # 1. Observer resumes periodic 75s scouting even after _enemy_has_expanded is True
+    obs = make_unit(UnitID.OBSERVER, (40.0, 40.0), is_ready=True)
+    th = make_unit(UnitID.NEXUS, (30.0, 30.0), is_ready=True)
+    bot1 = make_bot(
+        time=320.0,
+        enemy_race=Race.Protoss,
+        townhalls=[th, th],
+        structures=[th, th],
+        units=[obs],
+    )
+    bot1._enemy_has_expanded = True
+    bot1._last_obs_nat_check = 200.0
+    bot1._obs_nat_check_active = False
+    bot1._home_threat = lambda: False
+    bot1.mediator.get_enemy_nat = Point2((120.0, 120.0))
+    bot1.mediator.get_air_grid = None
+    bot1._observer_army_center = lambda _f, _h: Point2((35.0, 35.0))
+    bot1._micro_observers(bot1.units)
+    assert bot1._obs_nat_check_active is True
+
+    # 2. Emergency 10+ Zergling flood before 06:00 switches to ZEALOT_IMMORTAL_COMP and throttles gas at 200g/<150m
+    cc = make_unit(UnitID.CYBERNETICSCORE, is_ready=True)
+    gw = make_unit(UnitID.GATEWAY, is_ready=True)
+    lings = [make_unit(UnitID.ZERGLING) for _ in range(12)]
+    bot2 = make_bot(
+        time=260.0,
+        enemy_race=Race.Zerg,
+        minerals=50,
+        vespene=250,
+        structures=[th, cc, gw],
+        enemy_army_dict={UnitID.ZERGLING: lings},
+    )
+    bot2._emergency = True
+    assert bot2._select_macro_comp(False) == ZEALOT_IMMORTAL_COMP
+    assert bot2._desired_workers_per_gas() == 1
+
+    # 3. 12 enemy Phoenixes (24 air supply) do NOT lock out fallback Immortals
+    robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True, is_idle=True)
+    stalkers = [make_unit(UnitID.STALKER, is_ready=True) for _ in range(8)]
+    phxs = [make_unit(UnitID.PHOENIX, is_flying=True) for _ in range(12)]
+    bot3 = make_bot(
+        time=420.0,
+        enemy_race=Race.Protoss,
+        minerals=350,
+        vespene=200,
+        supply_used=60,
+        supply_cap=80,
+        structures=[th, th, robo],
+        units=stalkers,
+        enemy_army_dict={UnitID.PHOENIX: phxs},
+    )
+    bot3._enemy_air_supply = lambda: 24.0
+    bot3._enemy_armored_light_supply = lambda: (4.0, 12.0)
+    bot3._train_fallback_immortal(
+        bot3.structures(UnitID.ROBOTICSFACILITY).ready.idle, ARMY_COMP, 8, 0
+    )
+    robo.train.assert_called_with(UnitID.IMMORTAL)
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)
