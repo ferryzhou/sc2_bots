@@ -346,29 +346,27 @@ def run_fow_macro_ope(
     pool_arr = np.asarray([r["pool"] for r in rows])
     race_arr = np.asarray([r["race"] for r in rows])
 
-    X_sa = np.column_stack([X_state, act_idx.astype(np.float32)])
     gkf = GroupKFold(n_splits=5)
     cf_q = np.zeros((len(rows), len(ACTIONS)), dtype=np.float64)
     prop_oof = np.zeros((len(rows), len(ACTIONS)), dtype=np.float64)
 
-    def _make_q() -> HistGradientBoostingRegressor:
+    def _make_action_q() -> HistGradientBoostingRegressor:
         return HistGradientBoostingRegressor(
-            max_iter=180,
-            learning_rate=0.05,
-            max_leaf_nodes=24,
+            max_iter=150,
+            learning_rate=0.04,
+            max_leaf_nodes=16,
             min_samples_leaf=45,
-            l2_regularization=2.5,
-            categorical_features=[X_sa.shape[1] - 1],
+            l2_regularization=4.0,
             random_state=42,
         )
 
-    for tr_i, va_i in gkf.split(X_sa, y_dv, groups):
-        qm = _make_q()
-        qm.fit(X_sa[tr_i], y_dv[tr_i])
+    for tr_i, va_i in gkf.split(X_state, y_dv, groups):
+        # T-learner: 4 dedicated per-action outcome models Q_a(s_fow)
         for a_i in range(len(ACTIONS)):
-            Xc = X_sa[va_i].copy()
-            Xc[:, -1] = float(a_i)
-            cf_q[va_i, a_i] = qm.predict(Xc)
+            tr_a = tr_i[act_idx[tr_i] == a_i]
+            qm = _make_action_q()
+            qm.fit(X_state[tr_a], y_dv[tr_a])
+            cf_q[va_i, a_i] = qm.predict(X_state[va_i])
 
         em = HistGradientBoostingClassifier(
             max_iter=160,
@@ -385,26 +383,48 @@ def run_fow_macro_ope(
 
     psi_dr = mde.doubly_robust_scores(y_dv, act_idx, cf_q, prop_oof, clip=mde.PROPENSITY_CLIP)
 
-    # Construct 3 out-of-fold policies
+    # Construct out-of-fold policies with SC2 feasibility gates
     pi_all4 = np.argmax(cf_q, axis=1)
-    macro_sub = cf_q[:, list(MACRO_ONLY_IDXS)]
-    pi_macro_only = np.asarray([MACRO_ONLY_IDXS[j] for j in np.argmax(macro_sub, axis=1)], dtype=np.int32)
-    # Gated policy: only allow ATTACK when army_val >= 1500 and v_fow >= 0.45
+
+    bases_arr = np.asarray([r["snap_now"]["bases"] for r in rows], dtype=np.float64)
+    workers_arr = np.asarray([r["snap_now"]["workers"] for r in rows], dtype=np.float64)
+    wpb_arr = workers_arr / np.maximum(bases_arr, 1.0)
+    expand_gate_cfg = {"min_v_fow": 0.35, "max_bases": 6.0, "min_wpb_at_5plus": 12.0}
+    allow_exp = (
+        (v_fow_all >= expand_gate_cfg["min_v_fow"])
+        & (bases_arr < expand_gate_cfg["max_bases"])
+        & ((bases_arr < 5.0) | (wpb_arr >= expand_gate_cfg["min_wpb_at_5plus"]))
+    )
     allow_atk = (army_arr >= 1500.0) & (v_fow_all >= 0.45)
-    pi_gated = np.where(allow_atk, pi_all4, pi_macro_only)
+
+    q_macro_masked = cf_q.copy()
+    q_macro_masked[:, ACTION_TO_IDX["ATTACK"]] = -1e9
+    q_macro_masked[~allow_exp, ACTION_TO_IDX["EXPAND"]] = -1e9
+    pi_macro_only = np.argmax(q_macro_masked, axis=1).astype(np.int32)
+
+    q_gated_masked = cf_q.copy()
+    q_gated_masked[~allow_atk, ACTION_TO_IDX["ATTACK"]] = -1e9
+    q_gated_masked[~allow_exp, ACTION_TO_IDX["EXPAND"]] = -1e9
+    pi_gated = np.argmax(q_gated_masked, axis=1).astype(np.int32)
 
     if save_model:
-        final_q = _make_q()
-        final_q.fit(X_sa, y_dv)
+        final_models: dict[str, HistGradientBoostingRegressor] = {}
+        for a_i, a_name in enumerate(ACTIONS):
+            mask_a = act_idx == a_i
+            qm = _make_action_q()
+            qm.fit(X_state[mask_a], y_dv[mask_a])
+            final_models[a_name] = qm
         bundle = {
-            "version": "fow_macro_q_v2",
+            "version": "fow_macro_q_v3_tlearner",
+            "learner": "t_learner",
             "horizon_sec": horizon_sec,
             "actions": list(ACTIONS),
             "state_keys": list(FOW_MACRO_STATE_KEYS),
-            "model": final_q,
+            "models": final_models,
             "n_replays": int(len(set(groups))),
             "n_decisions": int(len(rows)),
             "attack_gate": {"min_army_val": 1500.0, "min_v_fow": 0.45},
+            "expand_gate": expand_gate_cfg,
         }
         joblib.dump(bundle, FOW_MACRO_Q_PATH, compress=3)
 
@@ -419,6 +439,8 @@ def run_fow_macro_ope(
     report: dict[str, Any] = {
         "n_replays": int(len(set(groups))),
         "n_decisions": int(len(rows)),
+        "learner": "t_learner",
+        "horizon_sec": horizon_sec,
         "behavior_action_dist": {
             ACTIONS[a_i]: round(float(np.mean(act_idx == a_i)), 4) for a_i in range(len(ACTIONS))
         },
@@ -447,6 +469,28 @@ def load_fow_macro_bundle() -> dict[str, Any]:
     return _CACHED_MACRO_BUNDLE
 
 
+def predict_q_values(
+    state_matrix: np.ndarray,
+    bundle: dict[str, Any] | None = None,
+) -> np.ndarray:
+    """Predict (N, 4) Q_fow(s, a) matrix for either T-learner (v3) or S-learner (v1/v2)."""
+    b = bundle if bundle is not None else load_fow_macro_bundle()
+    S = np.asarray(state_matrix, dtype=np.float32)
+    if S.ndim == 1:
+        S = S[None, :]
+    n = S.shape[0]
+    if "models" in b:
+        out = np.zeros((n, len(ACTIONS)), dtype=np.float64)
+        for a_i, a_name in enumerate(ACTIONS):
+            out[:, a_i] = b["models"][a_name].predict(S)
+        return out
+    out = np.zeros((n, len(ACTIONS)), dtype=np.float64)
+    for a_i in range(len(ACTIONS)):
+        X = np.column_stack([S, np.full((n, 1), float(a_i), dtype=np.float32)])
+        out[:, a_i] = b["model"].predict(X)
+    return out
+
+
 def recommend_macro_action(
     snap: dict[str, Any],
     time_sec: float,
@@ -457,13 +501,17 @@ def recommend_macro_action(
     key_spike_imminent_30s: float = 0.0,
     splash_unit_spike_60s: float = 0.0,
     combat_intel: dict[str, float] | None = None,
+    scout_intel: dict[str, float] | None = None,
     allow_attack: bool = True,
     use_attack_gate: bool = True,
+    use_expand_gate: bool = True,
     bundle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Live Fog-of-War macro recommendation (<1ms, zero omniscient inputs)."""
     b = bundle if bundle is not None else load_fow_macro_bundle()
-    v_fow = fow.predict_fow_win_prob(snap, time_sec, opp_race, combat_intel=combat_intel)
+    v_fow = fow.predict_fow_win_prob(
+        snap, time_sec, opp_race, combat_intel=combat_intel, scout_intel=scout_intel
+    )
     s_vec = build_fow_macro_state(
         snap,
         time_sec,
@@ -474,18 +522,37 @@ def recommend_macro_action(
         key_spike_imminent_30s=key_spike_imminent_30s,
         splash_unit_spike_60s=splash_unit_spike_60s,
     )
-    X_cf = np.asarray([s_vec + [float(a_i)] for a_i in range(len(ACTIONS))], dtype=np.float32)
-    q_preds = b["model"].predict(X_cf)
+    q_preds = predict_q_values(np.asarray([s_vec], dtype=np.float32), bundle=b)[0]
     q_map = {ACTIONS[i]: round(float(q_preds[i]), 5) for i in range(len(ACTIONS))}
 
-    macro_best_i = max(MACRO_ONLY_IDXS, key=lambda i: float(q_preds[i]))
-    gate = b.get("attack_gate", {"min_army_val": 1500.0, "min_v_fow": 0.45})
+    exp_gate = b.get("expand_gate", {"min_v_fow": 0.35, "max_bases": 6.0, "min_wpb_at_5plus": 12.0})
+    bases = float(snap.get("bases", 0.0))
+    workers = float(snap.get("workers", 0.0))
+    wpb = workers / max(bases, 1.0)
+    exp_allowed = (
+        not use_expand_gate
+        or (
+            v_fow >= exp_gate["min_v_fow"]
+            and bases < exp_gate["max_bases"]
+            and (bases < 5.0 or wpb >= exp_gate["min_wpb_at_5plus"])
+        )
+    )
+
+    macro_candidates = [
+        i for i in MACRO_ONLY_IDXS if exp_allowed or i != ACTION_TO_IDX["EXPAND"]
+    ]
+    macro_best_i = max(macro_candidates, key=lambda i: float(q_preds[i]))
+
+    atk_gate = b.get("attack_gate", {"min_army_val": 1500.0, "min_v_fow": 0.45})
     atk_allowed = allow_attack and (
         not use_attack_gate
-        or (float(snap.get("army_val", 0.0)) >= gate["min_army_val"] and v_fow >= gate["min_v_fow"])
+        or (float(snap.get("army_val", 0.0)) >= atk_gate["min_army_val"] and v_fow >= atk_gate["min_v_fow"])
     )
     if atk_allowed:
-        best_i = int(np.argmax(q_preds))
+        all_candidates = [
+            i for i in range(len(ACTIONS)) if exp_allowed or i != ACTION_TO_IDX["EXPAND"]
+        ]
+        best_i = max(all_candidates, key=lambda i: float(q_preds[i]))
     else:
         best_i = macro_best_i
 
@@ -494,6 +561,7 @@ def recommend_macro_action(
         "macro_only_action": ACTIONS[macro_best_i],
         "v_fow": round(v_fow, 4),
         "attack_gate_open": bool(atk_allowed),
+        "expand_gate_open": bool(exp_allowed),
         "q_delta_v90": q_map,
     }
 
