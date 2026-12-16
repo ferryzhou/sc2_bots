@@ -438,7 +438,7 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                 vespene=int(st["vespene"]),
                 supply_used=int(st["supply_used"]),
                 supply_cap=int(st["supply_cap"]),
-                larva=max(0, bases * 3),
+                larva=max(0, bases),
                 queens=queens,
                 ideal_workers=max(16, bases * 16 + extractors * 3),
                 has_pool="SPAWNINGPOOL" in ready_names,
@@ -451,16 +451,16 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                 has_lurker_den="LURKERDENMP" in ready_names,
                 static_defense=static_def,
                 own_army_value=own_val,
-                own_ling_ratio=ling_v / max(1.0, own_val),
-                own_roach_ravager_ratio=roach_v / max(1.0, own_val),
-                own_hydra_ratio=hydra_v / max(1.0, own_val),
-                own_air_ratio=air_v / max(1.0, own_val),
+                own_ling_ratio=ling_v / (own_val + 400.0),
+                own_roach_ravager_ratio=roach_v / (own_val + 400.0),
+                own_hydra_ratio=hydra_v / (own_val + 400.0),
+                own_air_ratio=air_v / (own_val + 400.0),
                 own_upgrade_count=upgrades[pid],
                 enemy_bases_est=opp_bases,
                 enemy_army_value=opp_val,
-                enemy_air_ratio=opp_air / max(1.0, opp_val),
-                enemy_light_ratio=opp_light / max(1.0, opp_val),
-                enemy_armored_ratio=opp_arm / max(1.0, opp_val),
+                enemy_air_ratio=opp_air / (opp_val + 400.0),
+                enemy_light_ratio=opp_light / (opp_val + 400.0),
+                enemy_armored_ratio=opp_arm / (opp_val + 400.0),
                 enemy_threat_at_home=threat_home,
                 enemy_rush_signal=rush_sig,
             )
@@ -568,13 +568,17 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
             )
             last_tech = tech
             joint_a = factorized_to_joint(int(posture), int(tech))
-            drones_born = b_next.get("DRONE", 0)
-            army_larva = (
-                b_next.get("ZERGLING", 0) * 0.5
-                + b_next.get("ROACH", 0)
-                + b_next.get("HYDRALISK", 0)
-                + b_next.get("MUTALISK", 0)
-                + b_next.get("CORRUPTOR", 0)
+            # Smooth observed drone ratio over the next 40s (4 buckets) to eliminate
+            # single-bucket noise (e.g., 4 safety Lings dropping obs_dr from 0.80 -> 0.33).
+            dr_hi = min(num_buckets, i + 5)
+            drones_born = sum(per_pid_births[pid][k].get("DRONE", 0) for k in range(i + 1, dr_hi))
+            army_larva = sum(
+                per_pid_births[pid][k].get("ZERGLING", 0) * 0.5
+                + per_pid_births[pid][k].get("ROACH", 0)
+                + per_pid_births[pid][k].get("HYDRALISK", 0)
+                + per_pid_births[pid][k].get("MUTALISK", 0)
+                + per_pid_births[pid][k].get("CORRUPTOR", 0)
+                for k in range(i + 1, dr_hi)
             )
             if drones_born + army_larva > 0:
                 obs_dr = drones_born / (drones_born + army_larva)
