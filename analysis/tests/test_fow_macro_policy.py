@@ -25,11 +25,31 @@ from analysis.fow_macro_policy import (
 def test_fow_macro_state_length_and_no_omniscient_keys() -> None:
     snap = {"workers": 50, "bases": 3, "army_val": 2200, "tech_val": 1200}
     vec = build_fow_macro_state(snap, 420.0, "Z", v_fow=0.58, recent_upgrades_60s=1.0)
-    # 19 base keys + 12 derived/context keys
-    assert len(vec) == len(FOW_MACRO_STATE_KEYS) + 12
+    # 19 base keys + 15 derived/timing/context keys
+    assert len(vec) == len(FOW_MACRO_STATE_KEYS) + 15
     assert vec[-1] == pytest.approx(0.58)
     for forbidden in ("v_now", "opp_workers", "opp_army", "opp_bases"):
         assert forbidden not in FOW_MACRO_STATE_KEYS
+
+
+def test_extract_timing_spikes() -> None:
+    from analysis.fow_macro_policy import extract_timing_spikes
+
+    ev = {
+        "upgrades": {
+            1: [(380, "BlinkTech"), (440, "Charge"), (400, "ProtossShieldsLevel1")],
+            2: [],
+        },
+        "units": {
+            1: [1, "Colossus", 410, None],
+            2: [1, "Stalker", 415, None],
+        },
+    }
+    sp = extract_timing_spikes(ev, 1, 420)
+    assert sp["recent_upgrades_60s"] == 2.0
+    assert sp["key_spike_just_finished_60s"] == 1.0  # BlinkTech @ 380
+    assert sp["key_spike_imminent_30s"] == 1.0  # Charge @ 440 (20s away)
+    assert sp["splash_unit_spike_60s"] == 1.0  # Colossus @ 410
 
 
 def test_dr_ope_recovers_positive_policy_lift() -> None:
