@@ -316,10 +316,24 @@ def load_macro_dataset(trajectory_dir: Path) -> OfflineMacroDataset:
                 tgs.append(float(st.get("tg", 0.25)))
                 raw_umix = st.get("umix")
                 if raw_umix is not None and len(raw_umix) == 4:
-                    umixes.append([float(v) for v in raw_umix])
+                    umix_vec = [float(v) for v in raw_umix]
                 else:
-                    umixes.append(list(tech_target_to_unit_mix(TechTarget(t_int))))
-                sws.append(float(st["step_w"]) if "step_w" in st else traj_w)
+                    umix_vec = list(tech_target_to_unit_mix(TechTarget(t_int)))
+                umixes.append(umix_vec)
+                if "step_w" in st:
+                    w_step = float(st["step_w"])
+                else:
+                    w_step = traj_w
+                    # Non-ZvZ anti-air importance balancing (smoothed enemy_air_ratio >= 0.06, ZvZ untouched)
+                    s_vec = st["s"]
+                    if (
+                        float(s_vec[3]) < 0.5
+                        and len(s_vec) > 30
+                        and float(s_vec[30]) >= 0.06
+                        and (umix_vec[2] + umix_vec[3]) >= 0.15
+                    ):
+                        w_step *= 1.8
+                sws.append(w_step)
                 gids.append(gid)
 
     if not states:
