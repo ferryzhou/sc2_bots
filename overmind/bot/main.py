@@ -110,6 +110,7 @@ class OvermindBot(AresBot):
             self,
             self.current_decision,
             iteration=iteration,
+            need_spore=self.intel.enemy_air_or_cloak_seen,
         )
         combat_snap = self.combat.execute(self, self.current_decision.posture, self.intel, self.combat_eval)
         if self.recorder is not None:

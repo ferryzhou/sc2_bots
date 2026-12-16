@@ -56,6 +56,7 @@ class _MockUnitTypeId(Enum):
     GREATERSPIRE = "GREATERSPIRE"
     EVOLUTIONCHAMBER = "EVOLUTIONCHAMBER"
     SPINECRAWLER = "SPINECRAWLER"
+    SPORECRAWLER = "SPORECRAWLER"
 
 
 class _MockAbilityId(Enum):
@@ -104,6 +105,7 @@ UNIT_COSTS: dict[_MockUnitTypeId, tuple[int, int]] = {
     _MockUnitTypeId.SPIRE: (200, 200),
     _MockUnitTypeId.EVOLUTIONCHAMBER: (75, 0),
     _MockUnitTypeId.SPINECRAWLER: (100, 0),
+    _MockUnitTypeId.SPORECRAWLER: (75, 0),
 }
 
 
@@ -525,3 +527,23 @@ def test_roach_warren_reserved_on_two_ready_bases() -> None:
     with _patch_sc2_ids():
         asyncio.run(ZergMacroExecutor().execute(bot, dec))
     assert ("build", _MockUnitTypeId.ROACHWARREN) in bot.actions
+
+
+def test_spore_crawler_built_only_when_air_or_cloak_scouted() -> None:
+    """Spore Crawler must build at ready Hatchery when need_spore=True and never when False."""
+    for need_spore, expected in ((False, False), (True, True)):
+        bot = _FakeBot(
+            minerals=100,
+            vespene=0,
+            larva_count=2,
+            structure_types=[
+                _MockUnitTypeId.HATCHERY,
+                _MockUnitTypeId.HATCHERY,
+                _MockUnitTypeId.SPAWNINGPOOL,
+            ],
+        )
+        dec = MacroDecision(Posture.MACRO_EXPAND, TechTarget.ECONOMY_QUEEN, drone_ratio=0.5, target_bases=2, target_gas=0)
+        with _patch_sc2_ids():
+            asyncio.run(ZergMacroExecutor().execute(bot, dec, need_spore=need_spore))
+        built = ("build", _MockUnitTypeId.SPORECRAWLER) in bot.actions
+        assert built is expected

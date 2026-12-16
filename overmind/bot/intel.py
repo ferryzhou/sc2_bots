@@ -73,6 +73,30 @@ SPLASH_UNITS = {
 }
 
 
+AIR_OR_CLOAK_THREATS = frozenset({
+    "BANSHEE",
+    "ORACLE",
+    "VOIDRAY",
+    "PHOENIX",
+    "MUTALISK",
+    "LIBERATOR",
+    "LIBERATORAG",
+    "BATTLECRUISER",
+    "CARRIER",
+    "TEMPEST",
+    "DARKTEMPLAR",
+    "WIDOWMINE",
+    "WIDOWMINEBURROWED",
+    "LURKERMP",
+    "LURKERMPBURROWED",
+    "STARPORT",
+    "STARGATE",
+    "DARKSHRINE",
+    "SPIRE",
+    "GREATERSPIRE",
+})
+
+
 def unit_value(unit: Any) -> float:
     name = getattr(getattr(unit, "type_id", None), "name", "").upper()
     return UNIT_VALUES.get(name, 100.0)
@@ -98,6 +122,7 @@ class ZergIntel:
     def __init__(self) -> None:
         self.enemy_memory: dict[int, MemoryUnit] = {}
         self.supply_blocked_sec: float = 0.0
+        self.enemy_air_or_cloak_seen: bool = False
         self._last_time: float = 0.0
 
     def update(self, bot: Any) -> None:
@@ -113,6 +138,8 @@ class ZergIntel:
             if getattr(enemy, "is_structure", False):
                 continue
             name = getattr(getattr(enemy, "type_id", None), "name", "").upper()
+            if name in AIR_OR_CLOAK_THREATS or bool(getattr(enemy, "is_cloaked", False)):
+                self.enemy_air_or_cloak_seen = True
             if name in ("SCV", "PROBE", "DRONE", "OVERLORD", "LARVA", "EGG"):
                 continue
             self.enemy_memory[enemy.tag] = MemoryUnit(
@@ -125,6 +152,13 @@ class ZergIntel:
                 is_armored=bool(getattr(enemy, "is_armored", False)),
                 last_seen=now,
             )
+
+        if not self.enemy_air_or_cloak_seen:
+            for st in getattr(bot, "enemy_structures", ()):
+                sname = getattr(getattr(st, "type_id", None), "name", "").upper()
+                if sname in AIR_OR_CLOAK_THREATS:
+                    self.enemy_air_or_cloak_seen = True
+                    break
 
         # Prune expired memory units
         expired = [

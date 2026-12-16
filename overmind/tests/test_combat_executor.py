@@ -73,3 +73,30 @@ def test_ravager_prioritizes_planetary_fortress_for_bile() -> None:
     enemies = _MockUnits([marine, pf])
     target = exec_._pick_target(ravager, enemies, CombatTactic.KITE_SKIRMISH)
     assert target.type_id == _MockType.PLANETARYFORTRESS
+
+
+def test_intel_detects_banshee_and_stargate_air_cloak() -> None:
+    from types import SimpleNamespace
+    from overmind.bot.intel import ZergIntel
+
+    intel = ZergIntel()
+    banshee = SimpleNamespace(
+        tag=1,
+        type_id=SimpleNamespace(name="BANSHEE"),
+        position=(10.0, 10.0),
+        is_structure=False,
+        is_flying=True,
+        is_light=True,
+        is_armored=False,
+        is_cloaked=True,
+    )
+    bot = SimpleNamespace(time=300.0, supply_left=10, supply_cap=100, enemy_units=[banshee], enemy_structures=[])
+    assert intel.enemy_air_or_cloak_seen is False
+    intel.update(bot)
+    assert intel.enemy_air_or_cloak_seen is True
+
+    intel2 = ZergIntel()
+    sg = SimpleNamespace(type_id=SimpleNamespace(name="STARGATE"))
+    bot2 = SimpleNamespace(time=240.0, supply_left=10, supply_cap=100, enemy_units=[], enemy_structures=[sg])
+    intel2.update(bot2)
+    assert intel2.enemy_air_or_cloak_seen is True

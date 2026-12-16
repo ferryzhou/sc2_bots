@@ -28,6 +28,7 @@ class ZergMacroExecutor:
         decision: MacroDecision | MacroAction,
         iteration: int = 0,
         drone_ratio: float | None = None,
+        need_spore: bool = False,
     ) -> None:
         from sc2.ids.ability_id import AbilityId
         from sc2.ids.buff_id import BuffId
@@ -51,8 +52,10 @@ class ZergMacroExecutor:
         await self._manage_workers(bot, iteration)
         self._inject_and_creep(bot, AbilityId, BuffId, UnitTypeId)
         self._ensure_overlords(bot, UnitTypeId)
-        # 2. Model-directed strategy execution (Overlords -> Bases -> Larva[reserved] -> Queens -> Tech)
-        await self._ensure_base_infrastructure(bot, posture, target_bases, target_gas, UnitTypeId)
+        # 2. Model-directed strategy execution (Overlords -> Bases -> Larva[reserved] -> Tech -> Queens)
+        await self._ensure_base_infrastructure(
+            bot, posture, target_bases, target_gas, UnitTypeId, need_spore=need_spore
+        )
         res_m, res_g = self._compute_reservation(bot, posture, tech_target, unit_mix, UnitTypeId, target_bases=target_bases)
         self._spend_larva(
             bot,
@@ -217,7 +220,13 @@ class ZergMacroExecutor:
             built += 1
 
     async def _ensure_base_infrastructure(
-        self, bot: Any, posture: Posture, target_bases: int, target_gas: int, UnitTypeId: Any
+        self,
+        bot: Any,
+        posture: Posture,
+        target_bases: int,
+        target_gas: int,
+        UnitTypeId: Any,
+        need_spore: bool = False,
     ) -> None:
         # Always ensure Spawning Pool by 16 supply (0:49 Pool keeps ZvZ & rush defense safe)
         if (
@@ -273,6 +282,22 @@ class ZergMacroExecutor:
                         drone = bot.workers.closest_to(geyser)
                         drone.build_gas(geyser)
                         return
+
+        # Reactive Spore Crawler per ready Hatchery (cap 3) once enemy air/cloak is scouted
+        if (
+            need_spore
+            and bot.townhalls.ready.exists
+            and bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists
+            and bot.structures(UnitTypeId.SPORECRAWLER).amount
+            + bot.already_pending(UnitTypeId.SPORECRAWLER)
+            < min(3, bot.townhalls.ready.amount)
+            and bot.can_afford(UnitTypeId.SPORECRAWLER)
+        ):
+            spores = bot.structures(UnitTypeId.SPORECRAWLER)
+            for th in bot.townhalls.ready:
+                if not spores.closer_than(12.0, th).exists:
+                    await bot.build(UnitTypeId.SPORECRAWLER, near=th.position)
+                    return
 
         # Static defense when defending rush
         if (

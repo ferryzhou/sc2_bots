@@ -97,15 +97,21 @@ class ZergCombatExecutor:
             _, home_tactic = evaluator.evaluate(home_snap)
             self.last_tactic = home_tactic
 
-            focus_home = home_threats.closest_to(bot.start_location)
+            air_home = home_threats.filter(lambda e: getattr(e, "is_flying", False))
+            focus_home = (
+                air_home.closest_to(bot.start_location)
+                if air_home.exists
+                else home_threats.closest_to(bot.start_location)
+            )
             for q in bot.units(UnitTypeId.QUEEN):
                 if q.energy >= 50:
                     injured = army.closer_than(7.0, q).filter(lambda u: u.health_percentage < 0.6)
                     if injured.exists:
                         q(AbilityId.TRANSFUSION_TRANSFUSION, injured.first)
                         continue
-                if q.distance_to(focus_home) < 24.0:
-                    q.attack(focus_home)
+                q_target = air_home.closest_to(q) if air_home.exists else focus_home
+                if q.distance_to(q_target) < 24.0:
+                    q.attack(q_target)
 
             # Model-directed worker pull when CombatEvaluator outputs PULL_WORKERS
             if home_tactic == CombatTactic.PULL_WORKERS and bot.workers.amount >= 3:
