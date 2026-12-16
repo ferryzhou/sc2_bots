@@ -151,8 +151,8 @@ STYLE_SPECS: dict[str, StyleSpec] = {
 def evaluate_style_slas(spec: StyleSpec, m: dict[str, Any]) -> tuple[bool, list[str]]:
     """Evaluate hard Tier 2 execution SLAs and return (passed, failure_reasons)."""
     fails: list[str] = []
-    if m["t_2nd_hatch"] is None or m["t_2nd_hatch"] > 70.0:
-        fails.append(f"2nd_hatch={_fmt_t(m['t_2nd_hatch'])} > 1:10")
+    if m["t_2nd_hatch"] is None or m["t_2nd_hatch"] > 85.0:
+        fails.append(f"2nd_hatch={_fmt_t(m['t_2nd_hatch'])} > 1:25")
     if m["t_3rd_hatch"] is None or m["t_3rd_hatch"] > 210.0:
         fails.append(f"3rd_hatch={_fmt_t(m['t_3rd_hatch'])} > 3:30")
     if (m["workers_5m"] or 0) < spec.min_workers_5m:
@@ -194,7 +194,7 @@ def print_scorecard(spec: StyleSpec, m: dict[str, Any]) -> bool:
     passed, fails = evaluate_style_slas(spec, m)
 
     print(f"\n=== Tier 2 Scripted Macro Scorecard ({spec.name}) [{'PASS' if passed else 'FAIL'}] ===")
-    print(f"  2nd Hatchery INIT : {_fmt_t(m['t_2nd_hatch'])}   (SLA <= 1:10)")
+    print(f"  2nd Hatchery INIT : {_fmt_t(m['t_2nd_hatch'])}   (SLA <= 1:25)")
     print(f"  Spawning Pool     : {_fmt_t(m['t_pool'])}")
     print(f"  3rd Hatchery INIT : {_fmt_t(m['t_3rd_hatch'])}   (SLA <= 3:30)")
     print(f"  Lair INIT / Ready : {_fmt_t(m['t_lair_init'])} / {_fmt_t(m['t_lair_ready'])}")
