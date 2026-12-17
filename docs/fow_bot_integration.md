@@ -43,25 +43,40 @@ p_live = predict_fow_win_prob(
 
 ---
 
-## 2. Live Fog-of-War Macro Policy (`analysis/fow_macro_policy.py`)
-- **Artifact:** `analysis/fow_macro_q.joblib` (`220 KB`, `<1 ms` per call, `120s` horizon + power-spike timings)
-- **Quality (5-fold DR-OPE):** `q_gated` **`+1.19 ± 0.26 pp` (`z = 4.56`)** overall, **`+1.22 pp` (`z = 3.56`)** on AI Arena; `q_macro_only` (`0%` attack, safest) **`+0.86 ± 0.25 pp` (`z = 3.43`)**.
-- **Best use:** Query every 15–30s as a **high-level macro advisor** (pair `ATTACK` with your bot's tactical combat-sim, or use `rec["macro_only_action"]` strictly for `EXPAND` vs `ADD_TECH` vs `BUILD_ARMY`).
+## 2. Two-Layer Fog-of-War Director (Recommended)
+
+### Layer 1: Strategic Army Style Director (`analysis/army_style_eval.py`)
+- **Artifact:** `analysis/army_style_director.joblib` (`800 KB`, `<1 ms`, `Delta_V150` horizon)
+- **Quality (5-fold DR-OPE, `24,928` states):** Protoss **`+2.39 pp` (`z=4.81`)**, Terran **`+3.37 pp` (`z=8.26`)**, Zerg **`+1.76 pp` (`z=3.47`)**.
+- **Best use:** Query every 30–60s to choose your target army composition (`GATEWAY_CORE` / `ROBO_SPLASH` / `TEMPLAR_STORM` / `SKYTOSS`, etc.) conditioned on scouted opponent style.
 
 ```python
-from analysis.fow_macro_policy import recommend_macro_action
+from analysis.army_style_eval import recommend_army_style
 
-rec = recommend_macro_action(
-    snap=self_snap,
-    time_sec=self.time,
-    opp_race="Z",
-    key_spike_just_finished_60s=1.0,  # Stim / Blink / Charge / +1 finished <=60s ago
-    key_spike_imminent_30s=0.0,       # Key upgrade <=30s from completing (pre-moveout!)
-    splash_unit_spike_60s=1.0,        # Fresh Colossus / Tank / Medivac / Lurker / Muta
-    use_attack_gate=True,             # Gates ATTACK behind army_val >= 1500 & v_fow >= 0.45
+l1 = recommend_army_style(
+    snap=self_snap, time_sec=self.time, our_race="P", opp_race="T",
+    current_style="GATEWAY_CORE", scout_opp_style="BIO_MEDIVAC",
 )
-# rec -> {"action": "ATTACK", "macro_only_action": "EXPAND", "v_fow": 0.61, ...}
+# l1 -> {"target_style": "TEMPLAR_STORM", "v_fow": 0.56, "q_dv150": {...}}
 ```
+
+### Layer 2: 5 Simultaneous Macro & Tempo Levers (`analysis/multilabel_macro.py`)
+- **Artifact:** `analysis/multilabel_macro_director.joblib` (`1.1 MB`, `<1 ms`, `scout_age_sec` freshness gate, `180s` `UPGRADE` horizon, `FULL_ATTACK` supersedes `HARASS`)
+- **Quality (5-fold DR-OPE, `55,620` decisions):** `HARASS` **`+2.71 pp` DR-ATE (`+1.03 pp` DR-OPE, `z=7.63`)**, `FULL_ATTACK` **`+2.65 pp` DR-ATE (`+0.53 pp` DR-OPE, `z=4.47`)**, `EXPAND` **`+1.65 pp` DR-ATE (`+0.86 pp` DR-OPE, `z=6.14`)**, `SCOUT` (`+0.45 pp` AI Arena DR-ATE, fires selectively at `8.2%` when `scout_age_sec >= 45s`).
+
+```python
+from analysis.multilabel_macro import recommend_simultaneous_levers
+
+l2 = recommend_simultaneous_levers(
+    snap=self_snap, time_sec=self.time, opp_race="T",
+    scout_age_sec=last_scout_age_sec,
+    key_spike_imminent_30s=1.0,  # Start moving out 20-30s before Stim/Blink/Charge finishes
+    splash_unit_spike_60s=1.0,
+)
+# l2 -> {"active_levers": ["EXPAND", "HARASS"], "v_fow": 0.58, "levers": {...}}
+```
+
+*(Legacy 1-of-4 T-learner v3 policy remains available via `analysis/fow_macro_policy.py` — `q_gated +1.80 pp, z=9.07` with `attack_gate` + `expand_gate`.)*
 
 ---
 

@@ -102,6 +102,33 @@ SIEGE_ZONE_UNITS = {
     "LurkerMP", "LurkerMPBurrowed", "BroodLord",
 }
 
+CLOAK_THREAT_UNITS = {
+    "DarkTemplar", "Banshee", "LurkerMP", "LurkerMPBurrowed",
+    "WidowMine", "WidowMineBurrowed", "Ghost", "GhostAlternate",
+}
+
+DETECTOR_VALUES: dict[str, float] = {
+    "Observer": 100.0,
+    "ObserverSiegeMode": 100.0,
+    "Overseer": 150.0,
+    "OverseerSiegeMode": 150.0,
+    "Raven": 300.0,
+    "PhotonCannon": 150.0,
+    "MissileTurret": 100.0,
+    "SporeCrawler": 125.0,
+    "OrbitalCommand": 150.0,
+}
+
+STATIC_DEF_COSTS: dict[str, float] = {
+    "ShieldBattery": 100.0,
+    "PhotonCannon": 150.0,
+    "Bunker": 100.0,
+    "MissileTurret": 100.0,
+    "PlanetaryFortress": 300.0,
+    "SpineCrawler": 150.0,
+    "SporeCrawler": 125.0,
+}
+
 COSMETIC_UPGRADE_PREFIXES = ("spray", "rewarddance", "gameheart", "skin")
 
 COMBAT_UPGRADE_TOKENS = (
@@ -142,6 +169,10 @@ PLAYER_FEATURE_KEYS = [
     "siege_zone_val",
     "anti_armored_edge",
     "anti_light_edge",
+    "cloak_threat_val",
+    "detector_val",
+    "cloak_uncontested",
+    "static_def_val",
     "tech_val",
     "upgrades",
     "combat_upgrades",
@@ -248,6 +279,7 @@ RATIO_FEATURE_KEYS = [
     "log_air_ratio",
     "log_anti_armored_ratio",
     "log_anti_light_ratio",
+    "log_static_def_ratio",
     "delta_log_net_worth_120s",
 ]
 
@@ -621,6 +653,7 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
     air_val = splash_val = aa_val = enemy_aa_val = 0.0
     siege_zone_val = anti_armored_val = anti_light_val = 0.0
     enemy_armored_val = enemy_light_val = 0.0
+    cloak_threat_val = detector_val = enemy_detector_val = static_def_val = 0.0
     prod_buildings = 0.0
     bases_lost = 0.0
     for o, n, b, d in units.values():
@@ -631,6 +664,10 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
             if alive:
                 if n in PROD_STRUCTURES:
                     prod_buildings += 1.0
+                if n in DETECTOR_VALUES:
+                    detector_val += DETECTOR_VALUES[n]
+                if n in STATIC_DEF_COSTS:
+                    static_def_val += STATIC_DEF_COSTS[n]
                 uv = float(val(n))
                 if uv > 0:
                     if n in AIR_UNITS:
@@ -645,9 +682,13 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
                         anti_armored_val += uv
                     if n in ANTI_LIGHT_UNITS:
                         anti_light_val += uv
+                    if n in CLOAK_THREAT_UNITS:
+                        cloak_threat_val += uv
             elif n in TH_NAMES:
                 bases_lost += 1.0
         elif o == enemy and alive:
+            if n in DETECTOR_VALUES:
+                enemy_detector_val += DETECTOR_VALUES[n]
             uv = float(val(n))
             if uv > 0:
                 if n in ANTI_AIR_UNITS:
@@ -658,6 +699,11 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
                     enemy_light_val += uv
 
     air_uncontested = max(0.0, air_val - enemy_aa_val)
+    cloak_uncontested = (
+        cloak_threat_val
+        if enemy_detector_val < 100.0
+        else max(0.0, cloak_threat_val - enemy_detector_val)
+    )
     anti_armored_edge = min(anti_armored_val, enemy_armored_val)
     anti_light_edge = min(anti_light_val, enemy_light_val)
     army_supply_frac = max(0.0, food_used - workers) / max(1.0, food_used)
@@ -836,6 +882,10 @@ def extract_player_snapshot(parsed: dict[str, Any], pid: int, cutoff: int) -> di
         "siege_zone_val": siege_zone_val,
         "anti_armored_edge": anti_armored_edge,
         "anti_light_edge": anti_light_edge,
+        "cloak_threat_val": cloak_threat_val,
+        "detector_val": detector_val,
+        "cloak_uncontested": cloak_uncontested,
+        "static_def_val": static_def_val,
         "tech_val": tech_val,
         "upgrades": upg_count,
         "combat_upgrades": combat_upg,
@@ -946,7 +996,7 @@ def execution_quality_score(snap: dict[str, float], cutoff: int) -> float:
 
 
 def _log_ratio(a: float, b: float, pad: float) -> float:
-    return math.log((max(0.0, a) + pad) / (max(0.0, b) + pad))
+    return math.log(max(0.0, a) + pad) - math.log(max(0.0, b) + pad)
 
 
 def extract_pair_at(parsed: dict[str, Any], cutoff: int) -> dict[str, Any]:
@@ -981,6 +1031,7 @@ def extract_pair_at(parsed: dict[str, Any], cutoff: int) -> dict[str, Any]:
     diff["log_air_ratio"] = _log_ratio(s1["air_army_val"], s2["air_army_val"], 250.0)
     diff["log_anti_armored_ratio"] = _log_ratio(s1["anti_armored_edge"], s2["anti_armored_edge"], 250.0)
     diff["log_anti_light_ratio"] = _log_ratio(s1["anti_light_edge"], s2["anti_light_edge"], 250.0)
+    diff["log_static_def_ratio"] = _log_ratio(s1["static_def_val"], s2["static_def_val"], 150.0)
     diff["delta_log_net_worth_120s"] = (
         diff["log_net_worth_ratio"]
         - _log_ratio(s1["_prev_net_worth120"], s2["_prev_net_worth120"], 500.0)
