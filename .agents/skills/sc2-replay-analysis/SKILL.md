@@ -98,10 +98,25 @@ is_throw = (not our_won) and (peak_p >= 0.60)
   ```bash
   $PYTHON analysis/macro_decision_eval.py --pool aa:<aa_dir> --pool human:<human_dir> --workers 4
   ```
-- **Live Fog-of-War Macro Policy & DR-OPE (`analysis/fow_macro_policy.py` + `analysis/fow_macro_q.joblib`):** 100% live-observable macro director (`<1 ms`, zero omniscient inputs; DR-OPE `+0.79 pp`, `z=3.34` gated; `+0.56 pp`, `z=2.54` pure macro):
+- **Unified Post-Game SC2 Replay Coach (`analysis/game_coach.py`):** Single-command coaching report combining `v5` turning points & throw detection, Layer 1 army style counter-transitions, and Layer 2 missed simultaneous macro/tempo windows + optional 3-panel visual scorecard PNG:
+  ```bash
+  $PYTHON analysis/game_coach.py <path/to/replay.SC2Replay> --player-name PhoenixBot --out-png /tmp/coach_card.png
+  ```
+- **Two-Layer Fog-of-War SC2 Director (`analysis/army_style_eval.py` + `analysis/multilabel_macro.py`):**
+  - **Layer 1 (`army_style_director.joblib`):** Recommends 1 of 4 race-specific army styles (`Delta_V150` DR-OPE: Protoss `+2.39 pp, z=4.81`, Terran `+3.37 pp, z=8.26`, Zerg `+1.76 pp, z=3.47`) conditioned on scouted opponent style:
+    ```python
+    from analysis.army_style_eval import recommend_army_style
+    l1 = recommend_army_style(self_snap, time_sec=420.0, our_race="P", opp_race="T", current_style="GATEWAY_CORE", scout_opp_style="BIO_MEDIVAC")
+    ```
+  - **Layer 2 (`multilabel_macro_director.joblib`):** Simultaneous binary checklist over `EXPAND`, `UPGRADE` (180s), `SCOUT` (with `scout_age_sec >= 45s` gate), `HARASS` (`+2.71 pp` DR-ATE), and `FULL_ATTACK` (`+2.65 pp` DR-ATE, supersedes `HARASS`):
+    ```python
+    from analysis.multilabel_macro import recommend_simultaneous_levers
+    l2 = recommend_simultaneous_levers(self_snap, time_sec=420.0, opp_race="T", scout_age_sec=75.0)
+    ```
+- **Legacy 1-of-4 FoW Macro Policy (`analysis/fow_macro_policy.py` + `analysis/fow_macro_q.joblib`):** 4-model T-learner v3 with `attack_gate` + `expand_gate` (`<1 ms`; DR-OPE `+1.80 ± 0.20 pp, z=9.07` gated; `+1.37 pp, z=7.28` pure macro):
   ```python
   from analysis.fow_macro_policy import recommend_macro_action
-  rec = recommend_macro_action(self_snap, time_sec=420.0, opp_race="Z", use_attack_gate=True)
+  rec = recommend_macro_action(self_snap, time_sec=420.0, opp_race="Z", use_attack_gate=True, use_expand_gate=True)
   ```
 - **Per-Matchup Calibration & Confident-Error Audit (`analysis/error_audit.py`):** Audits top confident misses (`|y - p| > 0.70`) and per-matchup AUC/Brier/ECE for both omniscient v5 and $V_{\text{fow}}$:
   ```bash
