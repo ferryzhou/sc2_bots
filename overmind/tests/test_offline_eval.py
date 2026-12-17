@@ -123,14 +123,55 @@ def test_tier2_4style_matrix_sla_checker() -> None:
 
 
 def test_online_gate_promotion_verdict() -> None:
-    from overmind.harness.online_gate import OnlineGateSummary, decide_promotion
+    from overmind.harness.online_gate import SUITES, OnlineGateSummary, decide_promotion
 
-    base = {"win_rate": 0.50, "mle_elo": 1543.0, "mean_pre75_win_prob": 0.50}
+    assert len(SUITES["ladder10"]) == 10
+    assert len(SUITES["ladder12"]) == 12
+    assert "Chance" not in SUITES["ladder10"]
+
+    base = {
+        "win_rate": 0.50,
+        "mle_elo": 1543.0,
+        "mean_pre75_win_prob": 0.50,
+        "per_slot": {
+            "CompetitiveBotTest@PersephoneAIE_v4": "W",
+            "Krillin@LeyLinesAIE_v3": "W",
+            "Stockfish@PersephoneAIE_v4": "L",
+        },
+    }
 
     inc = OnlineGateSummary("2026-12-16", 3, 2, 1, 0, 1550.0, 0.55, 200.0, 0, {})
     assert decide_promotion(inc, base)[0] == "INCONCLUSIVE"
 
-    good = OnlineGateSummary("2026-12-16", 10, 6, 4, 0, 1580.0, 0.58, 220.0, 0, {})
+    # Incomplete slot coverage (e.g., Unknown dropped 1 slot) must block PROMOTE
+    missing = OnlineGateSummary(
+        "2026-12-16", 9, 6, 3, 1, 1600.0, 0.60, 150.0, 0, {},
+        per_slot={"CompetitiveBotTest@PersephoneAIE_v4": "W", "Krillin@LeyLinesAIE_v3": "W"},
+        expected_slots=10,
+    )
+    assert decide_promotion(missing, base)[0] == "INCONCLUSIVE"
+
+    # Paired W->L regression must REJECT even when aggregate win_rate/Elo are higher
+    paired_reg = OnlineGateSummary(
+        "2026-12-16", 10, 6, 4, 0, 1580.0, 0.58, 150.0, 0, {},
+        per_slot={
+            "CompetitiveBotTest@PersephoneAIE_v4": "W",
+            "Krillin@LeyLinesAIE_v3": "L",
+            "Stockfish@PersephoneAIE_v4": "W",
+        },
+    )
+    verdict, reasons = decide_promotion(paired_reg, base)
+    assert verdict == "REJECT"
+    assert any("paired W->L" in r for r in reasons)
+
+    good = OnlineGateSummary(
+        "2026-12-16", 10, 6, 4, 0, 1580.0, 0.58, 220.0, 0, {},
+        per_slot={
+            "CompetitiveBotTest@PersephoneAIE_v4": "W",
+            "Krillin@LeyLinesAIE_v3": "W",
+            "Stockfish@PersephoneAIE_v4": "W",
+        },
+    )
     assert decide_promotion(good, base)[0] == "PROMOTE"
 
     gas_bug = OnlineGateSummary("2026-12-16", 10, 6, 4, 0, 1580.0, 0.58, 520.0, 3, {})

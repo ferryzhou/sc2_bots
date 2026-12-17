@@ -1,17 +1,22 @@
-"""Unified Low-Variance Online Promotion Gate for OvermindBot.
+"""Unified Fixed-Map Paired Online Promotion Gate for OvermindBot (Harness v3).
 
-Eliminates the two biggest sources of false promotions / regressions:
-  1. Port collisions: runs `harness/measure_strength.py` in a single process.
-  2. Binary W/L variance: pairs W/L + MLE Elo with continuous **pre-75% v5 win_prob**
-     (`analysis/win_prob_model.py`) and **execution quality** (`audit_execution.py`:
-     5:00 workers/bases, avg gas float, NEVER_BUILT tech count) on every game.
+Eliminates the 3 main sources of false promotions / regressions:
+  1. Random map & random race variance: runs fixed-race opponents on fixed maps
+     (default: `PersephoneAIE_v4` [short rush] + `LeyLinesAIE_v3` [long macro])
+     via `harness/versus.py`, enforcing paired per-(opponent, map) W->L checks.
+  2. Port collisions & `Unknown` drops: cleans stale `SC2_x64` processes, runs
+     sequentially, auto-retries launch glitches (`Unknown`) up to `--max-retries 2`,
+     and blocks `PROMOTE` whenever any expected slot is missing.
+  3. Blind binary W/L: pairs W/L + MLE Elo with continuous **pre-75% v5 win_prob**,
+     **execution SLAs** (`avg_gas_float`, `NEVER_BUILT`), and automatic
+     **Unified Game Coach** (`analysis/game_coach.py`) top takeaways on every loss.
 
 Usage:
-    # Run core 5-opponent x 2 games (=10 games) promotion gate
-    python3 -m overmind.harness.online_gate --suite core5 --games 2
+    # Run paired 5-opponent x 2-map (=10 games) fixed promotion gate
+    python3 -m overmind.harness.online_gate --suite fixed5 --maps PersephoneAIE_v4,LeyLinesAIE_v3
 
     # Score an existing benchmark window without playing SC2
-    python3 -m overmind.harness.online_gate --report-only --since 2026-12-16T05:48:12
+    python3 -m overmind.harness.online_gate --report-only --since 2026-12-16T21:31:06
 """
 
 from __future__ import annotations
@@ -22,7 +27,8 @@ import math
 import re
 import subprocess
 import sys
-from dataclasses import asdict, dataclass
+import time
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -33,10 +39,41 @@ TRAJ_DIR = REPO_ROOT / "overmind" / "data" / "trajectories"
 BASELINE_PATH = REPO_ROOT / "overmind" / "results" / "champion_baseline.json"
 
 SUITES: dict[str, list[str]] = {
+    "ladder10": [
+        # Terran (3): 1482 - 1673
+        "CompetitiveBotTest",
+        "Stockfish",
+        "Mulebot",
+        # Protoss (4): 1226 - 1590
+        "CryptBotRevival",
+        "PrimordialOrigin",
+        "GenesisLotus",
+        "mini-puck",
+        # Zerg (3): 1362 - 1600
+        "MY_SCRIPTING_SON",
+        "QueenBot",
+        "Krillin",
+    ],
+    "ladder12": [
+        "CompetitiveBotTest",
+        "Stockfish",
+        "Mulebot",
+        "CryptBotRevival",
+        "PrimordialOrigin",
+        "GenesisLotus",
+        "Thssprtssbt_fan",
+        "mini-puck",
+        "MY_SCRIPTING_SON",
+        "QueenBot",
+        "Krillin",
+        "Clicadinha",
+    ],
+    "fixed5": ["CompetitiveBotTest", "Krillin", "Stockfish", "mini-puck", "Thssprtssbt_fan"],
     "core5": ["Chance", "CompetitiveBotTest", "Krillin", "Stockfish", "mini-puck"],
-    "full7": ["Chance", "CompetitiveBotTest", "Krillin", "Stockfish", "mini-puck", "Thssprtssbt_fan", "Clicadinha"],
-    "fast3": ["Chance", "CompetitiveBotTest", "Krillin"],
+    "fast3": ["CompetitiveBotTest", "Krillin", "Stockfish"],
 }
+
+DEFAULT_FIXED_MAPS: list[str] = ["PersephoneAIE_v4", "LeyLinesAIE_v3"]
 
 
 @dataclass
@@ -51,6 +88,9 @@ class OnlineGateSummary:
     mean_gas_float: float | None
     never_built_tech_count: int
     per_opponent: dict[str, dict[str, int]]
+    per_slot: dict[str, str] = field(default_factory=dict)
+    coach_notes: list[str] = field(default_factory=list)
+    expected_slots: int = 0
 
 
 def _estimate_mle_elo(results: list[tuple[float, int]]) -> float | None:
@@ -98,6 +138,30 @@ def _score_replay_pre75(replay_path: Path) -> float | None:
     return None
 
 
+def _coach_top_takeaway(replay_path: Path) -> str | None:
+    """Run analysis/game_coach.py on a loss replay and extract its #1 takeaway."""
+    if not replay_path.is_file():
+        return None
+    analysis_py = Path("/home/antigravity/venv/bin/python")
+    if not analysis_py.is_file():
+        return None
+    try:
+        out = subprocess.check_output(
+            [str(analysis_py), "analysis/game_coach.py", str(replay_path), "--pid", "1"],
+            cwd=str(REPO_ROOT),
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=45,
+        )
+        for line in out.splitlines():
+            s = line.strip()
+            if s.startswith("1. ["):
+                return s[3:]
+    except Exception:
+        return None
+    return None
+
+
 def _audit_recent_trajectories(since_ts: float) -> tuple[float | None, int]:
     """Run audit_execution on trajectories modified after `since_ts` -> (mean_gas_float, never_built_count)."""
     if not TRAJ_DIR.is_dir():
@@ -121,42 +185,107 @@ def _audit_recent_trajectories(since_ts: float) -> tuple[float | None, int]:
     return mean_gas, never_built
 
 
-def summarize_window(since_iso: str, history_path: Path = HISTORY_PATH, score_v5: bool = True) -> OnlineGateSummary:
-    """Aggregate W/L, MLE Elo, pre-75% v5 win_prob, and execution metrics for matches >= `since_iso`."""
+def _read_history_since(since_iso: str, history_path: Path = HISTORY_PATH) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    if history_path.is_file():
-        for line in history_path.read_text().splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            r = json.loads(line)
-            if r.get("bot") != "overmind":
-                continue
-            if str(r.get("started_at", "")) >= since_iso:
-                rows.append(r)
+    if not history_path.is_file():
+        return rows
+    for line in history_path.read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        r = json.loads(line)
+        if r.get("bot") != "overmind":
+            continue
+        if str(r.get("started_at", "")) >= since_iso:
+            rows.append(r)
+    return rows
+
+
+def _run_fixed_slot_with_retry(
+    opp: str,
+    map_name: str,
+    timeout_s: int,
+    max_retries: int,
+    history_path: Path = HISTORY_PATH,
+) -> str:
+    """Run one fixed (opponent, map) match via harness/versus.py, retrying Unknown/launch glitches."""
+    venv_py = Path("/home/antigravity/venv312/bin/python")
+    py_bin = str(venv_py) if venv_py.is_file() else sys.executable
+    for attempt in range(max_retries + 1):
+        subprocess.run(["pkill", "-x", "SC2_x64"], check=False, stderr=subprocess.DEVNULL)
+        time.sleep(1.0)
+        slot_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        cmd = [
+            py_bin,
+            "harness/versus.py",
+            "--bot",
+            "overmind",
+            "--opponent",
+            opp,
+            "--map",
+            map_name,
+            "--games",
+            "1",
+            "--timeout",
+            str(timeout_s),
+        ]
+        subprocess.run(cmd, cwd=str(REPO_ROOT), check=False)
+        rows = [
+            r for r in _read_history_since(slot_ts, history_path)
+            if r.get("opponent_name") == opp and r.get("map") == map_name
+        ]
+        if rows:
+            res = str(rows[-1].get("result", ""))
+            if res in ("Victory", "Defeat"):
+                return "W" if res == "Victory" else "L"
+        if attempt < max_retries:
+            print(f"  [retry {attempt + 1}/{max_retries}] {opp} @ {map_name} exited Unknown/Error; retrying...", flush=True)
+    return "E"
+
+
+def summarize_window(
+    since_iso: str,
+    history_path: Path = HISTORY_PATH,
+    score_v5: bool = True,
+    run_coach: bool = True,
+    expected_slots: int = 0,
+) -> OnlineGateSummary:
+    """Aggregate W/L, MLE Elo, pre-75% v5 win_prob, execution SLAs, and Coach notes >= `since_iso`."""
+    rows = _read_history_since(since_iso, history_path)
 
     wins = losses = errors = 0
     elo_pairs: list[tuple[float, int]] = []
     per_opp: dict[str, dict[str, int]] = {}
+    per_slot: dict[str, str] = {}
     pre75_vals: list[float] = []
+    coach_notes: list[str] = []
 
     for r in rows:
         opp = str(r.get("opponent_name", "unknown"))
+        mname = str(r.get("map", "unknown"))
+        slot_key = f"{opp}@{mname}"
         res = str(r.get("result", ""))
         slot = per_opp.setdefault(opp, {"W": 0, "L": 0, "E": 0})
         if res == "Victory":
             wins += 1
             slot["W"] += 1
+            per_slot[slot_key] = "W"
             if r.get("opponent_elo"):
                 elo_pairs.append((float(r["opponent_elo"]), 1))
         elif res == "Defeat":
             losses += 1
             slot["L"] += 1
+            per_slot[slot_key] = "L"
             if r.get("opponent_elo"):
                 elo_pairs.append((float(r["opponent_elo"]), 0))
+            if run_coach and r.get("replay"):
+                note = _coach_top_takeaway(Path(r["replay"]))
+                if note:
+                    coach_notes.append(f"{slot_key}: {note}")
         else:
             errors += 1
             slot["E"] += 1
+            per_slot.setdefault(slot_key, "E")
         if score_v5 and r.get("replay"):
             p75 = _score_replay_pre75(Path(r["replay"]))
             if p75 is not None:
@@ -184,6 +313,9 @@ def summarize_window(since_iso: str, history_path: Path = HISTORY_PATH, score_v5
         mean_gas_float=mean_gas,
         never_built_tech_count=never_built,
         per_opponent=per_opp,
+        per_slot=per_slot,
+        coach_notes=coach_notes,
+        expected_slots=expected_slots,
     )
 
 
@@ -191,9 +323,23 @@ def decide_promotion(
     cand: OnlineGateSummary,
     baseline: dict[str, Any] | None,
     min_games: int = 5,
+    max_paired_wl_regressions: int = 0,
 ) -> tuple[str, list[str]]:
-    """Return ('PROMOTE' | 'REJECT' | 'INCONCLUSIVE', reasons)."""
+    """Return ('PROMOTE' | 'REJECT' | 'INCONCLUSIVE', reasons).
+
+    Enforces:
+      - 100% expected slot coverage (missing/Unknown slots -> INCONCLUSIVE, never PROMOTE).
+      - Hard execution SLAs (NEVER_BUILT <= 2, avg gas float <= 450g).
+      - Paired (opponent@map) W->L regression budget (default 0).
+      - Aggregate win-rate, MLE Elo, and pre-75% v5 win_prob floors vs champion baseline.
+    """
     reasons: list[str] = []
+    if cand.expected_slots > 0:
+        decisive_slots = sum(1 for v in cand.per_slot.values() if v in ("W", "L"))
+        if decisive_slots < cand.expected_slots:
+            return "INCONCLUSIVE", [
+                f"incomplete coverage: {decisive_slots}/{cand.expected_slots} decisive (opponent@map) slots"
+            ]
     if cand.games < min_games:
         return "INCONCLUSIVE", [f"only {cand.games} decisive games (< {min_games} min)"]
     if cand.never_built_tech_count > 2:
@@ -203,6 +349,16 @@ def decide_promotion(
 
     if baseline is None:
         return ("PROMOTE" if not reasons else "REJECT"), (reasons or ["no baseline; execution SLAs clean"])
+
+    # Paired per-(opponent@map) W->L regression check
+    base_slots: dict[str, str] = baseline.get("per_slot") or {}
+    if base_slots and cand.per_slot:
+        wl_regs = [
+            k for k, bv in base_slots.items()
+            if bv == "W" and cand.per_slot.get(k) == "L"
+        ]
+        if len(wl_regs) > max_paired_wl_regressions:
+            reasons.append(f"paired W->L regressions ({len(wl_regs)}): {', '.join(wl_regs)}")
 
     base_wr = float(baseline.get("win_rate", 0.0))
     cand_wr = cand.wins / max(1, cand.games)
@@ -222,50 +378,78 @@ def decide_promotion(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Run OvermindBot Unified Online Promotion Gate.")
-    ap.add_argument("--suite", choices=list(SUITES.keys()), default="core5")
-    ap.add_argument("--games", type=int, default=1, help="Games per opponent (use 2 for low-variance promotion)")
-    ap.add_argument("--timeout", type=int, default=540, help="Per-game wall-clock timeout in seconds")
-    ap.add_argument("--concurrency", type=int, default=2)
+    ap = argparse.ArgumentParser(description="Run OvermindBot Fixed-Map Paired Online Promotion Gate (Harness v3).")
+    ap.add_argument("--suite", choices=list(SUITES.keys()), default="ladder10")
+    ap.add_argument(
+        "--maps",
+        type=str,
+        default=",".join(DEFAULT_FIXED_MAPS),
+        help="Comma-separated fixed maps (default: PersephoneAIE_v4,LeyLinesAIE_v3)",
+    )
+    ap.add_argument("--timeout", type=int, default=1200, help="Per-game wall-clock timeout in seconds (default 20m)")
+    ap.add_argument("--max-retries", type=int, default=2, help="Auto-retry count on Unknown/launch glitches")
+    ap.add_argument(
+        "--max-games",
+        type=int,
+        default=0,
+        help="Optional cap on games to run in this invocation (use with --since to resume in chunks)",
+    )
     ap.add_argument("--report-only", action="store_true", help="Do not launch SC2; score matches since --since")
     ap.add_argument("--since", type=str, default=None, help="ISO UTC timestamp filter (auto-set when running)")
     ap.add_argument("--save-baseline", action="store_true", help="Save this run as champion_baseline.json")
     ap.add_argument("--no-v5", action="store_true", help="Skip per-replay v5 pre-75% scoring")
+    ap.add_argument("--no-coach", action="store_true", help="Skip per-loss game_coach.py summary")
     args = ap.parse_args()
 
     since = args.since or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    opps = SUITES[args.suite]
+    map_list = [m.strip() for m in args.maps.split(",") if m.strip()]
+    expected_slots = len(opps) * len(map_list)
+
     if not args.report_only:
-        venv_py = Path("/home/antigravity/venv312/bin/python")
-        py_bin = str(venv_py) if venv_py.is_file() else sys.executable
-        opps = ",".join(SUITES[args.suite])
-        cmd = [
-            py_bin,
-            "harness/measure_strength.py",
-            "--bot",
-            "overmind",
-            "--opponents",
-            opps,
-            "--games",
-            str(args.games),
-            "--concurrency",
-            str(args.concurrency),
-            "--timeout",
-            str(args.timeout),
+        existing_rows = _read_history_since(since)
+        done_slots = {
+            f"{r.get('opponent_name')}@{r.get('map')}"
+            for r in existing_rows
+            if r.get("result") in ("Victory", "Defeat")
+        }
+        pending = [
+            (opp, mname)
+            for mname in map_list
+            for opp in opps
+            if f"{opp}@{mname}" not in done_slots
         ]
-        subprocess.run(cmd, cwd=str(REPO_ROOT), check=False)
+        to_run = pending[: args.max_games] if args.max_games > 0 else pending
+        print(
+            f"Running fixed-map paired gate ({args.suite}): {len(done_slots)}/{expected_slots} already done, "
+            f"running {len(to_run)}/{len(pending)} pending (since {since})",
+            flush=True,
+        )
+        for opp, mname in to_run:
+            tag = _run_fixed_slot_with_retry(opp, mname, args.timeout, args.max_retries)
+            print(f"  [{tag}] {opp:20s} @ {mname}", flush=True)
 
-    summary = summarize_window(since, score_v5=(not args.no_v5))
+    summary = summarize_window(
+        since,
+        score_v5=(not args.no_v5),
+        run_coach=(not args.no_coach),
+        expected_slots=expected_slots,
+    )
     baseline = json.loads(BASELINE_PATH.read_text()) if BASELINE_PATH.is_file() else None
-    verdict, reasons = decide_promotion(summary, baseline)
+    verdict, reasons = decide_promotion(summary, baseline, min_games=min(5, expected_slots))
 
-    print(f"\n=== OVERMIND ONLINE PROMOTION GATE (since {summary.since}) ===")
-    print(f"  Record      : {summary.wins}-{summary.losses} ({summary.errors} errors)")
+    print(f"\n=== OVERMIND ONLINE PROMOTION GATE ({args.suite}, since {summary.since}) ===")
+    print(f"  Record      : {summary.wins}-{summary.losses} ({summary.errors} errors) | slots {len(summary.per_slot)}/{expected_slots}")
     print(f"  MLE Elo     : {summary.mle_elo if summary.mle_elo is not None else 'N/A'}")
     p75_s = f"{summary.mean_pre75_win_prob:.1%}" if summary.mean_pre75_win_prob is not None else "N/A"
     gas_s = f"{summary.mean_gas_float:.0f}g" if summary.mean_gas_float is not None else "N/A"
     print(f"  Pre-75% v5  : {p75_s} | Avg Gas Float: {gas_s} | NEVER_BUILT tech: {summary.never_built_tech_count}")
-    for opp, rec in sorted(summary.per_opponent.items()):
-        print(f"    - {opp:20s}: {rec['W']}W-{rec['L']}L ({rec['E']}E)")
+    for slot_k, res in sorted(summary.per_slot.items()):
+        print(f"    - {slot_k:38s}: {res}")
+    if summary.coach_notes:
+        print("  Coach Loss Takeaways:")
+        for cn in summary.coach_notes:
+            print(f"    * {cn}")
     print(f"  VERDICT     : {verdict} ({'; '.join(reasons)})")
 
     if args.save_baseline:

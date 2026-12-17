@@ -499,8 +499,13 @@ def build_golden_probes() -> list[tuple[str, str, Any, str, Callable[[Any], tupl
     return macro_probes + combat_probes
 
 
-def eval_o3_probes(macro_path: Path, combat_path: Path, min_pass_rate: float = 0.80) -> O3Metrics:
-    """Gate O3: Run 15-state golden counterfactual probe suite."""
+def eval_o3_probes(
+    macro_path: Path,
+    combat_path: Path,
+    min_pass_rate: float = 0.80,
+    require_all_macro: bool = True,
+) -> O3Metrics:
+    """Gate O3: Run 16-state golden counterfactual probe suite (requires 12/12 macro probes)."""
     pol = MacroPolicy(model_path=macro_path)
     comb = CombatEvaluator(model_path=combat_path)
     results: list[ProbeResult] = []
@@ -513,12 +518,13 @@ def eval_o3_probes(macro_path: Path, combat_path: Path, min_pass_rate: float = 0
         results.append(ProbeResult(name=name, category=cat, passed=bool(ok), summary=summary, expectation=exp))
     n_pass = sum(1 for r in results if r.passed)
     rate = n_pass / max(1, len(results))
+    macro_ok = all(r.passed for r in results if r.category != "combat") if require_all_macro else True
     return O3Metrics(
         total=len(results),
         passed_count=n_pass,
         pass_rate=rate,
         probes=results,
-        passed=(rate >= min_pass_rate),
+        passed=(rate >= min_pass_rate and macro_ok),
     )
 
 
