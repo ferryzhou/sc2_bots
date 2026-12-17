@@ -249,6 +249,17 @@ def summarize_window(
 ) -> OnlineGateSummary:
     """Aggregate W/L, MLE Elo, pre-75% v5 win_prob, execution SLAs, and Coach notes >= `since_iso`."""
     rows = _read_history_since(since_iso, history_path)
+    if allowed_slots is not None:
+        # Keep the latest decisive row per (opponent@map) slot (or latest row if only errors).
+        latest_by_slot: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            sk = f"{r.get('opponent_name', 'unknown')}@{r.get('map', 'unknown')}"
+            if sk not in allowed_slots:
+                continue
+            prev = latest_by_slot.get(sk)
+            if prev is None or r.get("result") in ("Victory", "Defeat") or prev.get("result") not in ("Victory", "Defeat"):
+                latest_by_slot[sk] = r
+        rows = list(latest_by_slot.values())
 
     wins = losses = errors = 0
     elo_pairs: list[tuple[float, int]] = []
@@ -261,8 +272,6 @@ def summarize_window(
         opp = str(r.get("opponent_name", "unknown"))
         mname = str(r.get("map", "unknown"))
         slot_key = f"{opp}@{mname}"
-        if allowed_slots is not None and slot_key not in allowed_slots:
-            continue
         res = str(r.get("result", ""))
         slot = per_opp.setdefault(opp, {"W": 0, "L": 0, "E": 0})
         if res == "Victory":

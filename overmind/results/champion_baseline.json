@@ -1,39 +1,87 @@
 {
-  "since": "2026-12-16T21:31:06",
-  "games": 5,
-  "wins": 3,
-  "losses": 2,
-  "errors": 1,
-  "mle_elo": 1588.0,
-  "mean_pre75_win_prob": 0.4908,
-  "mean_gas_float": 98.4,
-  "never_built_tech_count": 0,
+  "since": "2026-12-17T01:52:49",
+  "games": 16,
+  "wins": 4,
+  "losses": 12,
+  "errors": 0,
+  "mle_elo": 1369.1,
+  "mean_pre75_win_prob": 0.1669,
+  "mean_gas_float": 49.8,
+  "never_built_tech_count": 1,
   "per_opponent": {
-    "Krillin": {
-      "W": 1,
-      "L": 0,
-      "E": 0
-    },
-    "Chance": {
-      "W": 1,
-      "L": 0,
-      "E": 1
-    },
     "CompetitiveBotTest": {
-      "W": 1,
+      "W": 2,
       "L": 0,
       "E": 0
     },
     "Stockfish": {
       "W": 0,
-      "L": 1,
+      "L": 2,
+      "E": 0
+    },
+    "Thssprtssbt_fan": {
+      "W": 0,
+      "L": 2,
       "E": 0
     },
     "mini-puck": {
       "W": 0,
+      "L": 2,
+      "E": 0
+    },
+    "Krillin": {
+      "W": 1,
       "L": 1,
+      "E": 0
+    },
+    "Clicadinha": {
+      "W": 0,
+      "L": 2,
+      "E": 0
+    },
+    "Chance": {
+      "W": 1,
+      "L": 1,
+      "E": 0
+    },
+    "who": {
+      "W": 0,
+      "L": 2,
       "E": 0
     }
   },
-  "win_rate": 0.6
+  "per_slot": {
+    "CompetitiveBotTest@PersephoneAIE_v4": "W",
+    "Stockfish@PersephoneAIE_v4": "L",
+    "Thssprtssbt_fan@PersephoneAIE_v4": "L",
+    "mini-puck@PersephoneAIE_v4": "L",
+    "Krillin@PersephoneAIE_v4": "L",
+    "Clicadinha@PersephoneAIE_v4": "L",
+    "Chance@PersephoneAIE_v4": "L",
+    "who@PersephoneAIE_v4": "L",
+    "CompetitiveBotTest@LeyLinesAIE_v3": "W",
+    "Stockfish@LeyLinesAIE_v3": "L",
+    "Thssprtssbt_fan@LeyLinesAIE_v3": "L",
+    "mini-puck@LeyLinesAIE_v3": "L",
+    "Krillin@LeyLinesAIE_v3": "W",
+    "Clicadinha@LeyLinesAIE_v3": "L",
+    "Chance@LeyLinesAIE_v3": "W",
+    "who@LeyLinesAIE_v3": "L"
+  },
+  "coach_notes": [
+    "Stockfish@PersephoneAIE_v4: [MISSED_HARASS] Missed 7 high-EV HARASS window(s) (strongest at 4:00, +13.3 pp).",
+    "Thssprtssbt_fan@PersephoneAIE_v4: [ARMY_STYLE] Comp transition (7:00, 8:00, 9:00): stayed ROACH_RAVAGER_HYDRA vs P SKYTOSS; shifting to AIR_MUTA_BL had +7.6 pp higher expected Delta_V150.",
+    "mini-puck@PersephoneAIE_v4: [MISSED_HARASS] Missed 8 high-EV HARASS window(s) (strongest at 4:30, +12.3 pp).",
+    "Krillin@PersephoneAIE_v4: [TURNING_POINT] Game-deciding swing at 3:30 -> 5:30: win prob fell 51% -> 2% (-49.8 pp) (lost 11 workers).",
+    "Clicadinha@PersephoneAIE_v4: [ARMY_STYLE] Comp transition (4:00, 5:00, 6:00): stayed LING_BANE vs Z ROACH_RAVAGER_HYDRA; shifting to AIR_MUTA_BL had +6.7 pp higher expected Delta_V150.",
+    "Chance@PersephoneAIE_v4: [ARMY_STYLE] Comp transition (8:00, 9:00, 10:00): stayed ROACH_RAVAGER_HYDRA vs T BIO_TANK_LIB; shifting to AIR_MUTA_BL had +12.1 pp higher expected Delta_V150.",
+    "who@PersephoneAIE_v4: [ARMY_STYLE] Comp transition (4:00, 5:00, 6:00): stayed LING_BANE vs T BIO_MEDIVAC; shifting to AIR_MUTA_BL had +8.2 pp higher expected Delta_V150.",
+    "Stockfish@LeyLinesAIE_v3: [ARMY_STYLE] Comp transition (10:00, 11:00, 12:00): stayed LING_BANE vs T BIO_TANK_LIB; shifting to AIR_MUTA_BL had +7.8 pp higher expected Delta_V150.",
+    "Thssprtssbt_fan@LeyLinesAIE_v3: [ARMY_STYLE] Comp transition (8:00, 9:00, 10:00): stayed ROACH_RAVAGER_HYDRA vs P SKYTOSS; shifting to LURKER_SWARM had +6.2 pp higher expected Delta_V150.",
+    "mini-puck@LeyLinesAIE_v3: [ARMY_STYLE] Comp transition (4:00, 6:00, 10:00): stayed LING_BANE vs P GATEWAY_CORE; shifting to AIR_MUTA_BL had +8.2 pp higher expected Delta_V150.",
+    "Clicadinha@LeyLinesAIE_v3: [TURNING_POINT] Game-deciding swing at 7:00 -> 9:00: win prob fell 77% -> 11% (-66.1 pp).",
+    "who@LeyLinesAIE_v3: [ARMY_STYLE] Comp transition (4:00, 5:00, 6:00): stayed LING_BANE vs P GATEWAY_CORE; shifting to AIR_MUTA_BL had +8.2 pp higher expected Delta_V150."
+  ],
+  "expected_slots": 16,
+  "win_rate": 0.25
 }
