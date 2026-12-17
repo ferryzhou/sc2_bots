@@ -386,7 +386,7 @@ def main() -> int:
         default=",".join(DEFAULT_FIXED_MAPS),
         help="Comma-separated fixed maps (default: PersephoneAIE_v4,LeyLinesAIE_v3)",
     )
-    ap.add_argument("--timeout", type=int, default=420, help="Per-game wall-clock timeout in seconds")
+    ap.add_argument("--timeout", type=int, default=1200, help="Per-game wall-clock timeout in seconds (default 20m)")
     ap.add_argument("--max-retries", type=int, default=2, help="Auto-retry count on Unknown/launch glitches")
     ap.add_argument(
         "--max-games",
