@@ -1,0 +1,416 @@
+"""Interactive Self-Contained HTML Game Coach Viewer (`analysis/coach_viewer.py`).
+
+Generates a zero-dependency interactive HTML coaching report from one or more
+`.SC2Replay` files (or pre-computed `game_coach.coach_replay()` report dicts):
+  - Multi-game selector tabs (with Matchup, Result, THROW badge, Peak V5)
+  - Scrubbable SVG Win-Probability chart (v5 Omniscient vs FoW Live + Turning Point + Missed Lever pins)
+  - Live Snapshot Inspector (workers, army, bases, bank, scout_age_sec, Layer 1 & Layer 2 recs)
+  - Layer 1 Army Style timeline (Ours vs Opponent + Comp Mismatch pills)
+  - Top-3 Actionable Coaching Takeaways + clickable filterable event log
+
+Usage:
+    python analysis/coach_viewer.py replay1.SC2Replay [replay2.SC2Replay ...] \
+        --out-html /tmp/game_coach_viewer.html
+    python analysis/coach_viewer.py --replay-dir /tmp/bench_replays/aa --limit 5 \
+        --out-html /tmp/game_coach_viewer.html
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+_ANALYSIS_DIR = str(Path(__file__).resolve().parent)
+if _ANALYSIS_DIR not in sys.path:
+    sys.path.insert(0, _ANALYSIS_DIR)
+
+import game_coach as gc
+
+
+_HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SC2 Unified Game Coach — Interactive Viewer</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --panel2: #162032; --border: #334155;
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
+    --green: #34d399; --amber: #fbbf24; --red: #f87171; --purple: #a78bfa; --orange: #fb923c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }
+  header { padding: 16px 24px; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; background: #0b1220; }
+  header h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+  header .sub { font-size: 12.5px; color: var(--muted); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 24px; background: var(--panel2); border-bottom: 1px solid var(--border); }
+  .tab { background: var(--panel); border: 1px solid var(--border); color: var(--text); padding: 7px 12px; border-radius: 8px; cursor: pointer; font-size: 12.5px; display: flex; align-items: center; gap: 7px; transition: all 0.15s; }
+  .tab:hover { border-color: var(--accent); }
+  .tab.active { background: #1d4ed8; border-color: #60a5fa; color: #fff; font-weight: 600; }
+  .badge { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; font-weight: 700; }
+  .badge.throw { background: rgba(248,113,113,0.22); color: #fca5a5; border: 1px solid rgba(248,113,113,0.5); }
+  .badge.win { background: rgba(52,211,153,0.2); color: #6ee7b7; }
+  .badge.loss { background: rgba(148,163,184,0.2); color: #cbd5e1; }
+  main { padding: 18px 24px 32px; max-width: 1380px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .kpi .lbl { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+  .kpi .val { font-size: 21px; font-weight: 700; margin-top: 3px; }
+  .kpi .hint { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .card h2 { margin: 0 0 10px; font-size: 14.5px; color: #f8fafc; display: flex; align-items: center; justify-content: space-between; }
+  .chart-wrap { position: relative; width: 100%; }
+  svg.chart { width: 100%; height: auto; display: block; cursor: crosshair; }
+  .inspector { margin-top: 12px; background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; font-size: 12.5px; }
+  .ins-item .k { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+  .ins-item .v { font-weight: 600; margin-top: 2px; }
+  .pill { display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 600; margin: 2px 3px 2px 0; }
+  .pill.EXPAND { background: rgba(52,211,153,0.18); color: #6ee7b7; border: 1px solid rgba(52,211,153,0.4); }
+  .pill.HARASS { background: rgba(251,146,60,0.2); color: #fdba74; border: 1px solid rgba(251,146,60,0.45); }
+  .pill.FULL_ATTACK { background: rgba(248,113,113,0.22); color: #fca5a5; border: 1px solid rgba(248,113,113,0.45); }
+  .pill.SCOUT { background: rgba(167,139,250,0.2); color: #c4b5fd; border: 1px solid rgba(167,139,250,0.45); }
+  .pill.UPGRADE { background: rgba(56,189,248,0.2); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.45); }
+  .pill.COMP { background: rgba(251,191,36,0.18); color: #fde68a; border: 1px solid rgba(251,191,36,0.45); }
+  .style-track { display: flex; height: 28px; border-radius: 6px; overflow: hidden; margin: 6px 0; border: 1px solid var(--border); }
+  .style-seg { display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; border-right: 1px solid rgba(15,23,42,0.4); cursor: pointer; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  .takeaway { background: var(--panel2); border-left: 3px solid var(--accent); padding: 10px 12px; border-radius: 6px; margin-bottom: 9px; font-size: 13px; }
+  .takeaway .cat { font-size: 10.5px; font-weight: 700; color: var(--accent); letter-spacing: 0.4px; }
+  .bar-row { display: flex; align-items: center; gap: 10px; margin: 7px 0; font-size: 12.5px; }
+  .bar-lbl { width: 105px; font-weight: 600; }
+  .bar-bg { flex: 1; background: var(--panel2); height: 14px; border-radius: 7px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 7px; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .fbtn { background: var(--panel2); border: 1px solid var(--border); color: var(--muted); padding: 4px 10px; border-radius: 6px; font-size: 11.5px; cursor: pointer; }
+  .fbtn.active { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
+  .ev-list { max-height: 290px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .ev-row { background: var(--panel2); border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-size: 12px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .ev-row:hover { border-color: var(--accent); }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11.5px; color: var(--muted); }
+  .leg-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>SC2 Unified Post-Game Coach</h1>
+    <div class="sub">v5 Omniscient + FoW Win-Prob · Layer 1 Army Style Counter-Transitions · Layer 2 Simultaneous Macro Levers</div>
+  </div>
+  <div class="sub" id="headerMeta"></div>
+</header>
+<div class="tabs" id="gameTabs"></div>
+<main>
+  <div class="kpis" id="kpiStrip"></div>
+
+  <div class="card">
+    <h2>
+      <span>1. Win-Probability Trajectory &amp; Missed High-EV Levers <span style="font-weight:400;color:var(--muted);font-size:12px;">(hover or click chart to scrub)</span></span>
+      <div class="legend">
+        <span><span class="leg-dot" style="background:#38bdf8"></span>v5 Omniscient</span>
+        <span><span class="leg-dot" style="background:#93c5fd"></span>FoW Live</span>
+        <span><span class="leg-dot" style="background:#f87171"></span>Turning Point</span>
+        <span><span class="leg-dot" style="background:#34d399"></span>EXPAND</span>
+        <span><span class="leg-dot" style="background:#fb923c"></span>HARASS</span>
+        <span><span class="leg-dot" style="background:#ef4444"></span>FULL_ATTACK</span>
+        <span><span class="leg-dot" style="background:#a78bfa"></span>SCOUT</span>
+      </div>
+    </h2>
+    <div class="chart-wrap">
+      <svg id="wpChart" class="chart" viewBox="0 0 1100 310"></svg>
+    </div>
+    <div class="inspector" id="snapshotInspector"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. Layer 1 Army Style Timeline &amp; Recommended Counter-Transitions</h2>
+    <div id="styleTimeline"></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>3a. Top-3 Actionable Coaching Takeaways &amp; Missed Impact</h2>
+      <div id="takeawaysBox"></div>
+      <div style="margin-top:14px;" id="missedBars"></div>
+    </div>
+    <div class="card">
+      <h2>3b. Coaching Event Log <span style="font-weight:400;color:var(--muted);font-size:12px;">(click row to jump)</span></h2>
+      <div class="filters" id="eventFilters"></div>
+      <div class="ev-list" id="eventList"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const REPORTS = __REPORTS_JSON__;
+const LV_COLORS = { EXPAND: "#34d399", HARASS: "#fb923c", FULL_ATTACK: "#ef4444", SCOUT: "#a78bfa", UPGRADE: "#38bdf8" };
+const STYLE_PALETTE = ["#2563eb", "#059669", "#7c3aed", "#d97706", "#dc2626", "#0891b2", "#be185d", "#4f46e5"];
+
+let curGameIdx = 0;
+let curSnapIdx = 0;
+let curFilter = "ALL";
+
+function fmtRes(won) { return won === true ? "WIN" : (won === false ? "LOSS" : "GAME"); }
+
+function renderTabs() {
+  const wrap = document.getElementById("gameTabs");
+  wrap.innerHTML = "";
+  REPORTS.forEach((rep, i) => {
+    const btn = document.createElement("button");
+    btn.className = "tab" + (i === curGameIdx ? " active" : "");
+    const cp = rep.coached_player;
+    const res = fmtRes(cp.won);
+    const throwBadge = rep.summary.was_throw ? `<span class="badge throw">THROW</span>` : "";
+    const resBadge = `<span class="badge ${cp.won === true ? 'win' : 'loss'}">${res}</span>`;
+    btn.innerHTML = `<span>${cp.name} (${rep.matchup}) · ${rep.duration_str}</span>${resBadge}${throwBadge}`;
+    btn.onclick = () => { curGameIdx = i; curSnapIdx = 0; curFilter = "ALL"; renderAll(); };
+    wrap.appendChild(btn);
+  });
+}
+
+function renderKPIs(rep) {
+  const sm = rep.summary, tp = rep.turning_point, cp = rep.coached_player, opp = rep.opponent;
+  document.getElementById("headerMeta").textContent = `${rep.replay} · ${cp.name} (${cp.race}) vs ${opp.name} (${opp.race})`;
+  const items = [
+    { lbl: "Peak Win Prob (v5)", val: `${(sm.peak_v5 * 100).toFixed(1)}%`, hint: `at ${sm.peak_time} -> final ${(sm.final_v5 * 100).toFixed(1)}%`, color: sm.was_throw ? "var(--red)" : "var(--accent)" },
+    { lbl: "Turning Point Swing", val: `${tp.delta_v5_pp > 0 ? '+' : ''}${tp.delta_v5_pp.toFixed(1)} pp`, hint: `${tp.window_str} (bank ${Math.round(tp.bank_at_end)})`, color: tp.delta_v5_pp <= -15 ? "var(--red)" : "var(--text)" },
+    { lbl: "Comp Mismatches", val: sm.n_comp_mismatches, hint: "Layer 1 style transition alerts", color: sm.n_comp_mismatches > 0 ? "var(--amber)" : "var(--green)" },
+    { lbl: "Missed High-EV Levers", val: sm.n_missed_levers, hint: "Layer 2 positive-lift windows", color: sm.n_missed_levers > 0 ? "var(--orange)" : "var(--green)" },
+    { lbl: "Unforced Gate Errors", val: sm.n_unforced_errors, hint: `Stale intel (>=90s): ${sm.n_stale_intel_windows}x`, color: sm.n_unforced_errors > 0 ? "var(--red)" : "var(--green)" },
+  ];
+  document.getElementById("kpiStrip").innerHTML = items.map(it => `
+    <div class="kpi"><div class="lbl">${it.lbl}</div><div class="val" style="color:${it.color}">${it.val}</div><div class="hint">${it.hint}</div></div>
+  `).join("");
+}
+
+function renderChart(rep) {
+  const svg = document.getElementById("wpChart");
+  const tl = rep.timeline;
+  const W = 1100, H = 310, padL = 52, padR = 24, padT = 18, padB = 34;
+  const tMin = tl[0].t, tMax = Math.max(tl[tl.length - 1].t, tMin + 60);
+  const xOf = t => padL + ((t - tMin) / (tMax - tMin)) * (W - padL - padR);
+  const yOf = p => padT + (1 - p) * (H - padT - padB);
+
+  let html = "";
+  // Grid lines
+  for (let pct = 0; pct <= 100; pct += 25) {
+    const y = yOf(pct / 100);
+    html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${pct === 50 ? '#64748b' : '#1e293b'}" stroke-dasharray="${pct === 50 ? '4,4' : ''}" stroke-width="1"/>`;
+    html += `<text x="${padL - 8}" y="${y + 4}" fill="#94a3b8" font-size="11" text-anchor="end">${pct}%</text>`;
+  }
+  const stepMin = (tMax - tMin) > 720 ? 120 : 60;
+  for (let sec = Math.ceil(tMin / 60) * 60; sec <= tMax; sec += stepMin) {
+    const x = xOf(sec);
+    html += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${H - padB}" stroke="#1e293b" stroke-width="1"/>`;
+    html += `<text x="${x}" y="${H - 12}" fill="#94a3b8" font-size="11" text-anchor="middle">${Math.floor(sec/60)}:00</text>`;
+  }
+
+  // Turning point band
+  const tp = rep.turning_point;
+  const x1 = xOf(tp.t_start), x2 = xOf(tp.t_end);
+  html += `<rect x="${x1}" y="${padT}" width="${Math.max(4, x2 - x1)}" height="${H - padT - padB}" fill="rgba(248,113,113,0.18)" stroke="rgba(248,113,113,0.45)" stroke-width="1"/>`;
+
+  // Lines
+  const ptsV5 = tl.map(r => `${xOf(r.t).toFixed(1)},${yOf(r.v5).toFixed(1)}`).join(" ");
+  const ptsFoW = tl.map(r => `${xOf(r.t).toFixed(1)},${yOf(r.v_fow).toFixed(1)}`).join(" ");
+  html += `<polyline points="${ptsFoW}" fill="none" stroke="#93c5fd" stroke-width="2" stroke-dasharray="6,4" opacity="0.85"/>`;
+  html += `<polyline points="${ptsV5}" fill="none" stroke="#38bdf8" stroke-width="3"/>`;
+
+  // Missed lever pins
+  const byT = {};
+  tl.forEach((r, idx) => byT[r.t] = { r, idx });
+  rep.missed_levers.forEach(m => {
+    const hit = byT[m.t];
+    if (!hit) return;
+    const cx = xOf(m.t), cy = yOf(hit.r.v5);
+    const col = LV_COLORS[m.lever] || "#cbd5e1";
+    html += `<circle cx="${cx}" cy="${cy}" r="5.5" fill="${col}" stroke="#0f172a" stroke-width="1.5"><title>${m.time_str}: Missed ${m.lever} (+${m.lift_pp} pp)</title></circle>`;
+  });
+
+  // Scrubber cursor
+  const cur = tl[curSnapIdx] || tl[0];
+  const sx = xOf(cur.t);
+  html += `<line id="scrubLine" x1="${sx}" y1="${padT}" x2="${sx}" y2="${H - padB}" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="3,3"/>`;
+  html += `<circle cx="${sx}" cy="${yOf(cur.v5)}" r="6" fill="#fbbf24" stroke="#0f172a" stroke-width="2"/>`;
+
+  svg.innerHTML = html;
+
+  svg.onmousemove = svg.onclick = (e) => {
+    const rect = svg.getBoundingClientRect();
+    const mx = ((e.clientX - rect.left) / rect.width) * W;
+    let bestI = 0, bestD = 1e9;
+    tl.forEach((r, idx) => {
+      const d = Math.abs(xOf(r.t) - mx);
+      if (d < bestD) { bestD = d; bestI = idx; }
+    });
+    if (bestI !== curSnapIdx) {
+      curSnapIdx = bestI;
+      renderChart(rep);
+      renderInspector(rep);
+    }
+  };
+}
+
+function renderInspector(rep) {
+  const r = rep.timeline[curSnapIdx] || rep.timeline[0];
+  const recPills = (r.rec_levers || []).map(lv => `<span class="pill ${lv}">${lv}</span>`).join("") || `<span style="color:var(--muted)">BUILD_ARMY only</span>`;
+  const obsList = r.obs_levers ? Object.entries(r.obs_levers).filter(([,v]) => v === 1).map(([k]) => `<span class="pill ${k}">${k}</span>`).join("") : "";
+  const obsHtml = obsList || `<span style="color:var(--muted)">None</span>`;
+  document.getElementById("snapshotInspector").innerHTML = `
+    <div class="ins-item"><div class="k">Timestamp</div><div class="v" style="color:var(--amber);font-size:15px;">${r.time_str}</div></div>
+    <div class="ins-item"><div class="k">Win Prob (v5 / FoW)</div><div class="v">${(r.v5*100).toFixed(1)}% / ${(r.v_fow*100).toFixed(1)}%</div></div>
+    <div class="ins-item"><div class="k">Workers (Ours / Opp)</div><div class="v">${r.workers} / ${r.opp_workers} (${r.bases} bases)</div></div>
+    <div class="ins-item"><div class="k">Army Val (Ours / Opp)</div><div class="v">${Math.round(r.army_val)} / ${Math.round(r.opp_army_val)}</div></div>
+    <div class="ins-item"><div class="k">Bank / Supply Block</div><div class="v">${Math.round(r.bank)} / ${(r.supply_block_frac*100).toFixed(0)}%</div></div>
+    <div class="ins-item"><div class="k">Scout Age</div><div class="v" style="color:${r.scout_age_sec >= 90 ? 'var(--red)' : 'var(--text)'}">${r.scout_age_sec}s</div></div>
+    <div class="ins-item"><div class="k">Layer 1 Style (Rec)</div><div class="v">${r.our_style} ${r.rec_style !== r.our_style ? `-> <span style="color:var(--amber)">${r.rec_style} (+${r.comp_gap_pp}pp)</span>` : '<span style="color:var(--green)">(aligned)</span>'}</div></div>
+    <div class="ins-item"><div class="k">Layer 2 Recommended</div><div class="v">${recPills}</div></div>
+    <div class="ins-item"><div class="k">Actual Actions (30s)</div><div class="v">${obsHtml}</div></div>
+  `;
+}
+
+function renderStyleTimeline(rep) {
+  const tl = rep.timeline;
+  const allStyles = [...new Set(tl.flatMap(r => [r.our_style, r.opp_style]))].sort();
+  const colorOf = st => STYLE_PALETTE[allStyles.indexOf(st) % STYLE_PALETTE.length];
+
+  function buildTrack(label, key) {
+    const segs = [];
+    tl.forEach((r, idx) => {
+      if (!segs.length || segs[segs.length - 1].style !== r[key]) {
+        segs.push({ style: r[key], count: 1, startIdx: idx, startStr: r.time_str });
+      } else {
+        segs[segs.length - 1].count++;
+      }
+    });
+    const inner = segs.map(s => {
+      const pct = (s.count / tl.length) * 100;
+      return `<div class="style-seg" style="width:${pct}%;background:${colorOf(s.style)}" title="${label}: ${s.style} (from ${s.startStr})" onclick="jumpTo(${s.startIdx})">${pct > 9 ? s.style : ''}</div>`;
+    }).join("");
+    return `<div style="font-size:12px;color:var(--muted);margin-top:6px;">${label}</div><div class="style-track">${inner}</div>`;
+  }
+
+  const pills = rep.comp_mismatches.length
+    ? rep.comp_mismatches.map(cm => `<span class="pill COMP" style="cursor:pointer" onclick="jumpToTime(${cm.t})">${cm.time_str}: ${cm.our_style} -> ${cm.recommended_style} (+${cm.expected_gain_pp} pp vs ${cm.opp_style})</span>`).join("")
+    : `<span style="color:var(--green);font-size:12.5px;">No major composition mismatches detected.</span>`;
+
+  document.getElementById("styleTimeline").innerHTML =
+    buildTrack(`Ours (${rep.coached_player.race})`, "our_style") +
+    buildTrack(`Opponent (${rep.opponent.race})`, "opp_style") +
+    `<div style="margin-top:10px;"><span style="font-size:11.5px;color:var(--muted);margin-right:6px;">Recommended Transitions:</span>${pills}</div>`;
+}
+
+function renderTakeawaysAndBars(rep) {
+  document.getElementById("takeawaysBox").innerHTML = rep.top_takeaways.length
+    ? rep.top_takeaways.map((tk, i) => `<div class="takeaway"><div class="cat">${i+1}. ${tk.category}</div><div>${tk.headline}</div></div>`).join("")
+    : `<div class="takeaway">Clean macro game — no major errors flagged.</div>`;
+
+  const ms = rep.missed_lever_summary || {};
+  const entries = Object.entries(ms);
+  if (!entries.length) {
+    document.getElementById("missedBars").innerHTML = `<div style="color:var(--muted);font-size:12.5px;">No missed high-EV lever windows.</div>`;
+    return;
+  }
+  const maxTot = Math.max(...entries.map(([, v]) => v.total_lift_pp), 1);
+  document.getElementById("missedBars").innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Cumulative Missed Expected Lift by Lever:</div>` +
+    entries.map(([lv, info]) => `
+      <div class="bar-row">
+        <div class="bar-lbl">${lv}</div>
+        <div class="bar-bg"><div class="bar-fill" style="width:${(info.total_lift_pp / maxTot) * 100}%;background:${LV_COLORS[lv] || '#38bdf8'}"></div></div>
+        <div style="width:92px;text-align:right;font-weight:600;">+${info.total_lift_pp} pp (${info.count}x)</div>
+      </div>
+    `).join("");
+}
+
+function renderEvents(rep) {
+  const filters = ["ALL", "MISSED_LEVER", "COMP", "UNFORCED"];
+  const labels = { ALL: "All", MISSED_LEVER: "Missed Levers", COMP: "Comp Mismatches", UNFORCED: "Unforced Errors" };
+  document.getElementById("eventFilters").innerHTML = filters.map(f =>
+    `<button class="fbtn ${curFilter === f ? 'active' : ''}" onclick="setFilter('${f}')">${labels[f]}</button>`
+  ).join("");
+
+  const events = [];
+  rep.missed_levers.forEach(m => events.push({ t: m.t, time_str: m.time_str, kind: "MISSED_LEVER", badge: m.lever, text: `Missed ${m.lever} (+${m.lift_pp} pp, army ${m.army_val}, V_fow ${(m.v_fow*100).toFixed(0)}%)` }));
+  rep.comp_mismatches.forEach(c => events.push({ t: c.t, time_str: c.time_str, kind: "COMP", badge: "COMP", text: `${c.our_style} -> ${c.recommended_style} vs ${c.opp_style} (+${c.expected_gain_pp} pp)` }));
+  rep.unforced_errors.forEach(u => events.push({ t: u.t, time_str: u.time_str, kind: "UNFORCED", badge: u.lever, text: u.reason }));
+  events.sort((a, b) => a.t - b.t);
+
+  const shown = curFilter === "ALL" ? events : events.filter(e => e.kind === curFilter);
+  document.getElementById("eventList").innerHTML = shown.length
+    ? shown.map(ev => `<div class="ev-row" onclick="jumpToTime(${ev.t})"><div><span class="pill ${ev.badge}">${ev.badge}</span> ${ev.text}</div><strong style="color:var(--amber)">${ev.time_str}</strong></div>`).join("")
+    : `<div style="color:var(--muted);font-size:12.5px;padding:8px;">No events in this category.</div>`;
+}
+
+function setFilter(f) { curFilter = f; renderEvents(REPORTS[curGameIdx]); }
+function jumpTo(idx) { curSnapIdx = idx; renderChart(REPORTS[curGameIdx]); renderInspector(REPORTS[curGameIdx]); }
+function jumpToTime(t) {
+  const tl = REPORTS[curGameIdx].timeline;
+  const idx = tl.findIndex(r => r.t === t);
+  if (idx >= 0) jumpTo(idx);
+}
+
+function renderAll() {
+  const rep = REPORTS[curGameIdx];
+  renderTabs();
+  renderKPIs(rep);
+  renderChart(rep);
+  renderInspector(rep);
+  renderStyleTimeline(rep);
+  renderTakeawaysAndBars(rep);
+  renderEvents(rep);
+}
+
+renderAll();
+</script>
+</body>
+</html>
+"""
+
+
+def render_interactive_html(reports: list[dict[str, Any]], out_html: str | Path) -> Path:
+    """Write a self-contained interactive HTML coaching viewer for one or more game reports."""
+    if not reports:
+        raise ValueError("Need at least one coaching report to render HTML viewer.")
+    payload = json.dumps(reports, separators=(",", ":")).replace("</", "<\\/")
+    html = _HTML_TEMPLATE.replace("__REPORTS_JSON__", payload)
+    out_p = Path(out_html)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text(html, encoding="utf-8")
+    return out_p
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Generate Interactive HTML SC2 Game Coach Viewer")
+    ap.add_argument("replays", nargs="*", help="One or more .SC2Replay paths")
+    ap.add_argument("--replay-dir", type=str, default="", help="Directory of .SC2Replay files")
+    ap.add_argument("--limit", type=int, default=5, help="Max replays when using --replay-dir")
+    ap.add_argument("--player-name", type=str, default=None)
+    ap.add_argument("--out-html", type=str, required=True)
+    args = ap.parse_args()
+
+    paths = [Path(p) for p in args.replays]
+    if args.replay_dir:
+        paths.extend(sorted(Path(args.replay_dir).glob("*.SC2Replay"))[: args.limit * 3])
+
+    reports: list[dict[str, Any]] = []
+    for rp in paths:
+        try:
+            rep = gc.coach_replay(rp, player_name=args.player_name)
+            reports.append(rep)
+        except Exception:
+            continue
+        if args.replay_dir and len(reports) >= args.limit:
+            break
+
+    if not reports:
+        raise SystemExit("No valid replays could be coached.")
+    out_p = render_interactive_html(reports, args.out_html)
+    print(f"Wrote interactive HTML coach viewer ({len(reports)} game(s)) -> {out_p}")
+
+
+if __name__ == "__main__":
+    main()
