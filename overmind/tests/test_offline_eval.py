@@ -125,9 +125,9 @@ def test_tier2_4style_matrix_sla_checker() -> None:
 def test_online_gate_promotion_verdict() -> None:
     from overmind.harness.online_gate import SUITES, OnlineGateSummary, decide_promotion
 
-    assert len(SUITES["ladder10"]) == 10
-    assert len(SUITES["ladder12"]) == 12
-    assert "Chance" not in SUITES["ladder10"]
+    assert len(SUITES["ladder8"]) == 8
+    assert len(SUITES["fixed6"]) == 6
+    assert "Chance" not in SUITES["fixed6"]
 
     base = {
         "win_rate": 0.50,

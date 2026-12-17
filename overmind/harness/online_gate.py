@@ -39,32 +39,28 @@ TRAJ_DIR = REPO_ROOT / "overmind" / "data" / "trajectories"
 BASELINE_PATH = REPO_ROOT / "overmind" / "results" / "champion_baseline.json"
 
 SUITES: dict[str, list[str]] = {
-    "ladder10": [
-        # Terran (3): 1482 - 1673
+    # All 8 verified runnable ranked bots installed in ~/arena_bots (2T, 2P, 2Z, 2R; Elo 1290-2044).
+    # 8 opponents x 2 fixed maps = 16 games (or x 3 maps = 24 games).
+    "ladder8": [
+        # Terran (2): 1482 - 1571
         "CompetitiveBotTest",
         "Stockfish",
-        "Mulebot",
-        # Protoss (4): 1226 - 1590
-        "CryptBotRevival",
-        "PrimordialOrigin",
-        "GenesisLotus",
-        "mini-puck",
-        # Zerg (3): 1362 - 1600
-        "MY_SCRIPTING_SON",
-        "QueenBot",
-        "Krillin",
-    ],
-    "ladder12": [
-        "CompetitiveBotTest",
-        "Stockfish",
-        "Mulebot",
-        "CryptBotRevival",
-        "PrimordialOrigin",
-        "GenesisLotus",
+        # Protoss (2): 1562 - 1590
         "Thssprtssbt_fan",
         "mini-puck",
-        "MY_SCRIPTING_SON",
-        "QueenBot",
+        # Zerg (2): 1600 - 1731
+        "Krillin",
+        "Clicadinha",
+        # Random (2): 1290 (lower Elo anchor) & 2044 (upper Elo anchor)
+        "Chance",
+        "who",
+    ],
+    # Pure fixed-race verified roster (zero Random race variance): 6 opps x 2 maps = 12 games (x 3 = 18).
+    "fixed6": [
+        "CompetitiveBotTest",
+        "Stockfish",
+        "Thssprtssbt_fan",
+        "mini-puck",
         "Krillin",
         "Clicadinha",
     ],
@@ -249,6 +245,7 @@ def summarize_window(
     score_v5: bool = True,
     run_coach: bool = True,
     expected_slots: int = 0,
+    allowed_slots: set[str] | None = None,
 ) -> OnlineGateSummary:
     """Aggregate W/L, MLE Elo, pre-75% v5 win_prob, execution SLAs, and Coach notes >= `since_iso`."""
     rows = _read_history_since(since_iso, history_path)
@@ -264,6 +261,8 @@ def summarize_window(
         opp = str(r.get("opponent_name", "unknown"))
         mname = str(r.get("map", "unknown"))
         slot_key = f"{opp}@{mname}"
+        if allowed_slots is not None and slot_key not in allowed_slots:
+            continue
         res = str(r.get("result", ""))
         slot = per_opp.setdefault(opp, {"W": 0, "L": 0, "E": 0})
         if res == "Victory":
@@ -379,7 +378,7 @@ def decide_promotion(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run OvermindBot Fixed-Map Paired Online Promotion Gate (Harness v3).")
-    ap.add_argument("--suite", choices=list(SUITES.keys()), default="ladder10")
+    ap.add_argument("--suite", choices=list(SUITES.keys()), default="ladder8")
     ap.add_argument(
         "--maps",
         type=str,
@@ -404,14 +403,21 @@ def main() -> int:
     since = args.since or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     opps = SUITES[args.suite]
     map_list = [m.strip() for m in args.maps.split(",") if m.strip()]
-    expected_slots = len(opps) * len(map_list)
+    allowed_slots = {f"{opp}@{mname}" for mname in map_list for opp in opps}
+    expected_slots = len(allowed_slots)
 
     if not args.report_only:
+        arena_dir = Path.home() / "arena_bots"
+        missing_bots = [opp for opp in opps if not (arena_dir / opp).is_dir()]
+        if missing_bots:
+            print(f"ERROR: Missing opponent dirs in {arena_dir}: {missing_bots}", file=sys.stderr)
+            return 2
         existing_rows = _read_history_since(since)
         done_slots = {
             f"{r.get('opponent_name')}@{r.get('map')}"
             for r in existing_rows
             if r.get("result") in ("Victory", "Defeat")
+            and f"{r.get('opponent_name')}@{r.get('map')}" in allowed_slots
         }
         pending = [
             (opp, mname)
@@ -434,6 +440,7 @@ def main() -> int:
         score_v5=(not args.no_v5),
         run_coach=(not args.no_coach),
         expected_slots=expected_slots,
+        allowed_slots=allowed_slots,
     )
     baseline = json.loads(BASELINE_PATH.read_text()) if BASELINE_PATH.is_file() else None
     verdict, reasons = decide_promotion(summary, baseline, min_games=min(5, expected_slots))
