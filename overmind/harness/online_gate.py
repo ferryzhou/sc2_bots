@@ -39,9 +39,37 @@ TRAJ_DIR = REPO_ROOT / "overmind" / "data" / "trajectories"
 BASELINE_PATH = REPO_ROOT / "overmind" / "results" / "champion_baseline.json"
 
 SUITES: dict[str, list[str]] = {
+    "ladder10": [
+        # Terran (3): 1482 - 1673
+        "CompetitiveBotTest",
+        "Stockfish",
+        "Mulebot",
+        # Protoss (4): 1226 - 1590
+        "CryptBotRevival",
+        "PrimordialOrigin",
+        "GenesisLotus",
+        "mini-puck",
+        # Zerg (3): 1362 - 1600
+        "MY_SCRIPTING_SON",
+        "QueenBot",
+        "Krillin",
+    ],
+    "ladder12": [
+        "CompetitiveBotTest",
+        "Stockfish",
+        "Mulebot",
+        "CryptBotRevival",
+        "PrimordialOrigin",
+        "GenesisLotus",
+        "Thssprtssbt_fan",
+        "mini-puck",
+        "MY_SCRIPTING_SON",
+        "QueenBot",
+        "Krillin",
+        "Clicadinha",
+    ],
     "fixed5": ["CompetitiveBotTest", "Krillin", "Stockfish", "mini-puck", "Thssprtssbt_fan"],
     "core5": ["Chance", "CompetitiveBotTest", "Krillin", "Stockfish", "mini-puck"],
-    "full7": ["Chance", "CompetitiveBotTest", "Krillin", "Stockfish", "mini-puck", "Thssprtssbt_fan", "Clicadinha"],
     "fast3": ["CompetitiveBotTest", "Krillin", "Stockfish"],
 }
 
@@ -351,15 +379,21 @@ def decide_promotion(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run OvermindBot Fixed-Map Paired Online Promotion Gate (Harness v3).")
-    ap.add_argument("--suite", choices=list(SUITES.keys()), default="fixed5")
+    ap.add_argument("--suite", choices=list(SUITES.keys()), default="ladder10")
     ap.add_argument(
         "--maps",
         type=str,
         default=",".join(DEFAULT_FIXED_MAPS),
         help="Comma-separated fixed maps (default: PersephoneAIE_v4,LeyLinesAIE_v3)",
     )
-    ap.add_argument("--timeout", type=int, default=480, help="Per-game wall-clock timeout in seconds")
+    ap.add_argument("--timeout", type=int, default=420, help="Per-game wall-clock timeout in seconds")
     ap.add_argument("--max-retries", type=int, default=2, help="Auto-retry count on Unknown/launch glitches")
+    ap.add_argument(
+        "--max-games",
+        type=int,
+        default=0,
+        help="Optional cap on games to run in this invocation (use with --since to resume in chunks)",
+    )
     ap.add_argument("--report-only", action="store_true", help="Do not launch SC2; score matches since --since")
     ap.add_argument("--since", type=str, default=None, help="ISO UTC timestamp filter (auto-set when running)")
     ap.add_argument("--save-baseline", action="store_true", help="Save this run as champion_baseline.json")
@@ -368,20 +402,32 @@ def main() -> int:
     args = ap.parse_args()
 
     since = args.since or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-    expected_slots = 0
+    opps = SUITES[args.suite]
+    map_list = [m.strip() for m in args.maps.split(",") if m.strip()]
+    expected_slots = len(opps) * len(map_list)
+
     if not args.report_only:
-        opps = SUITES[args.suite]
-        map_list = [m.strip() for m in args.maps.split(",") if m.strip()]
-        expected_slots = len(opps) * len(map_list)
+        existing_rows = _read_history_since(since)
+        done_slots = {
+            f"{r.get('opponent_name')}@{r.get('map')}"
+            for r in existing_rows
+            if r.get("result") in ("Victory", "Defeat")
+        }
+        pending = [
+            (opp, mname)
+            for mname in map_list
+            for opp in opps
+            if f"{opp}@{mname}" not in done_slots
+        ]
+        to_run = pending[: args.max_games] if args.max_games > 0 else pending
         print(
-            f"Running fixed-map paired gate: {len(opps)} opponents x {len(map_list)} maps = {expected_slots} games "
-            f"(since {since})",
+            f"Running fixed-map paired gate ({args.suite}): {len(done_slots)}/{expected_slots} already done, "
+            f"running {len(to_run)}/{len(pending)} pending (since {since})",
             flush=True,
         )
-        for mname in map_list:
-            for opp in opps:
-                tag = _run_fixed_slot_with_retry(opp, mname, args.timeout, args.max_retries)
-                print(f"  [{tag}] {opp:20s} @ {mname}", flush=True)
+        for opp, mname in to_run:
+            tag = _run_fixed_slot_with_retry(opp, mname, args.timeout, args.max_retries)
+            print(f"  [{tag}] {opp:20s} @ {mname}", flush=True)
 
     summary = summarize_window(
         since,
@@ -390,10 +436,10 @@ def main() -> int:
         expected_slots=expected_slots,
     )
     baseline = json.loads(BASELINE_PATH.read_text()) if BASELINE_PATH.is_file() else None
-    verdict, reasons = decide_promotion(summary, baseline)
+    verdict, reasons = decide_promotion(summary, baseline, min_games=min(5, expected_slots))
 
-    print(f"\n=== OVERMIND ONLINE PROMOTION GATE (since {summary.since}) ===")
-    print(f"  Record      : {summary.wins}-{summary.losses} ({summary.errors} errors)")
+    print(f"\n=== OVERMIND ONLINE PROMOTION GATE ({args.suite}, since {summary.since}) ===")
+    print(f"  Record      : {summary.wins}-{summary.losses} ({summary.errors} errors) | slots {len(summary.per_slot)}/{expected_slots}")
     print(f"  MLE Elo     : {summary.mle_elo if summary.mle_elo is not None else 'N/A'}")
     p75_s = f"{summary.mean_pre75_win_prob:.1%}" if summary.mean_pre75_win_prob is not None else "N/A"
     gas_s = f"{summary.mean_gas_float:.0f}g" if summary.mean_gas_float is not None else "N/A"
