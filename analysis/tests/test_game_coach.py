@@ -45,3 +45,13 @@ def test_game_coach_on_cached_replay(tmp_path: Path) -> None:
     out_png = tmp_path / "scorecard.png"
     render_coaching_scorecard(report, out_png)
     assert out_png.exists() and out_png.stat().st_size > 10_000
+
+    from analysis.coach_viewer import render_interactive_html
+
+    out_html = tmp_path / "coach.html"
+    render_interactive_html([report], out_html)
+    html_txt = out_html.read_text(encoding="utf-8")
+    assert "__REPORTS_JSON__" not in html_txt
+    assert report["replay"] in html_txt
+    assert "SC2 Unified Post-Game Coach" in html_txt
+

@@ -389,6 +389,7 @@ def run_army_style_eval(
         mu_r = np.asarray([rows[i]["matchup"] for i in r_idxs])
         opp_st_r = np.asarray([rows[i]["opp_scout_style"] for i in r_idxs])
 
+        cur_idx_r = np.asarray([st_to_i[rows[i]["cur_style"]] for i in r_idxs], dtype=np.int32)
         gkf = GroupKFold(n_splits=5)
         cf_q = np.zeros((len(r_idxs), len(styles)), dtype=np.float64)
         prop = np.zeros((len(r_idxs), len(styles)), dtype=np.float64)
@@ -397,9 +398,9 @@ def run_army_style_eval(
             return HistGradientBoostingRegressor(
                 max_iter=120,
                 learning_rate=0.04,
-                max_leaf_nodes=14,
-                min_samples_leaf=40,
-                l2_regularization=5.0,
+                max_leaf_nodes=12,
+                min_samples_leaf=65,
+                l2_regularization=10.0,
                 random_state=42,
             )
 
@@ -415,7 +416,7 @@ def run_army_style_eval(
                 max_iter=120,
                 learning_rate=0.05,
                 max_leaf_nodes=16,
-                min_samples_leaf=40,
+                min_samples_leaf=45,
                 l2_regularization=3.0,
                 random_state=42,
             ).fit(X_r[tr_i], a_r[tr_i])
@@ -423,18 +424,47 @@ def run_army_style_eval(
             for col_j, cls_id in enumerate(em.classes_):
                 prop[va_i, int(cls_id)] = probs[:, col_j]
 
+        style_counts = [int(np.sum(a_r == s_i)) for s_i in range(len(styles))]
+        shrinkage_k = 600.0
+        q_clip = 0.10
+        switch_margin = 0.015
+
+        cf_q_shrunk = apply_eb_shrinkage(cf_q, style_counts, shrinkage_k=shrinkage_k, q_clip=q_clip)
         psi_dr = mde.doubly_robust_scores(y_r, a_r, cf_q, prop, clip=0.08)
-        pi_best = np.argmax(cf_q, axis=1)
-        diffs = psi_dr[np.arange(len(r_idxs)), pi_best] - y_r
-        lift = float(np.mean(diffs))
-        se = float(np.std(diffs, ddof=1) / np.sqrt(len(r_idxs)))
+
+        pi_raw = np.argmax(cf_q, axis=1)
+        pi_stab = np.asarray(
+            [
+                select_style_with_hysteresis(cf_q_shrunk[i], int(cur_idx_r[i]), switch_margin=switch_margin)
+                for i in range(len(r_idxs))
+            ],
+            dtype=np.int32,
+        )
+
+        diffs_raw = psi_dr[np.arange(len(r_idxs)), pi_raw] - y_r
+        diffs_stab = psi_dr[np.arange(len(r_idxs)), pi_stab] - y_r
+        lift_raw = float(np.mean(diffs_raw))
+        se_raw = float(np.std(diffs_raw, ddof=1) / np.sqrt(len(r_idxs)))
+        lift_stab = float(np.mean(diffs_stab))
+        se_stab = float(np.std(diffs_stab, ddof=1) / np.sqrt(len(r_idxs)))
+
         race_ope[race] = {
             "n": len(r_idxs),
-            "dr_lift_dv150_pp": round(lift * 100.0, 2),
-            "se_pp": round(se * 100.0, 2),
-            "z_score": round(lift / se if se > 1e-12 else 0.0, 2),
+            "style_counts": {styles[i]: style_counts[i] for i in range(len(styles))},
+            "shrinkage_weights": {
+                styles[i]: round(style_counts[i] / (style_counts[i] + shrinkage_k), 3)
+                for i in range(len(styles))
+            },
+            "raw_dr_lift_dv150_pp": round(lift_raw * 100.0, 2),
+            "raw_se_pp": round(se_raw * 100.0, 2),
+            "raw_z_score": round(lift_raw / se_raw if se_raw > 1e-12 else 0.0, 2),
+            "raw_switch_rate": round(float(np.mean(pi_raw != cur_idx_r)), 3),
+            "dr_lift_dv150_pp": round(lift_stab * 100.0, 2),
+            "se_pp": round(se_stab * 100.0, 2),
+            "z_score": round(lift_stab / se_stab if se_stab > 1e-12 else 0.0, 2),
+            "stabilized_switch_rate": round(float(np.mean(pi_stab != cur_idx_r)), 3),
             "behavior_dist": {styles[i]: round(float(np.mean(a_r == i)), 3) for i in range(len(styles))},
-            "policy_dist": {styles[i]: round(float(np.mean(pi_best == i)), 3) for i in range(len(styles))},
+            "policy_dist": {styles[i]: round(float(np.mean(pi_stab == i)), 3) for i in range(len(styles))},
         }
 
         # Matchup table: win rate & DR mean Delta_V150 per style
@@ -482,10 +512,17 @@ def run_army_style_eval(
 
     if save_model:
         bundle = {
-            "version": "army_style_director_v1",
+            "version": "army_style_director_v2_shrunk",
             "horizon_sec": horizon_sec,
             "target_window": target_window,
             "race_styles": {r: list(v) for r, v in RACE_STYLES.items()},
+            "style_counts_by_race": {
+                r: [race_ope[r]["style_counts"][st] for st in RACE_STYLES[r]]
+                for r in race_ope
+            },
+            "shrinkage_k": 600.0,
+            "q_clip": 0.10,
+            "switch_margin_pp": 1.5,
             "models_by_race": saved_race_models,
             "n_replays": int(len({r["replay_id"] for r in rows})),
             "n_states": int(len(rows)),
@@ -501,6 +538,42 @@ def run_army_style_eval(
         "matchup_table": matchup_table,
         "counter_matrix": counter_matrix,
     }
+
+
+def apply_eb_shrinkage(
+    q_mat: np.ndarray,
+    style_counts: list[int],
+    *,
+    shrinkage_k: float = 600.0,
+    q_clip: float = 0.10,
+) -> np.ndarray:
+    """Apply Empirical-Bayes shrinkage & outlier clipping to per-style Q predictions.
+
+    Shrinks each style's advantage over the state mean toward 0 by `n_s / (n_s + k)`,
+    preventing sparse-style variance spikes (e.g. +15 pp on rare styles).
+    """
+    arr = np.asarray(q_mat, dtype=np.float64)
+    squeeze = arr.ndim == 1
+    if squeeze:
+        arr = arr[None, :]
+    clipped = np.clip(arr, -q_clip, q_clip)
+    weights = np.asarray([n / (n + shrinkage_k) for n in style_counts], dtype=np.float64)[None, :]
+    row_mean = np.mean(clipped, axis=1, keepdims=True)
+    shrunk = row_mean + weights * (clipped - row_mean)
+    return shrunk[0] if squeeze else shrunk
+
+
+def select_style_with_hysteresis(
+    q_row: np.ndarray,
+    cur_style_idx: int,
+    *,
+    switch_margin: float = 0.015,
+) -> int:
+    """Keep `cur_style_idx` unless another style beats it by at least `switch_margin`."""
+    best_i = int(np.argmax(q_row))
+    if best_i != cur_style_idx and (float(q_row[best_i]) - float(q_row[cur_style_idx])) < switch_margin:
+        return cur_style_idx
+    return best_i
 
 
 def load_army_style_bundle() -> dict[str, Any]:
@@ -525,13 +598,15 @@ def recommend_army_style(
     scout_opp_style: str | None = None,
     combat_intel: dict[str, float] | None = None,
     scout_intel: dict[str, float] | None = None,
+    switch_margin_pp: float | None = None,
     bundle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Live Fog-of-War Layer 1 recommendation: target army composition style."""
+    """Live Fog-of-War Layer 1 recommendation with EB shrinkage & transition hysteresis."""
     b = bundle if bundle is not None else load_army_style_bundle()
     r = our_race[0].upper()
     styles = RACE_STYLES[r]
     cur = current_style if current_style in styles else styles[0]
+    cur_idx = styles.index(cur)
     v_fow = fow.predict_fow_win_prob(
         snap, time_sec, opp_race, combat_intel=combat_intel, scout_intel=scout_intel
     )
@@ -540,11 +615,33 @@ def recommend_army_style(
         dtype=np.float32,
     )
     models = b["models_by_race"][r]
-    q_map = {st: round(float(models[st].predict(x_vec)[0]), 5) for st in styles}
-    best_style = max(styles, key=lambda st: q_map[st])
+    q_raw = np.asarray([float(models[st].predict(x_vec)[0]) for st in styles], dtype=np.float64)
+
+    counts = b.get("style_counts_by_race", {}).get(r)
+    if counts is not None:
+        q_eff = apply_eb_shrinkage(
+            q_raw,
+            counts,
+            shrinkage_k=float(b.get("shrinkage_k", 600.0)),
+            q_clip=float(b.get("q_clip", 0.10)),
+        )
+    else:
+        q_eff = q_raw
+
+    margin = (
+        float(switch_margin_pp) / 100.0
+        if switch_margin_pp is not None
+        else float(b.get("switch_margin_pp", 1.5)) / 100.0
+    )
+    chosen_idx = select_style_with_hysteresis(q_eff, cur_idx, switch_margin=margin)
+    raw_best_idx = int(np.argmax(q_eff))
+    q_map = {st: round(float(q_eff[i]), 5) for i, st in enumerate(styles)}
     return {
-        "target_style": best_style,
+        "target_style": styles[chosen_idx],
+        "raw_best_style": styles[raw_best_idx],
         "current_style": cur,
+        "switched": bool(chosen_idx != cur_idx),
+        "switch_gain_pp": round((float(q_eff[chosen_idx]) - float(q_eff[cur_idx])) * 100.0, 2),
         "scout_opp_style": scout_opp_style,
         "v_fow": round(v_fow, 4),
         "q_dv150": q_map,

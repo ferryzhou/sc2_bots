@@ -188,3 +188,23 @@ def test_compute_scout_age_sec_and_upgrade_horizon() -> None:
     # At t=600, capped at 180s
     assert compute_scout_age_sec(ev, 1, 600) == pytest.approx(180.0)
 
+
+def test_layer1_eb_shrinkage_and_hysteresis() -> None:
+    from analysis.army_style_eval import apply_eb_shrinkage, select_style_with_hysteresis
+
+    # Style 3 is rare (n=100) with a noisy +0.18 (+18 pp) raw spike; Style 0 is common (n=4000)
+    raw = np.array([0.01, 0.02, -0.01, 0.18], dtype=np.float64)
+    counts = [4000, 1500, 800, 100]
+    shrunk = apply_eb_shrinkage(raw, counts, shrinkage_k=600.0, q_clip=0.10)
+    # Clipping + EB shrinkage must tame the rare +18 pp spike well below +6 pp
+    assert shrunk[3] < 0.06
+    assert shrunk[3] < raw[3]
+
+    # Hysteresis: if margin < 0.015 (1.5 pp), keep current style (idx=0)
+    q_close = np.array([0.020, 0.030, 0.010, 0.005], dtype=np.float64)
+    assert select_style_with_hysteresis(q_close, cur_style_idx=0, switch_margin=0.015) == 0
+    # If margin >= 0.015, allow transition to idx=1
+    q_clear = np.array([0.020, 0.040, 0.010, 0.005], dtype=np.float64)
+    assert select_style_with_hysteresis(q_clear, cur_style_idx=0, switch_margin=0.015) == 1
+
+
