@@ -85,6 +85,8 @@ class OnlineGateSummary:
     never_built_tech_count: int
     per_opponent: dict[str, dict[str, int]]
     per_slot: dict[str, str] = field(default_factory=dict)
+    per_slot_v5: dict[str, float] = field(default_factory=dict)
+    per_slot_wall_s: dict[str, float] = field(default_factory=dict)
     coach_notes: list[str] = field(default_factory=list)
     expected_slots: int = 0
 
@@ -175,8 +177,10 @@ def _audit_recent_trajectories(since_ts: float) -> tuple[float | None, int]:
         )
     except Exception:
         return None, 0
+    from overmind.harness.capability_scorecard import parse_non_rush_never_built
+
     gas_vals = [float(x) for x in re.findall(r"float=\d+m/(\d+)g", out)]
-    never_built = len(re.findall(r"\[NEVER_BUILT!\]", out))
+    never_built = parse_non_rush_never_built(out, min_game_sec=300)
     mean_gas = round(sum(gas_vals) / len(gas_vals), 1) if gas_vals else None
     return mean_gas, never_built
 
@@ -265,6 +269,8 @@ def summarize_window(
     elo_pairs: list[tuple[float, int]] = []
     per_opp: dict[str, dict[str, int]] = {}
     per_slot: dict[str, str] = {}
+    per_slot_v5: dict[str, float] = {}
+    per_slot_wall_s: dict[str, float] = {}
     pre75_vals: list[float] = []
     coach_notes: list[str] = []
 
@@ -273,6 +279,8 @@ def summarize_window(
         mname = str(r.get("map", "unknown"))
         slot_key = f"{opp}@{mname}"
         res = str(r.get("result", ""))
+        if r.get("wall_seconds") is not None:
+            per_slot_wall_s[slot_key] = round(float(r["wall_seconds"]), 1)
         slot = per_opp.setdefault(opp, {"W": 0, "L": 0, "E": 0})
         if res == "Victory":
             wins += 1
@@ -298,6 +306,7 @@ def summarize_window(
             p75 = _score_replay_pre75(Path(r["replay"]))
             if p75 is not None:
                 pre75_vals.append(p75)
+                per_slot_v5[slot_key] = round(p75, 4)
 
     try:
         dt = datetime.fromisoformat(since_iso.replace("Z", "+00:00"))
@@ -322,6 +331,8 @@ def summarize_window(
         never_built_tech_count=never_built,
         per_opponent=per_opp,
         per_slot=per_slot,
+        per_slot_v5=per_slot_v5,
+        per_slot_wall_s=per_slot_wall_s,
         coach_notes=coach_notes,
         expected_slots=expected_slots,
     )
@@ -460,13 +471,41 @@ def main() -> int:
     p75_s = f"{summary.mean_pre75_win_prob:.1%}" if summary.mean_pre75_win_prob is not None else "N/A"
     gas_s = f"{summary.mean_gas_float:.0f}g" if summary.mean_gas_float is not None else "N/A"
     print(f"  Pre-75% v5  : {p75_s} | Avg Gas Float: {gas_s} | NEVER_BUILT tech: {summary.never_built_tech_count}")
+    base_v5_map: dict[str, float] = (baseline or {}).get("per_slot_v5") or {}
     for slot_k, res in sorted(summary.per_slot.items()):
-        print(f"    - {slot_k:38s}: {res}")
+        v5_val = summary.per_slot_v5.get(slot_k)
+        v5_str = ""
+        if v5_val is not None:
+            if slot_k in base_v5_map:
+                dv5 = (v5_val - float(base_v5_map[slot_k])) * 100.0
+                v5_str = f"  (v5={v5_val:.1%}, {dv5:+.1f} pp)"
+            else:
+                v5_str = f"  (v5={v5_val:.1%})"
+        print(f"    - {slot_k:38s}: {res}{v5_str}")
     if summary.coach_notes:
         print("  Coach Loss Takeaways:")
         for cn in summary.coach_notes:
             print(f"    * {cn}")
     print(f"  VERDICT     : {verdict} ({'; '.join(reasons)})")
+
+    from overmind.harness.capability_scorecard import (
+        BASELINE_SCORECARD_PATH,
+        build_capability_scorecard,
+        format_scorecard_table,
+    )
+
+    cap_sc = build_capability_scorecard(
+        since_iso=summary.since,
+        avg_gas_float=summary.mean_gas_float,
+        never_built_non_rush=summary.never_built_tech_count,
+        coach_notes=summary.coach_notes,
+        wins=summary.wins,
+        losses=summary.losses,
+        mle_elo=summary.mle_elo,
+        pre75_v5=summary.mean_pre75_win_prob,
+    )
+    cap_base = json.loads(BASELINE_SCORECARD_PATH.read_text()) if BASELINE_SCORECARD_PATH.is_file() else None
+    print(format_scorecard_table(cap_sc, base=cap_base))
 
     if args.save_baseline:
         payload = asdict(summary)
@@ -474,6 +513,9 @@ def main() -> int:
         BASELINE_PATH.parent.mkdir(parents=True, exist_ok=True)
         BASELINE_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         print(f"  Saved champion baseline: {BASELINE_PATH}")
+        BASELINE_SCORECARD_PATH.parent.mkdir(parents=True, exist_ok=True)
+        BASELINE_SCORECARD_PATH.write_text(json.dumps(asdict(cap_sc), indent=2), encoding="utf-8")
+        print(f"  Saved capability baseline: {BASELINE_SCORECARD_PATH}")
 
     return 0 if verdict == "PROMOTE" else 1
 
