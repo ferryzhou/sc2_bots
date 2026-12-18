@@ -13,8 +13,12 @@ class _MockType(Enum):
     BANELING = "BANELING"
     RAVAGER = "RAVAGER"
     ZERGLING = "ZERGLING"
+    ROACH = "ROACH"
+    HYDRALISK = "HYDRALISK"
     MARINE = "MARINE"
     STALKER = "STALKER"
+    OVERLORD = "OVERLORD"
+    BANSHEE = "BANSHEE"
     SIEGETANKSIEGED = "SIEGETANKSIEGED"
     PLANETARYFORTRESS = "PLANETARYFORTRESS"
 
@@ -73,3 +77,23 @@ def test_ravager_prioritizes_planetary_fortress_for_bile() -> None:
     enemies = _MockUnits([marine, pf])
     target = exec_._pick_target(ravager, enemies, CombatTactic.KITE_SKIRMISH)
     assert target.type_id == _MockType.PLANETARYFORTRESS
+
+
+def test_ground_only_unit_ignores_closer_flying_enemy() -> None:
+    exec_ = ZergCombatExecutor()
+    roach = _MockUnit(_MockType.ROACH, dist=0.0, can_attack_air=False)
+    overlord = _MockUnit(_MockType.OVERLORD, dist=2.0, is_flying=True)
+    marine = _MockUnit(_MockType.MARINE, dist=7.0, is_flying=False)
+    enemies = _MockUnits([overlord, marine])
+    target = exec_._pick_target(roach, enemies, CombatTactic.KITE_SKIRMISH)
+    assert target.type_id == _MockType.MARINE
+
+
+def test_anti_air_unit_targets_closer_flying_hv_enemy() -> None:
+    exec_ = ZergCombatExecutor()
+    hydra = _MockUnit(_MockType.HYDRALISK, dist=0.0, can_attack_air=True)
+    banshee = _MockUnit(_MockType.BANSHEE, dist=5.0, is_flying=True)
+    marine = _MockUnit(_MockType.MARINE, dist=3.0, is_flying=False)
+    enemies = _MockUnits([banshee, marine])
+    target = exec_._pick_target(hydra, enemies, CombatTactic.FOCUS_HIGH_VALUE)
+    assert target.type_id == _MockType.BANSHEE

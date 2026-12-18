@@ -160,12 +160,14 @@ class ZergCombatExecutor:
         win_prob, tactic = evaluator.evaluate(combat_snap)
         self.last_tactic = tactic
 
+        known_enemy_val = sum(mu.value for mu in getattr(intel, "enemy_memory", {}).values())
+        army_advantage = combat_snap.own_value >= max(1200.0, known_enemy_val * 1.15)
         attacking = (
-            posture == Posture.ATTACK and combat_snap.own_value >= 800.0
+            posture == Posture.ATTACK and combat_snap.own_value >= max(800.0, known_enemy_val * 0.90)
         ) or (
             posture != Posture.DEFEND
             and win_prob >= 0.52
-            and (combat_snap.own_value >= 1200.0 or bot.supply_used >= 145)
+            and (army_advantage or bot.supply_used >= 165)
         )
         retreating = (
             nearby_enemies.exists
@@ -173,7 +175,16 @@ class ZergCombatExecutor:
             and (bot.supply_used < 165 or combat_snap.enemy_splash_count >= 2)
         )
 
-        for u in army:
+        # Ball up army before marching across the map when no enemies are nearby
+        army_list = list(army)
+        need_regroup = (
+            attacking
+            and not nearby_enemies.exists
+            and len(army_list) >= 8
+            and sum(1 for u in army_list if u.distance_to(army.center) <= 14.0) < len(army_list) * 0.60
+        )
+
+        for u in army_list:
             if retreating:
                 if u.type_id == UnitTypeId.LURKERMPBURROWED:
                     u(AbilityId.BURROWUP_LURKER)
@@ -185,6 +196,8 @@ class ZergCombatExecutor:
             elif attacking:
                 if u.type_id == UnitTypeId.LURKERMPBURROWED:
                     u(AbilityId.BURROWUP_LURKER)
+                elif need_regroup:
+                    u.attack(army.center)
                 else:
                     u.attack(enemy_target)
             else:
@@ -196,6 +209,12 @@ class ZergCombatExecutor:
         return combat_snap
 
     def _pick_target(self, unit: Any, enemies: Any, tactic: CombatTactic) -> Any:
+        # Ground-only units (Roach, Ling, Ravager, Bane, Lurker) must never freeze targeting flying units
+        if not getattr(unit, "can_attack_air", False):
+            ground = enemies.filter(lambda e: not getattr(e, "is_flying", False))
+            if ground.exists:
+                enemies = ground
+
         uname = getattr(unit.type_id, "name", "")
         if uname == "BANELING":
             light = enemies.filter(lambda e: getattr(e.type_id, "name", "") in LIGHT_BIO_NAMES)
