@@ -65,6 +65,98 @@ class OvermindBot(AresBot):
         )
         self._last_decision_time: float = -999.0
         self.recorder: Optional[TrajectoryRecorder] = None
+        self._first_ov_tag: Optional[int] = None
+        self._second_ov_sent: bool = False
+        self._main_scout_ov_sent: bool = False
+        self._ling_scout_tag: Optional[int] = None
+        self._last_ling_scout_time: float = -999.0
+        self._ling_scout_idx: int = 0
+
+    def _get_own_natural(self):
+        mediator = getattr(self, "mediator", None)
+        if mediator is not None:
+            nat = getattr(mediator, "get_own_nat", None)
+            if nat is not None:
+                return nat
+        exps = getattr(self, "expansion_locations_list", None)
+        if exps:
+            candidates = [p for p in exps if p.distance_to(self.start_location) > 5.0]
+            if candidates:
+                return min(candidates, key=lambda p: p.distance_to(self.start_location))
+        return self.start_location.towards(self.game_info.map_center, 22.0)
+
+    def _get_enemy_natural(self):
+        mediator = getattr(self, "mediator", None)
+        if mediator is not None:
+            nat = getattr(mediator, "get_enemy_nat", None)
+            if nat is not None:
+                return nat
+        if not self.enemy_start_locations:
+            return None
+        e_start = self.enemy_start_locations[0]
+        exps = getattr(self, "expansion_locations_list", None)
+        if exps:
+            candidates = [p for p in exps if p.distance_to(e_start) > 5.0]
+            if candidates:
+                return min(candidates, key=lambda p: p.distance_to(e_start))
+        return e_start.towards(self.game_info.map_center, 22.0)
+
+    def _get_enemy_scout_targets(self, enemy_start) -> list:
+        exps = getattr(self, "expansion_locations_list", None)
+        if exps:
+            candidates = sorted(
+                (p for p in exps if p.distance_to(enemy_start) > 5.0),
+                key=lambda p: p.distance_to(enemy_start),
+            )
+            if candidates:
+                return candidates[:2]
+        enemy_nat = self._get_enemy_natural()
+        if enemy_nat is not None:
+            return [enemy_nat]
+        return [enemy_start.towards(self.game_info.map_center, 22.0)]
+
+    def _update_scouting(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId
+
+        if not self.enemy_start_locations:
+            return
+        enemy_start = self.enemy_start_locations[0]
+        overlords = self.units(UnitTypeId.OVERLORD)
+
+        # (a) Send 2nd Overlord to watch our natural/front approach for early rushes
+        if not self._second_ov_sent and overlords.amount >= 2:
+            candidates = overlords.filter(lambda u: u.tag != self._first_ov_tag)
+            if candidates.exists:
+                own_nat = self._get_own_natural()
+                if own_nat is not None:
+                    candidates.first.move(own_nat.towards(self.game_info.map_center, 12.0))
+                    self._second_ov_sent = True
+
+        # (b) At 3:30-4:00 (210s-240s), send 1 Overlord once into enemy main to scout tech
+        if not self._main_scout_ov_sent and 210.0 <= self.time <= 240.0 and overlords.exists:
+            overlords.closest_to(enemy_start).move(enemy_start)
+            self._main_scout_ov_sent = True
+
+        # (c) Periodically send 1 idle Zergling (>= 4 lings, t >= 160s) to scout enemy nat / 3rd
+        lings = self.units(UnitTypeId.ZERGLING)
+        if self.time >= 160.0 and lings.amount >= 4:
+            active_scout = (
+                next((u for u in lings if u.tag == self._ling_scout_tag), None)
+                if self._ling_scout_tag is not None
+                else None
+            )
+            if active_scout is None or active_scout.is_idle:
+                if self.time - self._last_ling_scout_time >= 30.0:
+                    idle_lings = lings.idle
+                    if idle_lings.exists:
+                        targets = self._get_enemy_scout_targets(enemy_start)
+                        if targets:
+                            target = targets[self._ling_scout_idx % len(targets)]
+                            self._ling_scout_idx += 1
+                            scout_ling = idle_lings.first
+                            scout_ling.move(target)
+                            self._ling_scout_tag = scout_ling.tag
+                            self._last_ling_scout_time = float(self.time)
 
     async def on_start(self) -> None:
         await super().on_start()
@@ -81,12 +173,17 @@ class OvermindBot(AresBot):
         from sc2.ids.unit_typeid import UnitTypeId
         if self.units(UnitTypeId.OVERLORD).exists and self.enemy_start_locations:
             ov = self.units(UnitTypeId.OVERLORD).first
-            scout_pos = self.enemy_start_locations[0].towards(self.game_info.map_center, 16.0)
+            self._first_ov_tag = ov.tag
+            scout_pos = self._get_enemy_natural()
+            if scout_pos is None:
+                scout_pos = self.enemy_start_locations[0].towards(self.game_info.map_center, 22.0)
             ov.move(scout_pos)
 
     async def on_step(self, iteration: int) -> None:
         await super().on_step(iteration)
         self.intel.update(self)
+        if iteration % 22 == 0:
+            self._update_scouting()
 
         # Sample factorized Offline-RL MacroDecision(posture, tech_target, drone_ratio) every 10s
         if self.time - self._last_decision_time >= self.DECISION_INTERVAL_SEC:
