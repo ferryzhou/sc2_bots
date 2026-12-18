@@ -54,6 +54,22 @@ SIEGED_STATIC_NAMES = frozenset({
     "SHIELDBATTERY",
 })
 
+FAST_LONE_NAMES = frozenset({
+    "ZERGLING",
+    "BANELING",
+    "REAPER",
+    "HELLION",
+    "STALKER",
+    "ADEPT",
+    "CYCLONE",
+    "MUTALISK",
+    "PHOENIX",
+    "ORACLE",
+    "SCV",
+    "PROBE",
+    "DRONE",
+})
+
 
 class ZergCombatExecutor:
     """Controls army posture and unit micro using (P(win_fight), CombatTactic) from CombatEvaluator."""
@@ -63,6 +79,92 @@ class ZergCombatExecutor:
 
     def __init__(self) -> None:
         self.last_tactic: CombatTactic = CombatTactic.KITE_SKIRMISH
+
+    @staticmethod
+    def _main_army_center(army_list: list[Any], fallback: Any = None) -> Any:
+        """Return centroid of the densest army cluster so stray units don't skew army center."""
+        if not army_list:
+            return fallback
+        if len(army_list) == 1:
+            return army_list[0].position
+        coords = [(u.position.x, u.position.y) for u in army_list]
+        r_anchor_sq = 16.0 * 16.0
+        best_idx = 0
+        best_count = -1
+        for i, (xi, yi) in enumerate(coords):
+            cnt = 0
+            for xj, yj in coords:
+                dx = xi - xj
+                dy = yi - yj
+                if dx * dx + dy * dy <= r_anchor_sq:
+                    cnt += 1
+            if cnt > best_count:
+                best_count = cnt
+                best_idx = i
+        ax, ay = coords[best_idx]
+        r_cluster_sq = 18.0 * 18.0
+        sx = 0.0
+        sy = 0.0
+        n = 0
+        for xj, yj in coords:
+            dx = ax - xj
+            dy = ay - yj
+            if dx * dx + dy * dy <= r_cluster_sq:
+                sx += xj
+                sy += yj
+                n += 1
+        if n == 0:
+            return fallback if fallback is not None else army_list[0].position
+        avg_x = sx / n
+        avg_y = sy / n
+        pos = army_list[best_idx].position
+        pos_cls = type(pos)
+        if issubclass(pos_cls, tuple):
+            return pos_cls((avg_x, avg_y))
+        return pos_cls(avg_x, avg_y)
+
+    @staticmethod
+    def _collect_anti_air_shelters(bot: Any, UnitTypeId: Any) -> list[Any]:
+        shelters: list[Any] = []
+        queens = bot.units(UnitTypeId.QUEEN)
+        if queens:
+            shelters.extend(queens)
+        structures = getattr(bot, "structures", None)
+        if structures is not None:
+            spores = structures(UnitTypeId.SPORECRAWLER)
+            ready_spores = getattr(spores, "ready", spores)
+            if ready_spores:
+                shelters.extend(ready_spores)
+        return shelters
+
+    @staticmethod
+    def _anti_air_shelter(unit: Any, shelters: list[Any], rally: Any) -> Any:
+        if shelters:
+            return min(shelters, key=lambda s: unit.distance_to(s)).position
+        return rally
+
+    @staticmethod
+    def _should_cast_bile(unit: Any, target: Any, enemies: Any = None) -> bool:
+        """Cast Corrosive Bile on high-value/sieged/stationary/clumped or non-fast ground targets in range."""
+        if target is None or unit.distance_to(target) > 9.0:
+            return False
+        tname = getattr(getattr(target, "type_id", None), "name", "")
+        if tname in SIEGED_STATIC_NAMES or tname in HIGH_VALUE_NAMES:
+            return True
+        speed = getattr(target, "movement_speed", None)
+        if getattr(target, "is_structure", False) or getattr(target, "is_burrowed", False) or speed == 0:
+            return True
+        if enemies is not None:
+            clump = enemies.closer_than(2.5, target)
+            if len(clump) >= 3:
+                return True
+        if getattr(target, "is_flying", False):
+            return False
+        if tname in FAST_LONE_NAMES:
+            return False
+        if speed is not None and speed >= 3.8:
+            return False
+        return True
 
     def execute(
         self,
@@ -125,10 +227,14 @@ class ZergCombatExecutor:
         if not army:
             return CombatSnapshot()
 
+        army_list = list(army)
+        main_center = self._main_army_center(army_list, fallback=army.center)
+        aa_shelters: list[Any] | None = None
+
         # Keep Overseers trailing main army for mobile detection (Banshees, DTs, Mines, Lurkers)
         for ov in bot.units(UnitTypeId.OVERSEER):
-            if ov.distance_to(army.center) > 6.0:
-                ov.move(army.center)
+            if ov.distance_to(main_center) > 6.0:
+                ov.move(main_center)
 
         rally = (
             bot.townhalls.closest_to(bot.game_info.map_center).position.towards(
@@ -138,10 +244,10 @@ class ZergCombatExecutor:
             else bot.start_location
         )
         if bot.enemy_structures.exists:
-            enemy_target = bot.enemy_structures.closest_to(army.center).position
+            enemy_target = bot.enemy_structures.closest_to(main_center).position
         else:
             start_target = bot.enemy_start_locations[0]
-            if army.center.distance_to(start_target) < 15.0 and getattr(bot, "expansion_locations_list", None):
+            if main_center.distance_to(start_target) < 15.0 and getattr(bot, "expansion_locations_list", None):
                 exps = list(bot.expansion_locations_list)
                 idx = int(bot.time // 15) % len(exps)
                 enemy_target = exps[idx]
@@ -149,13 +255,25 @@ class ZergCombatExecutor:
                 enemy_target = start_target
 
         if home_threats.exists:
-            for u in army:
+            for u in army_list:
                 target = self._pick_target(u, home_threats, home_tactic)
-                self._micro_unit(u, target, rally, engage=True, tactic=home_tactic, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
+                if target is None:
+                    if aa_shelters is None:
+                        aa_shelters = self._collect_anti_air_shelters(bot, UnitTypeId)
+                    retreat_pos = self._anti_air_shelter(u, aa_shelters, rally)
+                    self._micro_unit(
+                        u, None, retreat_pos, engage=False, tactic=home_tactic,
+                        AbilityId=AbilityId, UnitTypeId=UnitTypeId, enemies=home_threats,
+                    )
+                else:
+                    self._micro_unit(
+                        u, target, rally, engage=True, tactic=home_tactic,
+                        AbilityId=AbilityId, UnitTypeId=UnitTypeId, enemies=home_threats,
+                    )
             return home_snap
 
         # Local skirmish evaluation: learned (P(win_fight), CombatTactic)
-        nearby_enemies = bot.enemy_units.closer_than(18.0, army.center)
+        nearby_enemies = bot.enemy_units.closer_than(18.0, main_center)
         combat_snap = intel.build_combat_snapshot(bot, army, nearby_enemies)
         win_prob, tactic = evaluator.evaluate(combat_snap)
         self.last_tactic = tactic
@@ -176,12 +294,11 @@ class ZergCombatExecutor:
         )
 
         # Ball up army before marching across the map when no enemies are nearby
-        army_list = list(army)
         need_regroup = (
             attacking
             and not nearby_enemies.exists
             and len(army_list) >= 8
-            and sum(1 for u in army_list if u.distance_to(army.center) <= 14.0) < len(army_list) * 0.60
+            and sum(1 for u in army_list if u.distance_to(main_center) <= 14.0) < len(army_list) * 0.60
         )
 
         for u in army_list:
@@ -192,12 +309,24 @@ class ZergCombatExecutor:
                     u.move(rally)
             elif nearby_enemies.exists and (attacking or win_prob >= self.ENGAGE_THRESHOLD):
                 target = self._pick_target(u, nearby_enemies, tactic)
-                self._micro_unit(u, target, rally, engage=True, tactic=tactic, AbilityId=AbilityId, UnitTypeId=UnitTypeId)
+                if target is None:
+                    if aa_shelters is None:
+                        aa_shelters = self._collect_anti_air_shelters(bot, UnitTypeId)
+                    retreat_pos = self._anti_air_shelter(u, aa_shelters, rally)
+                    self._micro_unit(
+                        u, None, retreat_pos, engage=False, tactic=tactic,
+                        AbilityId=AbilityId, UnitTypeId=UnitTypeId, enemies=nearby_enemies,
+                    )
+                else:
+                    self._micro_unit(
+                        u, target, rally, engage=True, tactic=tactic,
+                        AbilityId=AbilityId, UnitTypeId=UnitTypeId, enemies=nearby_enemies,
+                    )
             elif attacking:
                 if u.type_id == UnitTypeId.LURKERMPBURROWED:
                     u(AbilityId.BURROWUP_LURKER)
                 elif need_regroup:
-                    u.attack(army.center)
+                    u.attack(main_center)
                 else:
                     u.attack(enemy_target)
             else:
@@ -209,11 +338,14 @@ class ZergCombatExecutor:
         return combat_snap
 
     def _pick_target(self, unit: Any, enemies: Any, tactic: CombatTactic) -> Any:
-        # Ground-only units (Roach, Ling, Ravager, Bane, Lurker) must never freeze targeting flying units
+        if not enemies.exists:
+            return None
+        # Ground-only units (Roach, Ling, Ravager, Bane, Lurker) must never engage pure-air enemies
         if not getattr(unit, "can_attack_air", False):
             ground = enemies.filter(lambda e: not getattr(e, "is_flying", False))
-            if ground.exists:
-                enemies = ground
+            if not ground.exists:
+                return None
+            enemies = ground
 
         uname = getattr(unit.type_id, "name", "")
         if uname == "BANELING":
@@ -248,8 +380,9 @@ class ZergCombatExecutor:
         tactic: CombatTactic,
         AbilityId: Any,
         UnitTypeId: Any,
+        enemies: Any = None,
     ) -> None:
-        if not engage:
+        if not engage or target is None:
             if unit.type_id == UnitTypeId.LURKERMPBURROWED:
                 unit(AbilityId.BURROWUP_LURKER)
             else:
@@ -265,7 +398,7 @@ class ZergCombatExecutor:
             if getattr(target, "is_flying", False) or unit.distance_to(target) > 9.5:
                 unit(AbilityId.BURROWUP_LURKER)
             return
-        if unit.type_id == UnitTypeId.RAVAGER and unit.distance_to(target) <= 9.0:
+        if unit.type_id == UnitTypeId.RAVAGER and self._should_cast_bile(unit, target, enemies=enemies):
             unit(AbilityId.EFFECT_CORROSIVEBILE, target.position)
         if unit.type_id in (UnitTypeId.ROACH, UnitTypeId.HYDRALISK, UnitTypeId.RAVAGER):
             hp_retreat = 0.18 if tactic == CombatTactic.SURROUND_ALLIN else 0.25
@@ -280,3 +413,7 @@ class ZergCombatExecutor:
                 unit.move(unit.position.towards(target.position, -1.8))
                 return
         unit.attack(target)
+
+
+_main_army_center = ZergCombatExecutor._main_army_center
+
