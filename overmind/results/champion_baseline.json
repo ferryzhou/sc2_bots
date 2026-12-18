@@ -7,7 +7,7 @@
   "mle_elo": 1432.4,
   "mean_pre75_win_prob": 0.3051,
   "mean_gas_float": 108.4,
-  "never_built_tech_count": 3,
+  "never_built_tech_count": 0,
   "per_opponent": {
     "CompetitiveBotTest": {
       "W": 2,
@@ -67,6 +67,42 @@
     "Clicadinha@LeyLinesAIE_v3": "L",
     "Chance@LeyLinesAIE_v3": "W",
     "who@LeyLinesAIE_v3": "L"
+  },
+  "per_slot_v5": {
+    "CompetitiveBotTest@PersephoneAIE_v4": 0.835,
+    "Stockfish@PersephoneAIE_v4": 0.011,
+    "Thssprtssbt_fan@PersephoneAIE_v4": 0.01,
+    "mini-puck@PersephoneAIE_v4": 0.063,
+    "Krillin@PersephoneAIE_v4": 0.03,
+    "Clicadinha@PersephoneAIE_v4": 0.107,
+    "Chance@PersephoneAIE_v4": 0.789,
+    "who@PersephoneAIE_v4": 0.012,
+    "CompetitiveBotTest@LeyLinesAIE_v3": 0.844,
+    "Stockfish@LeyLinesAIE_v3": 0.05,
+    "Thssprtssbt_fan@LeyLinesAIE_v3": 0.012,
+    "mini-puck@LeyLinesAIE_v3": 0.054,
+    "Krillin@LeyLinesAIE_v3": 0.985,
+    "Clicadinha@LeyLinesAIE_v3": 0.096,
+    "Chance@LeyLinesAIE_v3": 0.972,
+    "who@LeyLinesAIE_v3": 0.012
+  },
+  "per_slot_wall_s": {
+    "CompetitiveBotTest@PersephoneAIE_v4": 165.0,
+    "Stockfish@PersephoneAIE_v4": 392.8,
+    "Thssprtssbt_fan@PersephoneAIE_v4": 263.7,
+    "mini-puck@PersephoneAIE_v4": 457.2,
+    "Krillin@PersephoneAIE_v4": 99.6,
+    "Clicadinha@PersephoneAIE_v4": 265.1,
+    "Chance@PersephoneAIE_v4": 146.4,
+    "who@PersephoneAIE_v4": 110.5,
+    "CompetitiveBotTest@LeyLinesAIE_v3": 150.4,
+    "Stockfish@LeyLinesAIE_v3": 437.2,
+    "Thssprtssbt_fan@LeyLinesAIE_v3": 279.8,
+    "mini-puck@LeyLinesAIE_v3": 410.3,
+    "Krillin@LeyLinesAIE_v3": 270.3,
+    "Clicadinha@LeyLinesAIE_v3": 272.3,
+    "Chance@LeyLinesAIE_v3": 229.5,
+    "who@LeyLinesAIE_v3": 109.2
   },
   "coach_notes": [
     "Stockfish@PersephoneAIE_v4: [MISSED_HARASS] Missed 7 high-EV HARASS window(s) (strongest at 5:00, +11.7 pp).",
