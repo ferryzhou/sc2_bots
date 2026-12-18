@@ -78,7 +78,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .style-track { display: flex; height: 28px; border-radius: 6px; overflow: hidden; margin: 6px 0; border: 1px solid var(--border); }
   .style-seg { display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; border-right: 1px solid rgba(15,23,42,0.4); cursor: pointer; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  .macro-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .macro-box { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .macro-hdr { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; margin-bottom: 6px; color: #f8fafc; gap: 6px; flex-wrap: wrap; }
+  .macro-hdr .mini-leg { font-size: 10.5px; color: var(--muted); font-weight: 400; }
+  @media (max-width: 900px) { .grid2, .macro-grid { grid-template-columns: 1fr; } }
   .takeaway { background: var(--panel2); border-left: 3px solid var(--accent); padding: 10px 12px; border-radius: 6px; margin-bottom: 9px; font-size: 13px; }
   .takeaway .cat { font-size: 10.5px; font-weight: 700; color: var(--accent); letter-spacing: 0.4px; }
   .bar-row { display: flex; align-items: center; gap: 10px; margin: 7px 0; font-size: 12.5px; }
@@ -99,7 +103,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 <header>
   <div>
     <h1>SC2 Unified Post-Game Coach</h1>
-    <div class="sub">v5 Omniscient + FoW Win-Prob · Layer 1 Army Style Counter-Transitions · Layer 2 Simultaneous Macro Levers</div>
+    <div class="sub">v5 Omniscient + FoW Win-Prob · Macro Telemetry · Layer 1 Army Styles · Layer 2 Simultaneous Levers</div>
   </div>
   <div class="sub" id="headerMeta"></div>
 </header>
@@ -109,7 +113,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
   <div class="card">
     <h2>
-      <span>1. Win-Probability Trajectory &amp; Missed High-EV Levers <span style="font-weight:400;color:var(--muted);font-size:12px;">(hover or click chart to scrub)</span></span>
+      <span>1. Win-Probability Trajectory &amp; Missed High-EV Levers <span style="font-weight:400;color:var(--muted);font-size:12px;">(hover/tap any chart to scrub all charts together)</span></span>
       <div class="legend">
         <span><span class="leg-dot" style="background:#38bdf8"></span>v5 Omniscient</span>
         <span><span class="leg-dot" style="background:#93c5fd"></span>FoW Live</span>
@@ -121,24 +125,56 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
     </h2>
     <div class="chart-wrap">
-      <svg id="wpChart" class="chart" viewBox="0 0 1100 310"></svg>
+      <svg id="wpChart" class="chart" viewBox="0 0 1100 300"></svg>
     </div>
     <div class="inspector" id="snapshotInspector"></div>
   </div>
 
   <div class="card">
-    <h2>2. Layer 1 Army Style Timeline &amp; Recommended Counter-Transitions</h2>
+    <h2>
+      <span>2. Synchronized Macro Telemetry (Ours vs Opponent)</span>
+      <div class="legend">
+        <span><span class="leg-dot" style="background:#38bdf8"></span>Ours (solid)</span>
+        <span><span class="leg-dot" style="background:#f472b6"></span>Opponent (dashed)</span>
+        <span><span class="leg-dot" style="background:#f87171"></span>Turning Point</span>
+      </div>
+    </h2>
+    <div class="macro-grid">
+      <div class="macro-box">
+        <div class="macro-hdr"><span>Army Value (min + gas)</span><span class="mini-leg" id="armyValReadout"></span></div>
+        <svg id="armyChart" class="chart" viewBox="0 0 540 175"></svg>
+      </div>
+      <div class="macro-box">
+        <div class="macro-hdr"><span>Workers</span><span class="mini-leg" id="workersReadout"></span></div>
+        <svg id="workersChart" class="chart" viewBox="0 0 540 175"></svg>
+      </div>
+      <div class="macro-box">
+        <div class="macro-hdr"><span>Economy (Income / min)</span><span class="mini-leg" id="incomeReadout"></span></div>
+        <svg id="incomeChart" class="chart" viewBox="0 0 540 175"></svg>
+      </div>
+      <div class="macro-box">
+        <div class="macro-hdr">
+          <div class="filters" style="margin:0;" id="extraMetricTabs"></div>
+          <span class="mini-leg" id="extraReadout"></span>
+        </div>
+        <svg id="extraChart" class="chart" viewBox="0 0 540 175"></svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. Layer 1 Army Style Timeline &amp; Recommended Counter-Transitions</h2>
     <div id="styleTimeline"></div>
   </div>
 
   <div class="grid2">
     <div class="card">
-      <h2>3a. Top-3 Actionable Coaching Takeaways &amp; Missed Impact</h2>
+      <h2>4a. Top-3 Actionable Coaching Takeaways &amp; Missed Impact</h2>
       <div id="takeawaysBox"></div>
       <div style="margin-top:14px;" id="missedBars"></div>
     </div>
     <div class="card">
-      <h2>3b. Coaching Event Log <span style="font-weight:400;color:var(--muted);font-size:12px;">(click row to jump)</span></h2>
+      <h2>4b. Coaching Event Log <span style="font-weight:400;color:var(--muted);font-size:12px;">(click row to jump)</span></h2>
       <div class="filters" id="eventFilters"></div>
       <div class="ev-list" id="eventList"></div>
     </div>
@@ -238,10 +274,15 @@ function renderChart(rep) {
   html += `<circle cx="${sx}" cy="${yOf(cur.v5)}" r="6" fill="#fbbf24" stroke="#0f172a" stroke-width="2"/>`;
 
   svg.innerHTML = html;
+  bindScrub(svg, W, padL, padR, tl, xOf);
+}
 
-  svg.onmousemove = svg.onclick = (e) => {
+let curExtraMetric = "bases";
+
+function bindScrub(svg, W, padL, padR, tl, xOf) {
+  const scrub = (clientX) => {
     const rect = svg.getBoundingClientRect();
-    const mx = ((e.clientX - rect.left) / rect.width) * W;
+    const mx = ((clientX - rect.left) / rect.width) * W;
     let bestI = 0, bestD = 1e9;
     tl.forEach((r, idx) => {
       const d = Math.abs(xOf(r.t) - mx);
@@ -249,10 +290,91 @@ function renderChart(rep) {
     });
     if (bestI !== curSnapIdx) {
       curSnapIdx = bestI;
+      const rep = REPORTS[curGameIdx];
       renderChart(rep);
+      renderMacroCharts(rep);
       renderInspector(rep);
     }
   };
+  svg.onmousemove = svg.onclick = (e) => scrub(e.clientX);
+  svg.ontouchmove = svg.ontouchstart = (e) => { if (e.touches[0]) scrub(e.touches[0].clientX); };
+}
+
+function renderDualChart(svgId, rep, ourKey, oppKey, ourColor, opts = {}) {
+  const svg = document.getElementById(svgId);
+  if (!svg) return;
+  const tl = rep.timeline;
+  const W = 540, H = 175, padL = 46, padR = 14, padT = 12, padB = 26;
+  const tMin = tl[0].t, tMax = Math.max(tl[tl.length - 1].t, tMin + 60);
+  const xOf = t => padL + ((t - tMin) / (tMax - tMin)) * (W - padL - padR);
+
+  const vals = tl.flatMap(r => [Number(r[ourKey] || 0), Number(r[oppKey] || 0)]);
+  const rawMax = Math.max(...vals, opts.minMax || 1);
+  const yMax = opts.step ? Math.ceil(rawMax) : Math.ceil(rawMax * 1.12);
+  const yOf = v => padT + (1 - v / Math.max(yMax, 1e-6)) * (H - padT - padB);
+
+  let html = "";
+  const nTicks = opts.step ? Math.min(yMax, 6) : 4;
+  for (let k = 0; k <= nTicks; k++) {
+    const val = (yMax * k) / Math.max(nTicks, 1);
+    const y = yOf(val);
+    const lbl = val >= 1000 ? `${(val / 1000).toFixed(1)}k` : `${Math.round(val)}`;
+    html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1e293b" stroke-width="1"/>`;
+    html += `<text x="${padL - 6}" y="${y + 3.5}" fill="#94a3b8" font-size="10" text-anchor="end">${lbl}</text>`;
+  }
+  const stepMin = (tMax - tMin) > 720 ? 180 : 120;
+  for (let sec = Math.ceil(tMin / 60) * 60; sec <= tMax; sec += stepMin) {
+    const x = xOf(sec);
+    html += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${H - padB}" stroke="#1e293b" stroke-width="1"/>`;
+    html += `<text x="${x}" y="${H - 8}" fill="#94a3b8" font-size="10" text-anchor="middle">${Math.floor(sec/60)}m</text>`;
+  }
+
+  const tp = rep.turning_point;
+  const x1 = xOf(tp.t_start), x2 = xOf(tp.t_end);
+  html += `<rect x="${x1}" y="${padT}" width="${Math.max(3, x2 - x1)}" height="${H - padT - padB}" fill="rgba(248,113,113,0.16)" stroke="rgba(248,113,113,0.38)" stroke-width="1"/>`;
+
+  const ptsOpp = tl.map(r => `${xOf(r.t).toFixed(1)},${yOf(Number(r[oppKey] || 0)).toFixed(1)}`).join(" ");
+  const ptsOur = tl.map(r => `${xOf(r.t).toFixed(1)},${yOf(Number(r[ourKey] || 0)).toFixed(1)}`).join(" ");
+  html += `<polyline points="${ptsOpp}" fill="none" stroke="#f472b6" stroke-width="2" stroke-dasharray="5,3" opacity="0.85"/>`;
+  html += `<polyline points="${ptsOur}" fill="none" stroke="${ourColor}" stroke-width="2.5"/>`;
+
+  const cur = tl[curSnapIdx] || tl[0];
+  const sx = xOf(cur.t);
+  html += `<line x1="${sx}" y1="${padT}" x2="${sx}" y2="${H - padB}" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="3,3"/>`;
+  html += `<circle cx="${sx}" cy="${yOf(Number(cur[ourKey] || 0))}" r="4.5" fill="${ourColor}" stroke="#0f172a" stroke-width="1.5"/>`;
+  html += `<circle cx="${sx}" cy="${yOf(Number(cur[oppKey] || 0))}" r="4" fill="#f472b6" stroke="#0f172a" stroke-width="1.5"/>`;
+
+  svg.innerHTML = html;
+  bindScrub(svg, W, padL, padR, tl, xOf);
+}
+
+function renderMacroCharts(rep) {
+  const cur = rep.timeline[curSnapIdx] || rep.timeline[0];
+  renderDualChart("armyChart", rep, "army_val", "opp_army_val", "#38bdf8", { minMax: 500 });
+  document.getElementById("armyValReadout").textContent = `${Math.round(cur.army_val || 0)} vs ${Math.round(cur.opp_army_val || 0)}`;
+
+  renderDualChart("workersChart", rep, "workers", "opp_workers", "#34d399", { minMax: 20 });
+  document.getElementById("workersReadout").textContent = `${cur.workers || 0} vs ${cur.opp_workers || 0}`;
+
+  renderDualChart("incomeChart", rep, "income", "opp_income", "#fbbf24", { minMax: 500 });
+  document.getElementById("incomeReadout").textContent = `${Math.round(cur.income || 0)} vs ${Math.round(cur.opp_income || 0)}`;
+
+  const extraOpts = [
+    { id: "bases", label: "Bases", our: "bases", opp: "opp_bases", col: "#a78bfa", step: true, minMax: 4 },
+    { id: "bank", label: "Bank", our: "bank", opp: "opp_bank", col: "#fb923c", step: false, minMax: 500 },
+    { id: "tech", label: "Tech Val", our: "tech_val", opp: "opp_tech_val", col: "#60a5fa", step: false, minMax: 500 },
+  ];
+  document.getElementById("extraMetricTabs").innerHTML = extraOpts.map(o =>
+    `<button class="fbtn ${curExtraMetric === o.id ? 'active' : ''}" onclick="setExtraMetric('${o.id}')">${o.label}</button>`
+  ).join("");
+  const active = extraOpts.find(o => o.id === curExtraMetric) || extraOpts[0];
+  renderDualChart("extraChart", rep, active.our, active.opp, active.col, { step: active.step, minMax: active.minMax });
+  document.getElementById("extraReadout").textContent = `${Math.round(cur[active.our] || 0)} vs ${Math.round(cur[active.opp] || 0)}`;
+}
+
+function setExtraMetric(id) {
+  curExtraMetric = id;
+  renderMacroCharts(REPORTS[curGameIdx]);
 }
 
 function renderInspector(rep) {
@@ -263,9 +385,11 @@ function renderInspector(rep) {
   document.getElementById("snapshotInspector").innerHTML = `
     <div class="ins-item"><div class="k">Timestamp</div><div class="v" style="color:var(--amber);font-size:15px;">${r.time_str}</div></div>
     <div class="ins-item"><div class="k">Win Prob (v5 / FoW)</div><div class="v">${(r.v5*100).toFixed(1)}% / ${(r.v_fow*100).toFixed(1)}%</div></div>
-    <div class="ins-item"><div class="k">Workers (Ours / Opp)</div><div class="v">${r.workers} / ${r.opp_workers} (${r.bases} bases)</div></div>
+    <div class="ins-item"><div class="k">Workers / Bases</div><div class="v">${r.workers} vs ${r.opp_workers} (${r.bases}b vs ${r.opp_bases ?? '?'}b)</div></div>
+    <div class="ins-item"><div class="k">Income (Ours / Opp)</div><div class="v">${Math.round(r.income || 0)} / ${Math.round(r.opp_income || 0)}</div></div>
     <div class="ins-item"><div class="k">Army Val (Ours / Opp)</div><div class="v">${Math.round(r.army_val)} / ${Math.round(r.opp_army_val)}</div></div>
-    <div class="ins-item"><div class="k">Bank / Supply Block</div><div class="v">${Math.round(r.bank)} / ${(r.supply_block_frac*100).toFixed(0)}%</div></div>
+    <div class="ins-item"><div class="k">Tech Val (Ours / Opp)</div><div class="v">${Math.round(r.tech_val || 0)} / ${Math.round(r.opp_tech_val || 0)}</div></div>
+    <div class="ins-item"><div class="k">Bank / SQ / SB%</div><div class="v">${Math.round(r.bank)} / ${Math.round(r.sq || 0)} / ${(r.supply_block_frac*100).toFixed(0)}%</div></div>
     <div class="ins-item"><div class="k">Scout Age</div><div class="v" style="color:${r.scout_age_sec >= 90 ? 'var(--red)' : 'var(--text)'}">${r.scout_age_sec}s</div></div>
     <div class="ins-item"><div class="k">Layer 1 Style (Rec)</div><div class="v">${r.our_style} ${r.rec_style !== r.our_style ? `-> <span style="color:var(--amber)">${r.rec_style} (+${r.comp_gap_pp}pp)</span>` : '<span style="color:var(--green)">(aligned)</span>'}</div></div>
     <div class="ins-item"><div class="k">Layer 2 Recommended</div><div class="v">${recPills}</div></div>
@@ -346,11 +470,18 @@ function renderEvents(rep) {
 }
 
 function setFilter(f) { curFilter = f; renderEvents(REPORTS[curGameIdx]); }
-function jumpTo(idx) { curSnapIdx = idx; renderChart(REPORTS[curGameIdx]); renderInspector(REPORTS[curGameIdx]); }
+function jumpTo(idx) {
+  curSnapIdx = idx;
+  const rep = REPORTS[curGameIdx];
+  renderChart(rep);
+  renderMacroCharts(rep);
+  renderInspector(rep);
+}
 function jumpToTime(t) {
   const tl = REPORTS[curGameIdx].timeline;
-  const idx = tl.findIndex(r => r.t === t);
-  if (idx >= 0) jumpTo(idx);
+  let bestI = 0, bestD = 1e9;
+  tl.forEach((r, idx) => { const d = Math.abs(r.t - t); if (d < bestD) { bestD = d; bestI = idx; } });
+  jumpTo(bestI);
 }
 
 function renderAll() {
@@ -358,6 +489,7 @@ function renderAll() {
   renderTabs();
   renderKPIs(rep);
   renderChart(rep);
+  renderMacroCharts(rep);
   renderInspector(rep);
   renderStyleTimeline(rep);
   renderTakeawaysAndBars(rep);
