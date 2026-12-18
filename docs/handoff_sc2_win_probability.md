@@ -76,22 +76,31 @@ The SC2 replay analyzer and live win-probability models live in `analysis/`:
 
 ---
 
-## 4. Completed Suite & Live Bot Handoff (PRs #273 – #303+)
+## 4. Final Completed `analysis/` Stack (PRs #273 – #327+)
 
-All items below are merged to `main` (verified with `25/25` passing `pytest analysis/tests/` invariants, `max_err = 4.44e-16` antisymmetry, `20/20` fault-injection recall, `0` sign-inverted causal bullets, and online-only replay pools):
+All items below are merged to `main` (verified with `36+` passing `pytest analysis/tests/` invariants, bit-exact `0.0 ULP` player-swap antisymmetry via `_log_ratio`, `20/20` fault-injection recall, `0` sign-inverted causal bullets, and online-only replay pools):
 
-| Component | File(s) | Verified Quality (5-Fold `GroupKFold` OOF) |
+| Component | File(s) | Verified Quality (`1,403` Online Replays, 5-Fold `GroupKFold`) |
 |---|---|---|
-| **Omniscient `v5` (+ Comp Counters)** | `analysis/win_prob_model.py`, `win_prob_weights.json`, `win_prob_gbdt.joblib` | Retrained on `1,222` online replays with 5 exact-antisymmetric composition hard-counters: `pre-75%` **Human Pro `0.860`** (`+3.2 pp`), **AI Arena `0.999`**, **`TvZ 0.948`** (`+3.3 pp`); `predict_win_prob_batch()` (~100x faster) |
-| **Action-Aware `v5`** | `analysis/win_prob_actions_gbdt.joblib` (`--with-actions`) | `0.922` GBDT AUC on action-bearing games (`load_level=4`) |
-| **Live FoW `fow_v3` & `fow_scout_v1`** | `analysis/fow_win_prob.py`, `fow_win_prob_gbdt.joblib`, `fow_scout_win_prob_gbdt.joblib` | Zero-scouting `fow_v3`: `0.888` AI Arena AUC (`0.0082` ECE). With optional 60s-lagged `scout_intel` (`fow_scout_v1`, `1,403` replays): **`0.9018` AI Arena AUC (`99.6%` of oracle)**, **`+3.05 pp` late game**, **`0.0030` ECE** (`<1 ms`) |
-| **Live FoW Macro Policy `v2`** | `analysis/fow_macro_policy.py`, `fow_macro_q.joblib` (`220 KB`) | `120s` horizon + live power-spike timing features; DR-OPE `q_gated` **`+1.19 ± 0.26 pp` (`z=4.56`)** overall, **`+1.22 pp` (`z=3.56`)** AI Arena; `q_macro_only` **`+0.86 pp` (`z=3.43`)** |
-| **Doubly Robust Macro $Q(s, a)$** | `analysis/macro_decision_eval.py`, `analysis/horizon_ablation.py` | 9-matchup DR tables + overlap-free binary DR ATEs + 5-horizon (`60s–terminal`) & power-spike timing ablation (`ATTACK` jumps `+1.63 → +4.51 pp` on fresh splash/Medivac spike) |
-| **Dense RL Shaping API** | `analysis/shaping.py`, `analysis/tests/test_shaping.py` | Frozen Ng–Harada–Russell potential-based shaping (`win_prob` & `logit` modes), exact telescoping & P1↔P2 zero-sum |
-| **Error & Calibration Audit** | `analysis/error_audit.py` | Per-matchup AUC (`PvP 0.881` → `TvZ 0.830`); `69.9%` of confident misses (`|y-p|>0.70`) are real future throws/base-races, only `7.4%` final-minute upsets |
-| **Repo Guardrails & Skills** | `AGENTS.md`, `.agents/skills/sc2-replay-analysis/SKILL.md`, `.agents/skills/aiarena-release/SKILL.md` | Machine-portable skills & mandatory anti-regression / analyzer invariants |
+| **Omniscient `v5` (+ Comp Counters, Cloak & Static Def)** | `analysis/replay_features.py`, `win_prob_model.py`, `win_prob_weights.json`, `win_prob_gbdt.joblib` | `0.9041` AI Arena AUC, `0.858–0.860` Human Pro `pre-75%`, bit-exact `0.0 ULP` player-swap antisymmetry, `predict_win_prob_batch()` (~100x faster) |
+| **Live FoW `fow_v3` & `fow_scout`** | `analysis/fow_win_prob.py`, `fow_win_prob_gbdt.joblib`, `fow_scout_win_prob_gbdt.joblib` | Zero-scouting: `0.8853` AI Arena AUC (`0.0070` ECE). With 60s-lagged `scout_intel`: **`0.9032` AI Arena AUC (`99.9%` of oracle)**, `0.0055` overall ECE (`<1 ms`) |
+| **Layer 1: Army Style Director v2** | `analysis/army_style_eval.py`, `army_style_director.joblib` | 4 race-specific army styles/race + Empirical-Bayes shrinkage (`k=600`) + `1.5 pp` transition hysteresis (`-15 to -21 pp` less flip-flopping); DR-OPE Protoss `+1.65 pp (z=3.45)`, Terran `+2.60 pp (z=7.52)`, Zerg `+0.57 pp` |
+| **Layer 2: Simultaneous Macro/Tempo Levers v2** | `analysis/multilabel_macro.py`, `multilabel_macro_director.joblib` | 5 simultaneous binary levers (`EXPAND`, `UPGRADE` 180s, `SCOUT` w/ `scout_age_sec>=45s` gate, `HARASS`, `FULL_ATTACK` > `HARASS`); DR-ATE `HARASS +2.71 pp`, `FULL_ATTACK +2.65 pp`, `EXPAND +1.65 pp`, `SCOUT +0.45 pp` AA |
+| **Unified Game Coach + HTML Viewer + Batch CLI** | `analysis/game_coach.py`, `coach_viewer.py`, `batch_coach.py` | Combines `v5` turning points, fight-by-fight combat breakdown, Layer 1 style transitions, Layer 2 missed levers, synchronized 5-chart interactive HTML viewer, and 1-command AI Arena batch audit |
+| **Dense RL Shaping & Error Audit** | `analysis/shaping.py`, `analysis/error_audit.py` | Frozen Ng–Harada–Russell potential shaping (`win_prob`/`logit`), exact telescoping & zero-sum; `69.9%` of confident misses are genuine future throws/base-races |
+| **Repo Guardrails & Skills** | `AGENTS.md`, `.agents/skills/sc2-replay-analysis/SKILL.md`, `docs/fow_bot_integration.md` | Machine-portable skills & mandatory anti-regression / analyzer invariants |
 
-### Ready-to-Execute Next Steps (in Separate Bot-Dev Conversations)
-1. **PhoenixBot (`phoenix/`):** Follow [`docs/phoenix_throw_forensics.md`](phoenix_throw_forensics.md) to implement & A/B-gate the 3 isolated throw fixes (tech-sprawl/HT gating, `Charge`-first / `DESIRED_UPGRADES` fix, 3+ base front Shield Batteries).
-2. **Live Bot & RL Integration (`phoenix/`, `archon/`, `overmind/`):** Follow [`docs/fow_bot_integration.md`](fow_bot_integration.md) to wire `predict_fow_win_prob`, `recommend_macro_action` (`q_gated` / `q_macro_only`), and `compute_replay_shaping` into live A/B-gated experiments.
-3. **Replay dataset on fresh machines:** Raw `.SC2Replay` files are gitignored; re-fetch AI Arena replays via `harness/ladder_replays.py` (or `analysis/aa_download.py`) and Human Pro replays via `analysis/spawningtool_download.py`.
+---
+
+## 5. Fresh Ladder Coaching Findings & Copy-Paste Bot-Dev Prompts
+
+From our latest `batch_coach.py` audit across live AI Arena ranked games:
+- **PhoenixBot (`bot-id 772` / `lishimin`):** `7W–11L (38.9% WR)`, `4` throws (`peak 70–96%`). Top leaks: stuck on `GATEWAY_CORE` vs Terran `BIO_MEDIVAC` / `AIR_HARASS_BC` (`5/6` PvT losses), `66` missed `HARASS` + `42` missed `FULL_ATTACK` windows, floating `5k–10k` bank in late game (`#5208588`), and `10/11` losses with `>=90s` stale intel.
+- **ArchonBot (`bot-id 1529`):** `8W–11L (42.1% WR)`, **`9/11` losses were throws (`peak 68–79%`)**. Top leaks: **`19` unforced greed-expands while behind/under attack**, early `30–46%` supply block delaying the `7:00` defense hold (`#5207258`: lost 19 workers at `7:00→9:00`), and `74` missed `HARASS` windows.
+
+### Ready-to-Paste Prompt — New `phoenix/` Conversation
+> *"Read `AGENTS.md`, `.agents/skills/sc2-replay-analysis/SKILL.md`, `docs/fow_bot_integration.md`, and `docs/phoenix_throw_forensics.md`. Run `python analysis/batch_coach.py --bot-id 772 --bot-name PhoenixBot --limit 30 --out-html /tmp/phoenix_coach.html` to inspect the latest ladder losses, then propose and implement one isolated macro/comp-transition PR (fixing late-game `GATEWAY_CORE` freeze vs Terran `BIO`/`AIR_HARASS_BC` + `5k+` bank dumping, or wiring `v_fow` + Layer 2 `HARASS`/`FULL_ATTACK` in shadow mode). A/B-gate with `scripts/ab_gate.py` against the last proven SHA in `phoenix/results/uploads.jsonl` before uploading."*
+
+### Ready-to-Paste Prompt — New `archon/` Conversation
+> *"Read `AGENTS.md`, `.agents/skills/sc2-replay-analysis/SKILL.md`, and `docs/fow_bot_integration.md`. Run `python analysis/batch_coach.py --bot-id 1529 --bot-name ArchonBot --limit 30 --out-html /tmp/archon_coach.html` to inspect the latest throws (9/11 losses peaked at 68–79% then collapsed). Fix the top two systemic leaks in isolated PRs: (1) block greed-expanding when behind/under attack (`v_fow < 0.35` or home threat active), and (2) fix the 3:00–4:30 supply-block delay before the 7:00 PvT defense hold. Verify with `pytest archon/tests/` and `scripts/ab_gate.py` without touching `phoenix/`."*
+

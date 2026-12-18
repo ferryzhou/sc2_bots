@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,115 @@ import win_prob_model as wpm
 def _fmt_time(sec: float) -> str:
     s = int(round(sec))
     return f"{s // 60}:{s % 60:02d}"
+
+
+def extract_engagements(
+    ev: dict[str, Any],
+    target_pid: int,
+    *,
+    min_total_res: float = 350.0,
+    gap_sec: int = 12,
+    max_engagements: int = 12,
+) -> list[dict[str, Any]]:
+    """Cluster death_events into discrete combat engagements with zone, trade ratio, and unit losses."""
+    deaths = sorted(ev.get("death_events", []), key=lambda x: x[0])
+    if not deaths:
+        return []
+
+    opp_pid = 3 - target_pid
+    m_own = ev.get("main_loc", {}).get(target_pid)
+    m_opp = ev.get("main_loc", {}).get(opp_pid)
+    spawn_dist = (
+        math.hypot(m_opp[0] - m_own[0], m_opp[1] - m_own[1])
+        if (m_own and m_opp)
+        else 1.0
+    )
+    spawn_dist = max(spawn_dist, 1.0)
+
+    clusters: list[list[tuple[Any, ...]]] = []
+    cur: list[tuple[Any, ...]] = []
+    for d in deaths:
+        sec, d_pid = d[0], d[1]
+        if d_pid not in (1, 2):
+            continue
+        if not cur or (sec - cur[-1][0]) <= gap_sec:
+            cur.append(d)
+        else:
+            clusters.append(cur)
+            cur = [d]
+    if cur:
+        clusters.append(cur)
+
+    engagements: list[dict[str, Any]] = []
+    for cl in clusters:
+        our_lost = 0.0
+        opp_lost = 0.0
+        our_w = 0
+        opp_w = 0
+        our_units: Counter[str] = Counter()
+        opp_units: Counter[str] = Counter()
+        rel_positions: list[float] = []
+
+        for sec, d_pid, uname, dx, dy in cl:
+            cost = float(rf.val(uname))
+            if cost <= 0.0:
+                cost = 50.0 if uname in rf.WORKERS else 0.0
+            if d_pid == target_pid:
+                our_lost += cost
+                our_units[uname] += 1
+                if uname in rf.WORKERS:
+                    our_w += 1
+            elif d_pid == opp_pid:
+                opp_lost += cost
+                opp_units[uname] += 1
+                if uname in rf.WORKERS:
+                    opp_w += 1
+            if m_own and m_opp and dx is not None and dy is not None:
+                d_own = math.hypot(dx - m_own[0], dy - m_own[1])
+                d_opp = math.hypot(dx - m_opp[0], dy - m_opp[1])
+                rel_positions.append(d_own / max(d_own + d_opp, 1.0))
+
+        total_res = our_lost + opp_lost
+        if total_res < min_total_res:
+            continue
+
+        avg_pos = float(np.mean(rel_positions)) if rel_positions else 0.5
+        zone = "HOME" if avg_pos < 0.36 else ("ENEMY" if avg_pos > 0.64 else "MID")
+        net_trade = opp_lost - our_lost
+        ratio = opp_lost / max(our_lost, 1.0)
+        if net_trade <= -600.0 or our_w >= 8:
+            verdict = "DISASTER"
+        elif ratio < 0.75 and net_trade <= -200.0:
+            verdict = "BAD_TRADE"
+        elif ratio >= 1.35 and net_trade >= 200.0:
+            verdict = "WON_FIGHT"
+        else:
+            verdict = "EVEN"
+
+        t_s, t_e = int(cl[0][0]), int(cl[-1][0])
+        engagements.append(
+            {
+                "t_start": t_s,
+                "t_end": t_e,
+                "window_str": f"{_fmt_time(t_s)}-{_fmt_time(t_e)}" if t_e > t_s else _fmt_time(t_s),
+                "zone": zone,
+                "our_lost": round(our_lost, 0),
+                "opp_lost": round(opp_lost, 0),
+                "net_trade": round(net_trade, 0),
+                "trade_ratio": round(min(ratio, 9.99), 2),
+                "our_workers_lost": our_w,
+                "opp_workers_lost": opp_w,
+                "our_top_losses": [f"{cnt} {u}" for u, cnt in our_units.most_common(3)],
+                "opp_top_losses": [f"{cnt} {u}" for u, cnt in opp_units.most_common(3)],
+                "verdict": verdict,
+            }
+        )
+
+    # Keep the largest/most impactful engagements, ordered chronologically
+    if len(engagements) > max_engagements:
+        engagements = sorted(engagements, key=lambda e: -(e["our_lost"] + e["opp_lost"]))[:max_engagements]
+        engagements.sort(key=lambda e: e["t_start"])
+    return engagements
 
 
 def _resolve_target_pid(
@@ -350,6 +460,24 @@ def coach_replay(
             }
         )
 
+    # Candidate: Worst Combat Disaster
+    engagements = extract_engagements(ev, target_pid)
+    disasters = [e for e in engagements if e["verdict"] == "DISASTER"]
+    if disasters:
+        worst_f = min(disasters, key=lambda e: e["net_trade"])
+        lost_txt = ", ".join(worst_f["our_top_losses"])
+        takeaways.append(
+            {
+                "priority_score": round(min(90.0, abs(worst_f["net_trade"]) / 35.0 + worst_f["our_workers_lost"] * 2.5), 1),
+                "category": "COMBAT_DISASTER",
+                "headline": (
+                    f"Worst fight at {worst_f['window_str']} ({worst_f['zone']}): "
+                    f"lost {int(worst_f['our_lost'])} vs killed {int(worst_f['opp_lost'])} "
+                    f"({worst_f['trade_ratio']:.2f}x; lost {lost_txt})."
+                ),
+            }
+        )
+
     takeaways.sort(key=lambda x: -x["priority_score"])
     top3 = takeaways[:3]
 
@@ -378,9 +506,12 @@ def coach_replay(
             "n_missed_levers": len(missed_levers),
             "n_unforced_errors": len(unforced_errors),
             "n_stale_intel_windows": len(stale_intel_times),
+            "n_engagements": len(engagements),
+            "n_disaster_fights": len(disasters),
         },
         "turning_point": turning_point,
         "top_takeaways": top3,
+        "engagements": engagements,
         "comp_mismatches": comp_mismatches,
         "missed_lever_summary": missed_summary,
         "missed_levers": missed_levers[:15],

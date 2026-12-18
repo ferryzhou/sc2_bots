@@ -56,6 +56,54 @@ def test_game_coach_on_cached_replay(tmp_path: Path) -> None:
     assert "__REPORTS_JSON__" not in html_txt
     assert report["replay"] in html_txt
     assert "SC2 Unified Post-Game Coach" in html_txt
-    for svg_id in ("armyChart", "workersChart", "incomeChart", "extraChart"):
+    for svg_id in ("armyChart", "workersChart", "incomeChart", "extraChart", "combatGrid"):
         assert svg_id in html_txt
+    assert "engagements" in report
+
+
+def test_extract_engagements_and_batch_aggregation() -> None:
+    from analysis.batch_coach import aggregate_systemic_leaks, format_systemic_report
+    from analysis.game_coach import extract_engagements
+
+    ev = {
+        "main_loc": {1: (20.0, 20.0), 2: (140.0, 140.0)},
+        "death_events": [
+            # Disaster fight at HOME (420-430s): P1 loses 4 Stalkers (700) + 10 Probes (500) = 1200, kills 2 Marines (100)
+            (420, 1, "Stalker", 28.0, 28.0),
+            (421, 1, "Stalker", 28.0, 29.0),
+            (422, 1, "Stalker", 29.0, 28.0),
+            (423, 1, "Stalker", 30.0, 28.0),
+            *[(424 + (i % 5), 1, "Probe", 22.0, 22.0) for i in range(10)],
+            (425, 2, "Marine", 30.0, 30.0),
+            (426, 2, "Marine", 30.0, 31.0),
+        ],
+    }
+    fights = extract_engagements(ev, target_pid=1)
+    assert len(fights) == 1
+    f = fights[0]
+    assert f["zone"] == "HOME"
+    assert f["verdict"] == "DISASTER"
+    assert f["our_workers_lost"] == 10
+    assert f["our_lost"] == 1200.0
+    assert f["opp_lost"] == 100.0
+
+    fake_rep = {
+        "replay": "test.SC2Replay",
+        "matchup": "PvT",
+        "duration_str": "10:00",
+        "summary": {"was_throw": True, "peak_v5": 0.78, "n_stale_intel_windows": 2},
+        "turning_point": {"window_str": "7:00 -> 9:00", "delta_v5_pp": -55.0, "bank_at_end": 800.0},
+        "missed_lever_summary": {"HARASS": {"count": 3, "total_lift_pp": 12.0}},
+        "comp_mismatches": [{"our_style": "GATEWAY_CORE", "opp_style": "BIO_MEDIVAC", "recommended_style": "TEMPLAR_STORM", "expected_gain_pp": 3.5}],
+        "unforced_errors": [{"lever": "EXPAND"}],
+        "engagements": fights,
+        "top_takeaways": [{"headline": "Worst fight at 7:00-7:08 (HOME)."}],
+    }
+    agg = aggregate_systemic_leaks("TestBot", [fake_rep])
+    assert agg["throws_detected"] == 1
+    assert agg["disaster_fights_by_zone"]["HOME"] == 1
+    assert agg["unforced_errors_by_lever"]["EXPAND"] == 1
+    txt = format_systemic_report(agg)
+    assert "Systemic Leak Audit: TestBot" in txt
+
 
