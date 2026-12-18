@@ -525,3 +525,87 @@ def test_roach_warren_reserved_on_two_ready_bases() -> None:
     with _patch_sc2_ids():
         asyncio.run(ZergMacroExecutor().execute(bot, dec))
     assert ("build", _MockUnitTypeId.ROACHWARREN) in bot.actions
+
+
+def test_hatchery_reservation_2nd_and_3rd_hatch_guards() -> None:
+    """_compute_reservation must reserve 300m for 2nd Hatch at 16+ supply and for 3rd+ Hatch
+    ONLY when 2 bases are ready, workers >= 24, target_bases >= 3, and posture != DEFEND."""
+    ex = ZergMacroExecutor()
+    umix = (0.8, 0.2, 0.0, 0.0)
+
+    # 2nd Hatch reserved at 16+ supply on 1 base
+    bot_1b = _FakeBot(
+        time=60.0,
+        minerals=200,
+        vespene=0,
+        supply_used=16,
+        supply_cap=22,
+        worker_count=16,
+        structure_types=[_MockUnitTypeId.HATCHERY, _MockUnitTypeId.SPAWNINGPOOL],
+    )
+    assert ex._compute_reservation(
+        bot_1b, Posture.MACRO_EXPAND, TechTarget.ECONOMY_QUEEN, umix, _MockUnitTypeId, target_bases=2
+    ) == (300, 0)
+
+    # 3rd Hatch reserved when 2 bases ready, workers >= 24, target_bases >= 3, posture != DEFEND
+    bot_3rd_ok = _FakeBot(
+        time=160.0,
+        minerals=200,
+        vespene=0,
+        supply_used=30,
+        supply_cap=44,
+        worker_count=24,
+        structure_types=[_MockUnitTypeId.HATCHERY, _MockUnitTypeId.HATCHERY, _MockUnitTypeId.SPAWNINGPOOL],
+    )
+    assert ex._compute_reservation(
+        bot_3rd_ok, Posture.MACRO_EXPAND, TechTarget.ECONOMY_QUEEN, umix, _MockUnitTypeId, target_bases=3
+    ) == (300, 0)
+
+    # Guard 1: workers < 24 -> must NOT reserve 300m (avoids freezing early 2-base Drones)
+    bot_low_workers = _FakeBot(
+        time=160.0,
+        minerals=200,
+        vespene=0,
+        supply_used=28,
+        supply_cap=44,
+        worker_count=23,
+        structure_types=[_MockUnitTypeId.HATCHERY, _MockUnitTypeId.HATCHERY, _MockUnitTypeId.SPAWNINGPOOL],
+    )
+    assert ex._compute_reservation(
+        bot_low_workers, Posture.MACRO_EXPAND, TechTarget.ECONOMY_QUEEN, umix, _MockUnitTypeId, target_bases=3
+    ) == (0, 0)
+
+    # Guard 2: posture == DEFEND -> must NOT reserve 300m
+    assert ex._compute_reservation(
+        bot_3rd_ok, Posture.DEFEND, TechTarget.ECONOMY_QUEEN, umix, _MockUnitTypeId, target_bases=3
+    ) == (0, 0)
+
+
+def test_train_queens_runs_before_spend_larva_and_not_starved() -> None:
+    """With 150m, 0 Queens, Pool ready, and 4 larva, _train_queens must run before _spend_larva
+    and must not be blocked by Hatchery reserved_minerals when total_queens < townhalls."""
+    bot = _FakeBot(
+        time=160.0,
+        minerals=150,
+        vespene=0,
+        supply_used=30,
+        supply_cap=44,
+        larva_count=4,
+        worker_count=26,
+        structure_types=[_MockUnitTypeId.HATCHERY, _MockUnitTypeId.HATCHERY, _MockUnitTypeId.SPAWNINGPOOL],
+        army_types=[],
+    )
+    dec = MacroDecision(
+        posture=Posture.MACRO_EXPAND,
+        tech_target=TechTarget.ECONOMY_QUEEN,
+        drone_ratio=0.95,
+        target_bases=3,
+        target_gas=0,
+        unit_mix=(0.90, 0.10, 0.0, 0.0),
+    )
+    with _patch_sc2_ids():
+        asyncio.run(ZergMacroExecutor().execute(bot, dec))
+    trained = [u for kind, u in bot.actions if kind == "train"]
+    assert trained and trained[0] == _MockUnitTypeId.QUEEN
+    assert _MockUnitTypeId.DRONE not in trained
+
