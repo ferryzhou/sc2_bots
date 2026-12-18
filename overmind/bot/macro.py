@@ -51,9 +51,12 @@ class ZergMacroExecutor:
         await self._manage_workers(bot, iteration)
         self._inject_and_creep(bot, AbilityId, BuffId, UnitTypeId)
         self._ensure_overlords(bot, UnitTypeId)
-        # 2. Model-directed strategy execution (Overlords -> Bases -> Larva[reserved] -> Queens -> Tech)
+        # 2. Model-directed strategy execution (Overlords -> Bases -> Queens -> Larva[reserved] -> Tech)
         await self._ensure_base_infrastructure(bot, posture, target_bases, target_gas, UnitTypeId)
         res_m, res_g = self._compute_reservation(bot, posture, tech_target, unit_mix, UnitTypeId, target_bases=target_bases)
+        self._train_queens(
+            bot, posture, UnitTypeId, reserved_minerals=res_m, reserved_vespene=res_g
+        )
         self._spend_larva(
             bot,
             posture,
@@ -64,7 +67,6 @@ class ZergMacroExecutor:
             reserved_vespene=res_g,
         )
         await self._execute_tech_and_upgrades(bot, posture, tech_target, unit_mix, UnitTypeId)
-        self._train_queens(bot, posture, UnitTypeId)
         self._morph_ravagers_and_banes(bot, AbilityId, UnitTypeId)
 
     async def _manage_workers(self, bot: Any, iteration: int) -> None:
@@ -426,12 +428,28 @@ class ZergMacroExecutor:
                     evo.first.research(upg)
                     break
 
-    def _train_queens(self, bot: Any, posture: Posture, UnitTypeId: Any) -> None:
+    def _train_queens(
+        self,
+        bot: Any,
+        posture: Posture,
+        UnitTypeId: Any,
+        reserved_minerals: int = 0,
+        reserved_vespene: int = 0,
+    ) -> None:
         if not bot.structures(UnitTypeId.SPAWNINGPOOL).ready.exists:
             return
         target_queens = min(8, bot.townhalls.amount + (2 if posture == Posture.DEFEND else 1))
         total_queens = bot.units(UnitTypeId.QUEEN).amount + bot.already_pending(UnitTypeId.QUEEN)
         if total_queens >= target_queens:
+            return
+        if (
+            0 < reserved_minerals < 300
+            and bot.minerals >= reserved_minerals
+            and bot.vespene >= reserved_vespene
+            and (int(bot.minerals) - int(reserved_minerals)) < 150
+        ):
+            return
+        if total_queens >= bot.townhalls.amount and (int(bot.minerals) - int(reserved_minerals)) < 150:
             return
         for th in bot.townhalls.ready.idle:
             if bot.can_afford(UnitTypeId.QUEEN):
@@ -452,7 +470,27 @@ class ZergMacroExecutor:
         if self._overlord_needed(bot, UnitTypeId) and bot.larva.exists:
             return (100, 0)
 
-        if posture == Posture.DEFEND or tech_target == TechTarget.ECONOMY_QUEEN:
+        if posture == Posture.DEFEND:
+            return (0, 0)
+
+        # 2. Hatchery reservation (2nd Hatch at 16+ supply; 3rd+ Hatch once 2 bases ready & 24+ workers)
+        desired_bases = max(1, min(6, int(target_bases)))
+        total_hatches = bot.townhalls.ready.amount + bot.already_pending(UnitTypeId.HATCHERY)
+        if (
+            bot.supply_used >= 16
+            and total_hatches < min(2, desired_bases)
+            and (float(bot.time) - self._last_expand_time) >= 12.0
+        ):
+            return (300, 0)
+        if (
+            bot.townhalls.ready.amount >= 2
+            and bot.workers.amount >= 24
+            and total_hatches < desired_bases
+            and (float(bot.time) - self._last_expand_time) >= 15.0
+        ):
+            return (300, 0)
+
+        if tech_target == TechTarget.ECONOMY_QUEEN:
             return (0, 0)
 
         ling_f, roach_f, hydra_f, air_f = unit_mix
