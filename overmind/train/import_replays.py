@@ -50,6 +50,8 @@ TOWNHALLS = {
     "NEXUS",
 }
 WORKERS = {"DRONE", "SCV", "PROBE"}
+FAST_HARASS_UNITS = {"ZERGLING", "MUTALISK", "BANELING"}
+REMOTE_KILL_DIST = 35.0
 NON_ARMY = WORKERS | {
     "OVERLORD",
     "OVERSEER",
@@ -254,6 +256,39 @@ def _infer_factorized_decision(
     return posture, tech
 
 
+def _detect_harass_window(
+    posture: Posture,
+    snap: MacroSnapshot,
+    enemy_worker_kills_remote: int,
+    had_remote_fast_kills: bool = False,
+    had_remote_core_kills: bool = False,
+    had_remote_combat_kills: bool = False,
+) -> bool:
+    """Detect a clean harass window without altering 3-class Posture labels.
+
+    Returns True when not in DEFEND and either:
+      1. At least one enemy worker (SCV/Probe/Drone) was killed remotely
+         (dist(pos, own_home) > REMOTE_KILL_DIST), OR
+      2. A small fast-unit raid (Zergling/Mutalisk/Baneling) scored remote
+         combat kills while own_army_value < 2200 or the main non-raid army
+         is not committed to the remote engagement.
+    """
+    if posture == Posture.DEFEND:
+        return False
+    if enemy_worker_kills_remote >= 1:
+        return True
+    if had_remote_fast_kills:
+        if snap.own_army_value < 2200.0:
+            return True
+        fast_share = snap.own_ling_ratio + snap.own_air_ratio
+        if not had_remote_core_kills and fast_share < 0.55:
+            return True
+    elif had_remote_combat_kills and snap.own_army_value < 2200.0:
+        if (snap.own_ling_ratio + snap.own_air_ratio) >= 0.45:
+            return True
+    return False
+
+
 def _extract_players(replay: Any) -> list[dict]:
     """Extract [{pid, name, race, won}] from replay.details (works on AI Arena load_level=3)."""
     details = replay.raw_data.get("replay.details", {})
@@ -312,6 +347,9 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
     per_pid_births: dict[int, list[dict[str, int]]] = {1: [], 2: []}
     per_pid_inits: dict[int, list[dict[str, int]]] = {1: [], 2: []}
     per_pid_remote_kills: dict[int, list[bool]] = {1: [], 2: []}
+    per_pid_remote_worker_kills: dict[int, list[int]] = {1: [], 2: []}
+    per_pid_remote_fast_kills: dict[int, list[bool]] = {1: [], 2: []}
+    per_pid_remote_core_kills: dict[int, list[bool]] = {1: [], 2: []}
     per_pid_total_bases: dict[int, list[int]] = {1: [], 2: []}
     per_pid_extractors: dict[int, list[int]] = {1: [], 2: []}
 
@@ -319,6 +357,9 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
         births: dict[int, dict[str, int]] = {1: {}, 2: {}}
         inits: dict[int, dict[str, int]] = {1: {}, 2: {}}
         remote_kills: dict[int, bool] = {1: False, 2: False}
+        remote_worker_kills: dict[int, int] = {1: 0, 2: 0}
+        remote_fast_kills: dict[int, bool] = {1: False, 2: False}
+        remote_core_kills: dict[int, bool] = {1: False, 2: False}
 
         while ev_idx < num_ev and getattr(events[ev_idx], "second", 0) <= t:
             ev = events[ev_idx]
@@ -362,12 +403,29 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                             inits[pid][new_name] = inits[pid].get(new_name, 0) + 1
             elif ename == "UnitDiedEvent":
                 pos = (float(getattr(ev, "x", 0)), float(getattr(ev, "y", 0)))
+                killer_pid = getattr(ev, "killing_player_id", None)
+                if killer_pid is None:
+                    killer_pid = getattr(ev, "killer_pid", None)
+                ku = getattr(ev, "killing_unit", None)
+                ku_name = str(getattr(ku, "name", "")).upper() if ku is not None else ""
+                ku_id = getattr(ev, "killing_unit_id", None)
                 for pid in (1, 2):
                     if ev.unit_id in alive[pid]:
                         uname, _, _ = alive[pid].pop(ev.unit_id)
                         other = 2 if pid == 1 else 1
-                        if uname not in NON_ARMY and _dist(pos, home_pos[other]) > 35.0:
-                            remote_kills[other] = True
+                        if _dist(pos, home_pos[other]) > REMOTE_KILL_DIST:
+                            if uname in WORKERS:
+                                if killer_pid == other:
+                                    remote_worker_kills[other] += 1
+                            elif uname not in NON_ARMY:
+                                remote_kills[other] = True
+                                resolved_ku = ku_name
+                                if not resolved_ku and ku_id in alive[other]:
+                                    resolved_ku = alive[other][ku_id][0]
+                                if resolved_ku in FAST_HARASS_UNITS:
+                                    remote_fast_kills[other] = True
+                                elif resolved_ku:
+                                    remote_core_kills[other] = True
             elif ename == "UpgradeCompleteEvent" and ev.pid in (1, 2):
                 if not str(getattr(ev, "upgrade_type_name", "")).startswith("Spray"):
                     upgrades[ev.pid] += 1
@@ -470,6 +528,9 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
             per_pid_births[pid].append(births[pid])
             per_pid_inits[pid].append(inits[pid])
             per_pid_remote_kills[pid].append(remote_kills[pid])
+            per_pid_remote_worker_kills[pid].append(remote_worker_kills[pid])
+            per_pid_remote_fast_kills[pid].append(remote_fast_kills[pid])
+            per_pid_remote_core_kills[pid].append(remote_core_kills[pid])
             per_pid_total_bases[pid].append(total_bases_all)
             per_pid_extractors[pid].append(total_ext_all)
 
@@ -566,6 +627,15 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                 False,
                 fallback_tech=step_fallback,
             )
+            enemy_wk_remote = per_pid_remote_worker_kills[pid][i + 1]
+            harass_window = _detect_harass_window(
+                posture=posture,
+                snap=curr,
+                enemy_worker_kills_remote=enemy_wk_remote,
+                had_remote_fast_kills=per_pid_remote_fast_kills[pid][i + 1],
+                had_remote_core_kills=per_pid_remote_core_kills[pid][i + 1],
+                had_remote_combat_kills=per_pid_remote_kills[pid][i + 1],
+            )
             last_tech = tech
             joint_a = factorized_to_joint(int(posture), int(tech))
             # Smooth observed drone ratio over the next 40s (4 buckets) to eliminate
@@ -639,6 +709,8 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                     "s_next": nxt.to_vector().astype(float).tolist(),
                     "done": False,
                     "v_est": round(v5_probs[i], 4) if v5_probs is not None else 0.0,
+                    "harass_window": bool(harass_window),
+                    "enemy_worker_kills_remote": int(enemy_wk_remote),
                 }
             )
         # Terminal transition
@@ -677,6 +749,8 @@ def convert_replay(replay_path: Path, sc2reader_mod: Any, step_sec: float = 10.0
                 "s_next": last_vec,
                 "done": True,
                 "v_est": round(v5_probs[-1], 4) if v5_probs is not None else 0.0,
+                "harass_window": False,
+                "enemy_worker_kills_remote": 0,
             }
         )
 
