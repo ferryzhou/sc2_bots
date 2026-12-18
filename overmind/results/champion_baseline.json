@@ -1,13 +1,13 @@
 {
-  "since": "2026-12-17T22:05:30",
+  "since": "2026-12-18T02:30:25",
   "games": 16,
-  "wins": 4,
-  "losses": 12,
+  "wins": 5,
+  "losses": 11,
   "errors": 0,
-  "mle_elo": 1369.1,
-  "mean_pre75_win_prob": 0.2063,
-  "mean_gas_float": 124.6,
-  "never_built_tech_count": 2,
+  "mle_elo": 1432.4,
+  "mean_pre75_win_prob": 0.3051,
+  "mean_gas_float": 108.4,
+  "never_built_tech_count": 3,
   "per_opponent": {
     "CompetitiveBotTest": {
       "W": 2,
@@ -30,8 +30,8 @@
       "E": 0
     },
     "Krillin": {
-      "W": 0,
-      "L": 2,
+      "W": 1,
+      "L": 1,
       "E": 0
     },
     "Clicadinha": {
@@ -63,25 +63,24 @@
     "Stockfish@LeyLinesAIE_v3": "L",
     "Thssprtssbt_fan@LeyLinesAIE_v3": "L",
     "mini-puck@LeyLinesAIE_v3": "L",
-    "Krillin@LeyLinesAIE_v3": "L",
+    "Krillin@LeyLinesAIE_v3": "W",
     "Clicadinha@LeyLinesAIE_v3": "L",
     "Chance@LeyLinesAIE_v3": "W",
     "who@LeyLinesAIE_v3": "L"
   },
   "coach_notes": [
-    "Stockfish@PersephoneAIE_v4: [MISSED_HARASS] Missed 6 high-EV HARASS window(s) (strongest at 4:00, +12.6 pp).",
-    "Thssprtssbt_fan@PersephoneAIE_v4: [MISSED_UPGRADE] Missed 13 high-EV UPGRADE window(s) (strongest at 12:00, +6.0 pp).",
-    "mini-puck@PersephoneAIE_v4: [MISSED_HARASS] Missed 8 high-EV HARASS window(s) (strongest at 5:30, +10.8 pp).",
-    "Krillin@PersephoneAIE_v4: [TURNING_POINT] Game-deciding swing at 3:30 -> 5:30: win prob fell 49% -> 2% (-47.3 pp).",
-    "Clicadinha@PersephoneAIE_v4: [MISSED_HARASS] Missed 7 high-EV HARASS window(s) (strongest at 6:00, +7.2 pp).",
-    "who@PersephoneAIE_v4: [TURNING_POINT] Game-deciding swing at 3:30 -> 5:30: win prob fell 39% -> 1% (-37.6 pp) (lost 16 workers).",
-    "Stockfish@LeyLinesAIE_v3: [MISSED_HARASS] Missed 8 high-EV HARASS window(s) (strongest at 4:30, +12.5 pp).",
-    "Thssprtssbt_fan@LeyLinesAIE_v3: [MISSED_HARASS] Missed 6 high-EV HARASS window(s) (strongest at 5:00, +11.9 pp).",
-    "mini-puck@LeyLinesAIE_v3: [MISSED_HARASS] Missed 8 high-EV HARASS window(s) (strongest at 4:30, +13.0 pp).",
-    "Krillin@LeyLinesAIE_v3: [TURNING_POINT] Game-deciding swing at 5:00 -> 7:00: win prob fell 66% -> 1% (-65.1 pp) (lost 20 workers).",
-    "Clicadinha@LeyLinesAIE_v3: [TURNING_POINT] Game-deciding swing at 7:00 -> 9:00: win prob fell 41% -> 2% (-39.2 pp).",
-    "who@LeyLinesAIE_v3: [TURNING_POINT] Game-deciding swing at 3:00 -> 5:00: win prob fell 53% -> 1% (-51.9 pp) (lost 17 workers)."
+    "Stockfish@PersephoneAIE_v4: [MISSED_HARASS] Missed 7 high-EV HARASS window(s) (strongest at 5:00, +11.7 pp).",
+    "Thssprtssbt_fan@PersephoneAIE_v4: [TURNING_POINT] Game-deciding swing at 5:00 -> 7:00: win prob fell 40% -> 4% (-36.0 pp).",
+    "mini-puck@PersephoneAIE_v4: [MISSED_FULL_ATTACK] Missed 8 high-EV FULL_ATTACK window(s) (strongest at 7:30, +22.4 pp).",
+    "Krillin@PersephoneAIE_v4: [TURNING_POINT] Game-deciding swing at 3:00 -> 5:00: win prob fell 50% -> 2% (-48.6 pp) (lost 9 workers).",
+    "Clicadinha@PersephoneAIE_v4: [MISSED_HARASS] Missed 9 high-EV HARASS window(s) (strongest at 5:00, +8.3 pp).",
+    "who@PersephoneAIE_v4: [TURNING_POINT] Game-deciding swing at 3:30 -> 5:30: win prob fell 40% -> 1% (-39.2 pp) (lost 16 workers).",
+    "Stockfish@LeyLinesAIE_v3: [MISSED_FULL_ATTACK] Missed 7 high-EV FULL_ATTACK window(s) (strongest at 7:30, +13.6 pp).",
+    "Thssprtssbt_fan@LeyLinesAIE_v3: [MISSED_UPGRADE] Missed 13 high-EV UPGRADE window(s) (strongest at 12:30, +4.4 pp).",
+    "mini-puck@LeyLinesAIE_v3: [MISSED_FULL_ATTACK] Missed 7 high-EV FULL_ATTACK window(s) (strongest at 7:30, +16.3 pp).",
+    "Clicadinha@LeyLinesAIE_v3: [MISSED_HARASS] Missed 8 high-EV HARASS window(s) (strongest at 7:30, +8.3 pp).",
+    "who@LeyLinesAIE_v3: [TURNING_POINT] Game-deciding swing at 3:30 -> 5:30: win prob fell 41% -> 1% (-40.4 pp) (lost 15 workers)."
   ],
   "expected_slots": 16,
-  "win_rate": 0.25
+  "win_rate": 0.3125
 }
