@@ -178,7 +178,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   </div>
 
   <div class="card">
-    <h2>4. Fight-by-Fight Combat Breakdown <span style="font-weight:400;color:var(--muted);font-size:12px;">(click any fight to jump charts to that timestamp)</span></h2>
+    <h2>4. Fight-by-Fight Combat Breakdown &amp; Win/Loss Reasons <span style="font-weight:400;color:var(--muted);font-size:12px;">(click any fight to jump charts to that timestamp)</span></h2>
+    <div id="combatInsights" style="margin-bottom:10px;display:flex;flex-direction:column;gap:4px;"></div>
     <div class="fight-grid" id="combatGrid"></div>
   </div>
 
@@ -501,6 +502,13 @@ function jumpToTime(t) {
 
 function renderCombatBreakdown(rep) {
   const fights = rep.engagements || [];
+  const insightsBox = document.getElementById("combatInsights");
+  if (insightsBox) {
+    const ins = rep.combat_insights || [];
+    insightsBox.innerHTML = ins.map(line =>
+      `<div style="background:var(--bg);border-left:3px solid var(--accent);border-radius:6px;padding:6px 10px;font-size:12px;color:#e2e8f0;">${line}</div>`
+    ).join("");
+  }
   const grid = document.getElementById("combatGrid");
   if (!grid) return;
   if (!fights.length) {
@@ -512,15 +520,26 @@ function renderCombatBreakdown(rep) {
     const netS = f.net_trade >= 0 ? `+${Math.round(f.net_trade)}` : `${Math.round(f.net_trade)}`;
     const ourL = (f.our_top_losses || []).join(", ") || "none";
     const oppL = (f.opp_top_losses || []).join(", ") || "none";
+    const reasons = f.reasons || [];
+    const reasonCol = f.verdict === "WON_FIGHT" ? "#86efac" : (f.verdict === "EVEN" ? "var(--muted)" : "#fde68a");
+    const reasonHtml = reasons.length
+      ? `<div style="margin-top:5px;padding-top:5px;border-top:1px solid var(--border);font-size:11px;color:${reasonCol};">` +
+        reasons.map(r => `<div>• ${r}</div>`).join("") + `</div>`
+      : "";
+    const preHtml = (f.our_army_pre !== undefined && f.opp_army_pre !== undefined)
+      ? `<div style="font-size:10.5px;color:var(--muted);margin-bottom:3px;">Pre-fight army: ${Math.round(f.our_army_pre)} vs ${Math.round(f.opp_army_pre)} | Bank: ${Math.round(f.our_bank_pre || 0)}</div>`
+      : "";
     return `
       <div class="fight-card ${f.verdict}" onclick="jumpToTime(${f.t_start})">
         <div class="fight-top">
           <strong style="color:var(--amber)">${f.window_str}</strong>
           <div><span class="zone ${f.zone}">${f.zone}</span> <strong style="color:${vCol[f.verdict] || 'var(--text)'};font-size:11px;">${f.verdict} (${f.trade_ratio}x)</strong></div>
         </div>
-        <div style="margin-bottom:3px;">Lost <strong>${Math.round(f.our_lost)}</strong> vs Killed <strong>${Math.round(f.opp_lost)}</strong> (<span style="color:${f.net_trade >= 0 ? 'var(--green)' : 'var(--red)'}">${netS} net</span>)</div>
+        <div style="margin-bottom:2px;">Lost <strong>${Math.round(f.our_lost)}</strong> vs Killed <strong>${Math.round(f.opp_lost)}</strong> (<span style="color:${f.net_trade >= 0 ? 'var(--green)' : 'var(--red)'}">${netS} net</span>)</div>
+        ${preHtml}
         <div style="font-size:11px;color:#fca5a5;">Lost: ${ourL}</div>
         <div style="font-size:11px;color:#6ee7b7;">Killed: ${oppL}</div>
+        ${reasonHtml}
       </div>
     `;
   }).join("");
