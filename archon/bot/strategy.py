@@ -405,6 +405,8 @@ def _plan_upgrades(
             upgrades.extend(_GROUND_FORGE_UPGRADES)
     elif intel.race == "Protoss" and not intel.seen_tempest:
         upgrades.extend([UpgradeId.CHARGE, UpgradeId.BLINKTECH])
+        if tech.want_templar_archive or snap.has_templar:
+            upgrades.append(UpgradeId.PSISTORMTECH)
         if tech.want_robo_bay or snap.has_robo_bay:
             upgrades.append(UpgradeId.EXTENDEDTHERMALLANCE)
         if allow_forge:

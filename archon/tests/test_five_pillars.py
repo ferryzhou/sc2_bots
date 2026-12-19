@@ -1122,6 +1122,49 @@ class FivePillarTests(unittest.TestCase):
         assigns_guarded = select_proxy_defense_assignments(workers, [warping_cannon, ready_cannon], th_pos, game_time=120.0)
         self.assertEqual(len(assigns_guarded), 0)
 
+    def test_l096_l097_sprint16a_tier_order_and_pvp_storm(self) -> None:
+        # 1. L097: PvP queues PSISTORMTECH when TemplarArchive is built or planned (without touching Terran/Zerg)
+        from pathlib import Path
+        from sc2.ids.upgrade_id import UpgradeId
+        from bot.strategy import StrategyPlanner
+        from bot.types import MacroSnapshot
+
+        planner = StrategyPlanner()
+        snap_pvp = MacroSnapshot(
+            time=360.0,
+            minerals=400,
+            vespene=300,
+            supply_used=92,
+            supply_cap=110,
+            supply_left=18,
+            workers=48,
+            bases=3,
+            pending_bases=0,
+            gateways=6,
+            robos=1,
+            stargates=0,
+            forges=1,
+            has_cyber=True,
+            has_twilight=True,
+            has_robo_bay=False,
+            has_templar=True,
+            army_value=2400.0,
+            army_supply=44.0,
+            opening_complete=True,
+        )
+        intel_pvp = EnemyRead(race="Protoss", seen_bases=2, enemy_army_value=1800.0)
+        plan_pvp = planner.step(snap_pvp, intel_pvp, assess_opponent(intel_pvp, 360.0))
+        self.assertIn(UpgradeId.PSISTORMTECH, plan_pvp.upgrades)
+
+        # 2. L096: MacroExecutor enforces strict Tier 0->4 order — general UpgradeController
+        #    MUST appear strictly AFTER _add_gateway_spawns() and Step 10 secondary tech.
+        macro_src = (Path(__file__).resolve().parents[1] / "bot" / "macro.py").read_text(encoding="utf-8")
+        idx_gw = macro_src.index("if decision.train_gateway and not decision.prioritize_gateway_spawn:")
+        idx_sec = macro_src.index("if decision.allow_secondary_tech:\n            if not high_gas_tech_priority:")
+        idx_upg = macro_src.index("if plan.upgrades and (decision.allow_secondary_tech or late_upgrade_continuity):")
+        self.assertLess(idx_gw, idx_sec)
+        self.assertLess(idx_sec, idx_upg)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

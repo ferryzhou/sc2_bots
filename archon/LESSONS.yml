@@ -1076,6 +1076,28 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l094_l095_sprint15_early_rush_and_proxy_defense"
     status: codified
 
+  - id: L096
+    date: "2026-12-18"
+    source: "Live v2.29 Game Coach Audit (UPGRADE missed 29x/+14.0 pp/loss; 5209817 had 0 Forge upgrades for 22m from 14:52-37:08) + v230b Step-8 theft diagnosis"
+    layer: macro
+    symptom: "Already-built Forges/Twilight/RoboBay/TemplarArchive stalled for 20+ minutes in late-game when continuous Stargate/Robo reservations kept allow_secondary_tech=False; placing UpgradeController at Step 8 before Gateway spawns & secondary tech stole mid-game RoboticsBay/Colossus funds."
+    root_cause: "MacroExecutor ran UpgradeController at Step 8 before Step 9 Gateway spawns and Step 10 secondary tech, and lacked a late-game true-surplus continuity path."
+    safeguards:
+      - "archon/bot/macro.py (enforce strict Tier 0->4 execution order: keep only Warpgate Research in Step 8; move general UpgradeController to Step 10b after Gateway spawns & secondary tech, adding late-game continuity when t>=480s and remaining>=250m/200g)"
+      - "archon/tests/test_five_pillars.py::test_l096_l097_sprint16a_tier_order_and_pvp_storm"
+    status: codified
+
+  - id: L097
+    date: "2026-12-18"
+    source: "Live v2.29 Game Coach Audit (PvP 1W-3L = 25%; match 5210788 had TemplarArchive + 2 HTs at 10:00 yet never researched PsiStormTech)"
+    layer: strategy
+    symptom: "PvP games built TemplarArchive + HighTemplar yet never researched PsiStormTech, losing mid/late PvP clashes."
+    root_cause: "UpgradeId.PSISTORMTECH was omitted from the elif intel.race == 'Protoss' branch of _plan_upgrades."
+    safeguards:
+      - "archon/bot/strategy.py (_plan_upgrades: queue PSISTORMTECH in PvP when tech.want_templar_archive or snap.has_templar)"
+      - "archon/tests/test_five_pillars.py::test_l096_l097_sprint16a_tier_order_and_pvp_storm"
+    status: codified
+
 
 
 
