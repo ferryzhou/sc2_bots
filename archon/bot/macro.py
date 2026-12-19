@@ -202,22 +202,13 @@ class MacroExecutor:
                         )
                         break
 
-        # 8. Upgrades (Warpgate Research immediate; others strictly when allow_secondary_tech)
-        if plan.upgrades and decision.allow_secondary_tech:
-            macro.add(
-                UpgradeController(
-                    list(plan.upgrades),
-                    base_location=base_loc,
-                    auto_tech_up_enabled=False,
-                )
-            )
-        elif (
+        # 8. Warpgate Research (Tier-0 tech unlock: always start at 02:07 regardless of reservations)
+        if (
             plan.upgrades
             and bot.already_pending_upgrade(plan.upgrades[0]) == 0
             and bot.minerals >= 50
             and bot.vespene >= 50
         ):
-            # Always start Warpgate Research immediately at 02:07 regardless of reservations/defense
             macro.add(
                 UpgradeController(
                     [plan.upgrades[0]],
@@ -269,12 +260,13 @@ class MacroExecutor:
         if high_gas_tech_priority:
             _add_secondary_tech()
 
-        # 9. Normal Gateway/WarpGate execution — strictly warps the exact units allocated by
+        # 9. Tier 3: Normal Gateway/WarpGate execution — strictly warps the exact units allocated by
         #    ProductionAllocator so SpawnController NEVER overrides deficits or starves gas units.
         if decision.train_gateway and not decision.prioritize_gateway_spawn:
             _add_gateway_spawns()
 
-        # 10. Secondary tech structures strictly from remaining unreserved budget
+        # 10. Tier 4: Secondary tech structures & upgrades strictly AFTER Tier 0-3 production
+        #     so upgrades can never steal budget from WarpGate warps or RoboticsBay/TemplarArchive.
         if decision.allow_secondary_tech:
             if not high_gas_tech_priority:
                 _add_secondary_tech()
@@ -283,6 +275,25 @@ class MacroExecutor:
                 forges = bot.structures(UnitID.FORGE).amount + int(bot.already_pending(UnitID.FORGE))
                 if forges < plan.target_forges:
                     macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.FORGE))
+
+        # 10b. Tier 4 Upgrades (L096): run whenever allow_secondary_tech, OR after 08:00 from true
+        #      unreserved surplus (>=250m & >=200g) so continuous late-game Stargate/Robo tech
+        #      reservations never stall Forges/Twilight/RoboBay/TemplarArchive for 20+ minutes.
+        late_upgrade_continuity = (
+            bot.time >= 480.0
+            and not plan.freeze_gas_and_tech
+            and not decision.prioritize_gateway_spawn
+            and decision.remaining_minerals >= 250
+            and decision.remaining_vespene >= 200
+        )
+        if plan.upgrades and (decision.allow_secondary_tech or late_upgrade_continuity):
+            macro.add(
+                UpgradeController(
+                    list(plan.upgrades),
+                    base_location=base_loc,
+                    auto_tech_up_enabled=False,
+                )
+            )
 
         bot.register_behavior(macro)
 
