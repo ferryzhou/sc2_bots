@@ -43,6 +43,198 @@ def _fmt_time(sec: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
+_HIGH_VALUE_TECH_UNITS = frozenset({
+    "Colossus", "Tempest", "VoidRay", "Carrier", "Immortal", "HighTemplar", "Archon", "Disruptor", "Mothership",
+    "SiegeTank", "SiegeTankSieged", "Battlecruiser", "Thor", "Liberator", "LiberatorAG", "Banshee", "Raven",
+    "BroodLord", "Lurker", "LurkerMP", "LurkerMPBurrowed", "Ultralisk", "Viper", "Infestor", "SwarmHost",
+})
+
+
+def _diagnose_engagement(
+    ev: dict[str, Any],
+    target_pid: int,
+    *,
+    t_s: int,
+    zone: str,
+    verdict: str,
+    our_lost: float,
+    opp_lost: float,
+    trade_ratio: float,
+    our_w: int,
+    opp_w: int,
+    our_units: Counter[str],
+    comp_mismatches: list[dict[str, Any]] | None = None,
+) -> tuple[list[str], list[str], dict[str, Any]]:
+    """Diagnose concrete replay-backed Win or Loss reasons for a single combat engagement."""
+    opp_pid = 3 - target_pid
+    pre_t = max(30, t_s - 5)
+    try:
+        pair = rf.extract_pair_at(ev, pre_t)
+        s_own = pair[f"p{target_pid}"]
+        s_opp = pair[f"p{opp_pid}"]
+    except Exception:
+        s_own, s_opp = {}, {}
+
+    our_army = float(s_own.get("army_val", 0.0))
+    opp_army = float(s_opp.get("army_val", 0.0))
+    our_bank = float(s_own.get("bank", 0.0))
+    opp_bank = float(s_opp.get("bank", 0.0))
+    sb_frac = float(s_own.get("supply_block_frac", 0.0))
+    upg_diff = int(round(float(s_own.get("combat_upgrades", 0.0)) - float(s_opp.get("combat_upgrades", 0.0))))
+    opp_air = float(s_opp.get("air_army_val", 0.0))
+    our_aa = float(s_own.get("anti_air_val", 0.0))
+    opp_cloak = float(s_opp.get("cloak_threat_val", 0.0))
+    our_det = float(s_own.get("detector_val", 0.0))
+    opp_static = float(s_opp.get("static_def_val", 0.0))
+    our_splash = float(s_own.get("splash_val", 0.0)) + float(s_own.get("siege_zone_val", 0.0))
+    opp_splash = float(s_opp.get("splash_val", 0.0)) + float(s_opp.get("siege_zone_val", 0.0))
+
+    pre_ctx = {
+        "our_army_pre": round(our_army, 0),
+        "opp_army_pre": round(opp_army, 0),
+        "our_bank_pre": round(our_bank, 0),
+        "upgrade_diff": upg_diff,
+    }
+
+    tags: list[str] = []
+    reasons: list[str] = []
+
+    if verdict in ("DISASTER", "BAD_TRADE"):
+        # 1. Undefended mineral line raid at home
+        if zone == "HOME" and our_w >= 6:
+            tags.append("MINERAL_LINE_RAID")
+            reasons.append(f"Mineral line raided at home ({our_w} workers lost)")
+
+        # 2. Outnumbered going into the fight
+        if opp_army > 0 and our_army < 0.78 * opp_army and (opp_army - our_army) >= 400:
+            tags.append("OUTNUMBERED")
+            reasons.append(f"Outnumbered going in ({int(our_army)} vs {int(opp_army)} army)")
+
+        # 3. Macro float / unspent bank that should have been units
+        if (our_bank >= 1200 and (our_bank - opp_bank) >= 500) or our_bank >= 3000:
+            tags.append("MACRO_FLOAT")
+            reasons.append(f"Floated {int(our_bank)} unspent bank instead of army")
+
+        # 4. Early/mid supply block delayed army
+        if t_s <= 600 and sb_frac >= 0.15:
+            tags.append("SUPPLY_BLOCKED")
+            reasons.append(f"Army delayed by {sb_frac * 100:.0f}% supply block")
+
+        # 5. Overextended dive into enemy base / static defense
+        if zone == "ENEMY":
+            tags.append("SUICIDAL_DIVE")
+            if opp_static >= 300:
+                reasons.append(f"Dove into enemy base & static defense ({int(opp_static)} def val)")
+            else:
+                reasons.append("Overextended into enemy base / defender's advantage")
+
+        # 6. Cloak without detection
+        if opp_cloak >= 200 and our_det <= 0:
+            tags.append("NO_DETECTION")
+            reasons.append(f"No detection vs enemy cloak ({int(opp_cloak)} cloak val)")
+
+        # 7. Insufficient anti-air
+        if opp_air >= 600 and our_aa < 0.45 * opp_air:
+            tags.append("NO_ANTI_AIR")
+            reasons.append(f"Weak anti-air ({int(our_aa)} AA vs {int(opp_air)} enemy air)")
+
+        # 8. Active Layer-1 comp mismatch near fight
+        if comp_mismatches:
+            near_cm = [cm for cm in comp_mismatches if abs(int(cm["t"]) - t_s) <= 60]
+            if near_cm:
+                cm = max(near_cm, key=lambda x: float(x["expected_gain_pp"]))
+                tags.append("COMP_MISMATCH")
+                reasons.append(
+                    f"Comp mismatch: {cm['our_style']} vs {cm['opp_style']} (needed {cm['recommended_style']})"
+                )
+
+        # 9. Behind in combat upgrades
+        if upg_diff <= -1:
+            tags.append("UPGRADE_DEFICIT")
+            reasons.append(f"Behind in combat upgrades ({upg_diff:+d})")
+
+        # 10. High-value tech units sniped
+        tech_lost = sum(cnt for u, cnt in our_units.items() if u in _HIGH_VALUE_TECH_UNITS)
+        if tech_lost >= 2 and trade_ratio < 0.6:
+            top_tech = [f"{cnt} {u}" for u, cnt in our_units.most_common() if u in _HIGH_VALUE_TECH_UNITS][:2]
+            tags.append("TECH_UNIT_SNIPE")
+            reasons.append(f"Lost key tech units ({', '.join(top_tech)}) with poor trade")
+
+        # 11. Micro / bad engagement despite even or larger army
+        if (our_army >= 0.90 * opp_army and our_army >= 600 and "MINERAL_LINE_RAID" not in tags) or not reasons:
+            tags.append("MICRO_OR_POSITIONING")
+            if our_army >= 0.90 * opp_army and our_army >= 600:
+                reasons.append(
+                    f"Bad engagement / micro (entered {int(our_army)} vs {int(opp_army)} army, traded {trade_ratio:.2f}x)"
+                )
+            else:
+                reasons.append(f"Unfavorable {zone.lower()} trade ({trade_ratio:.2f}x, {int(opp_lost - our_lost):+d} net)")
+
+    elif verdict == "WON_FIGHT":
+        if opp_w >= 6:
+            tags.append("WORKER_RAID")
+            reasons.append(f"Damaging worker raid ({opp_w} enemy workers killed)")
+        if our_army > 1.25 * max(opp_army, 1.0) and (our_army - opp_army) >= 400:
+            tags.append("ARMY_ADVANTAGE")
+            reasons.append(f"Larger army ({int(our_army)} vs {int(opp_army)})")
+        if zone == "HOME" and our_army <= 1.25 * max(opp_army, 1.0):
+            tags.append("HOME_DEFENSE")
+            reasons.append("Strong home defense / defender's advantage")
+        if upg_diff >= 1:
+            tags.append("UPGRADE_LEAD")
+            reasons.append(f"Combat upgrade lead ({upg_diff:+d})")
+        if our_splash >= opp_splash + 400:
+            tags.append("SPLASH_OR_SIEGE_EDGE")
+            reasons.append(f"Splash / siege advantage ({int(our_splash)} vs {int(opp_splash)})")
+        if (our_army <= 1.15 * max(opp_army, 1.0) and opp_army >= 500) or not reasons:
+            tags.append("MICRO_OUTPLAY")
+            reasons.append(
+                f"Superior engagement / micro ({trade_ratio:.2f}x trade with {int(our_army)} vs {int(opp_army)} army)"
+            )
+    else:
+        tags.append("EVEN_TRADE")
+        reasons.append(f"Even {zone.lower()} skirmish (pre-fight army {int(our_army)} vs {int(opp_army)})")
+
+    return tags[:3], reasons[:3], pre_ctx
+
+
+def summarize_combat_insights(engagements: list[dict[str, Any]]) -> list[str]:
+    """Generate 2-3 concise game-level combat insights from diagnosed engagements."""
+    if not engagements:
+        return ["No major combat engagements (>=350 res) detected."]
+
+    won_f = [e for e in engagements if e["verdict"] == "WON_FIGHT"]
+    bad_f = [e for e in engagements if e["verdict"] in ("DISASTER", "BAD_TRADE")]
+    tot_our = sum(float(e["our_lost"]) for e in engagements)
+    tot_opp = sum(float(e["opp_lost"]) for e in engagements)
+    overall_ratio = tot_opp / max(tot_our, 1.0)
+
+    insights = [
+        f"Combat scorecard: {len(won_f)}W / {len(bad_f)}L across {len(engagements)} fights "
+        f"(total trade {overall_ratio:.2f}x: lost {int(tot_our)} vs killed {int(tot_opp)} res)."
+    ]
+
+    if bad_f:
+        loss_tags = Counter(tag for e in bad_f for tag in e.get("reason_tags", []))
+        top_tags = ", ".join(f"{t} ({c}x)" for t, c in loss_tags.most_common(3))
+        zones = Counter(e["zone"] for e in bad_f)
+        top_zone, top_z_cnt = zones.most_common(1)[0]
+        insights.append(
+            f"Top loss drivers: {top_tags}. Most bad fights happened at {top_zone} ({top_z_cnt}/{len(bad_f)})."
+        )
+        worst = min(bad_f, key=lambda e: e["net_trade"])
+        insights.append(
+            f"Decisive bad fight ({worst['window_str']} [{worst['zone']}], {int(worst['net_trade']):+d} net): "
+            f"{worst.get('primary_reason', '')}."
+        )
+    elif won_f:
+        win_tags = Counter(tag for e in won_f for tag in e.get("reason_tags", []))
+        top_tags = ", ".join(f"{t} ({c}x)" for t, c in win_tags.most_common(3))
+        insights.append(f"Top win drivers: {top_tags}.")
+
+    return insights
+
+
 def extract_engagements(
     ev: dict[str, Any],
     target_pid: int,
@@ -50,8 +242,9 @@ def extract_engagements(
     min_total_res: float = 350.0,
     gap_sec: int = 12,
     max_engagements: int = 12,
+    comp_mismatches: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Cluster death_events into discrete combat engagements with zone, trade ratio, and unit losses."""
+    """Cluster death_events into discrete combat engagements with zone, trade ratio, unit losses, and Win/Loss reasons."""
     deaths = sorted(ev.get("death_events", []), key=lambda x: x[0])
     if not deaths:
         return []
@@ -59,12 +252,6 @@ def extract_engagements(
     opp_pid = 3 - target_pid
     m_own = ev.get("main_loc", {}).get(target_pid)
     m_opp = ev.get("main_loc", {}).get(opp_pid)
-    spawn_dist = (
-        math.hypot(m_opp[0] - m_own[0], m_opp[1] - m_own[1])
-        if (m_own and m_opp)
-        else 1.0
-    )
-    spawn_dist = max(spawn_dist, 1.0)
 
     clusters: list[list[tuple[Any, ...]]] = []
     cur: list[tuple[Any, ...]] = []
@@ -127,6 +314,20 @@ def extract_engagements(
             verdict = "EVEN"
 
         t_s, t_e = int(cl[0][0]), int(cl[-1][0])
+        reason_tags, reasons, pre_ctx = _diagnose_engagement(
+            ev,
+            target_pid,
+            t_s=t_s,
+            zone=zone,
+            verdict=verdict,
+            our_lost=our_lost,
+            opp_lost=opp_lost,
+            trade_ratio=min(ratio, 9.99),
+            our_w=our_w,
+            opp_w=opp_w,
+            our_units=our_units,
+            comp_mismatches=comp_mismatches,
+        )
         engagements.append(
             {
                 "t_start": t_s,
@@ -142,6 +343,10 @@ def extract_engagements(
                 "our_top_losses": [f"{cnt} {u}" for u, cnt in our_units.most_common(3)],
                 "opp_top_losses": [f"{cnt} {u}" for u, cnt in opp_units.most_common(3)],
                 "verdict": verdict,
+                "reason_tags": reason_tags,
+                "reasons": reasons,
+                "primary_reason": reasons[0] if reasons else "",
+                **pre_ctx,
             }
         )
 
@@ -461,11 +666,13 @@ def coach_replay(
         )
 
     # Candidate: Worst Combat Disaster
-    engagements = extract_engagements(ev, target_pid)
+    engagements = extract_engagements(ev, target_pid, comp_mismatches=comp_mismatches)
+    combat_insights = summarize_combat_insights(engagements)
     disasters = [e for e in engagements if e["verdict"] == "DISASTER"]
     if disasters:
         worst_f = min(disasters, key=lambda e: e["net_trade"])
         lost_txt = ", ".join(worst_f["our_top_losses"])
+        why_txt = f" — {worst_f['primary_reason']}" if worst_f.get("primary_reason") else ""
         takeaways.append(
             {
                 "priority_score": round(min(90.0, abs(worst_f["net_trade"]) / 35.0 + worst_f["our_workers_lost"] * 2.5), 1),
@@ -473,7 +680,7 @@ def coach_replay(
                 "headline": (
                     f"Worst fight at {worst_f['window_str']} ({worst_f['zone']}): "
                     f"lost {int(worst_f['our_lost'])} vs killed {int(worst_f['opp_lost'])} "
-                    f"({worst_f['trade_ratio']:.2f}x; lost {lost_txt})."
+                    f"({worst_f['trade_ratio']:.2f}x; lost {lost_txt}){why_txt}."
                 ),
             }
         )
@@ -512,6 +719,7 @@ def coach_replay(
         "turning_point": turning_point,
         "top_takeaways": top3,
         "engagements": engagements,
+        "combat_insights": combat_insights,
         "comp_mismatches": comp_mismatches,
         "missed_lever_summary": missed_summary,
         "missed_levers": missed_levers[:15],
