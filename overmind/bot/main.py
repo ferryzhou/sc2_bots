@@ -71,6 +71,7 @@ class OvermindBot(AresBot):
         self._ling_scout_tag: Optional[int] = None
         self._last_ling_scout_time: float = -999.0
         self._ling_scout_idx: int = 0
+        self.scout_unit_tags: set[int] = set()
 
     def _get_own_natural(self):
         mediator = getattr(self, "mediator", None)
@@ -132,19 +133,17 @@ class OvermindBot(AresBot):
                     candidates.first.move(own_nat.towards(self.game_info.map_center, 12.0))
                     self._second_ov_sent = True
 
-        # (b) At 3:30-4:00 (210s-240s), send 1 Overlord once into enemy main to scout tech
-        if not self._main_scout_ov_sent and 210.0 <= self.time <= 240.0 and overlords.exists:
-            overlords.closest_to(enemy_start).move(enemy_start)
-            self._main_scout_ov_sent = True
-
-        # (c) Periodically send 1 idle Zergling (>= 4 lings, t >= 160s) to scout enemy nat / 3rd
+        # (b) Periodically send 1 idle Zergling (>= 6 lings, t >= 180s) to scout enemy nat / 3rd
+        #     Track tag in self.scout_unit_tags so combat.py never pulls it into army.center.
         lings = self.units(UnitTypeId.ZERGLING)
-        if self.time >= 160.0 and lings.amount >= 4:
-            active_scout = (
-                next((u for u in lings if u.tag == self._ling_scout_tag), None)
-                if self._ling_scout_tag is not None
-                else None
-            )
+        active_scout = (
+            next((u for u in lings if u.tag == self._ling_scout_tag), None)
+            if self._ling_scout_tag is not None
+            else None
+        )
+        if active_scout is None:
+            self._ling_scout_tag = None
+        if self.time >= 180.0 and lings.amount >= 6:
             if active_scout is None or active_scout.is_idle:
                 if self.time - self._last_ling_scout_time >= 30.0:
                     idle_lings = lings.idle
@@ -158,6 +157,8 @@ class OvermindBot(AresBot):
                             self._ling_scout_tag = scout_ling.tag
                             self._last_ling_scout_time = float(self.time)
 
+        self.scout_unit_tags = {self._ling_scout_tag} if self._ling_scout_tag is not None else set()
+
     async def on_start(self) -> None:
         await super().on_start()
         log_enabled = os.environ.get("OVERMIND_LOG_TRAJECTORIES", "1") != "0"
@@ -169,13 +170,15 @@ class OvermindBot(AresBot):
             map_name=getattr(self.game_info, "map_name", "unknown"),
             enabled=log_enabled,
         )
-        # Send opening Overlord toward enemy natural to spot early pressure/missing expand
+        # Send opening Overlord to safe standoff outside enemy natural (sight=11 sees nat without dying)
         from sc2.ids.unit_typeid import UnitTypeId
         if self.units(UnitTypeId.OVERLORD).exists and self.enemy_start_locations:
             ov = self.units(UnitTypeId.OVERLORD).first
             self._first_ov_tag = ov.tag
-            scout_pos = self._get_enemy_natural()
-            if scout_pos is None:
+            enemy_nat = self._get_enemy_natural()
+            if enemy_nat is not None:
+                scout_pos = enemy_nat.towards(self.game_info.map_center, 8.0)
+            else:
                 scout_pos = self.enemy_start_locations[0].towards(self.game_info.map_center, 22.0)
             ov.move(scout_pos)
 

@@ -297,9 +297,9 @@ def test_enemy_tech_memory_persists_and_prunes(mock_sc2_modules) -> None:
 
 
 def test_early_one_base_rush_signal_triggers_when_natural_scouted_empty(mock_sc2_modules) -> None:
-    """Scouting enemy natural empty at t=135s must boost enemy_rush_signal >= 0.55."""
+    """Scouting enemy natural empty at t=170s must boost enemy_rush_signal >= 0.55."""
     intel = ZergIntel()
-    bot = _MockBot(time=135.0, visible_fn=lambda _p: False)
+    bot = _MockBot(time=170.0, visible_fn=lambda _p: False)
     # Place our Overlord within 14 range of enemy natural (160, 160)
     bot.units = _MockUnits([
         _MockUnit(100, _MockUnitTypeId.OVERLORD, _Pos(152.0, 155.0), is_flying=True),
@@ -313,8 +313,8 @@ def test_early_one_base_rush_signal_triggers_when_natural_scouted_empty(mock_sc2
     snap = intel.build_macro_snapshot(bot)
     assert snap.enemy_rush_signal >= 0.55
 
-    # Even after Overlord leaves / fog of war returns at t=160s, 1-base rush signal holds
-    bot.time = 160.0
+    # Even after Overlord leaves / fog of war returns at t=195s, 1-base rush signal holds
+    bot.time = 195.0
     bot.units = _MockUnits([
         _MockUnit(100, _MockUnitTypeId.OVERLORD, _Pos(120.0, 120.0), is_flying=True),
     ])
@@ -322,8 +322,8 @@ def test_early_one_base_rush_signal_triggers_when_natural_scouted_empty(mock_sc2
     intel.update(bot)
     assert intel.build_macro_snapshot(bot).enemy_rush_signal >= 0.55
 
-    # Once enemy expands to natural (seen at t=190s), 1-base rush signal clears
-    bot.time = 190.0
+    # Once enemy expands to natural (seen at t=210s), 1-base rush signal clears
+    bot.time = 210.0
     bot.enemy_structures = _MockUnits([
         _MockUnit(9002, _MockUnitTypeId.NEXUS, _Pos(160.0, 160.0), is_structure=True),
     ])
@@ -331,17 +331,17 @@ def test_early_one_base_rush_signal_triggers_when_natural_scouted_empty(mock_sc2
     assert intel.build_macro_snapshot(bot).enemy_rush_signal == 0.0
 
 
-def test_early_rush_signal_does_not_trigger_before_120s_or_after_300s(mock_sc2_modules) -> None:
-    """1-base natural-empty rush signal only fires for 120s <= t < 300s."""
+def test_early_rush_signal_does_not_trigger_before_165s_or_after_300s(mock_sc2_modules) -> None:
+    """1-base natural-empty rush signal only fires for 165s <= t < 300s (no macro false positives)."""
     intel = ZergIntel()
-    bot = _MockBot(time=95.0, visible_fn=lambda _p: False)
+    bot = _MockBot(time=135.0, visible_fn=lambda _p: False)
     bot.units = _MockUnits([
         _MockUnit(100, _MockUnitTypeId.OVERLORD, _Pos(155.0, 155.0), is_flying=True),
     ])
     intel.update(bot)
     assert intel.build_macro_snapshot(bot).enemy_rush_signal == 0.0
 
-    bot.time = 135.0
+    bot.time = 175.0
     intel.update(bot)
     assert intel.build_macro_snapshot(bot).enemy_rush_signal >= 0.55
 
@@ -380,7 +380,7 @@ def test_build_macro_snapshot_returns_exact_36_dim_vector(mock_sc2_modules) -> N
 
 
 def test_update_scouting_choreography(mock_sc2_modules) -> None:
-    """Verify 2nd Overlord natural watch, 3:30-4:00 main scout once, and periodic Zergling scout."""
+    """Verify 2nd Overlord natural watch, no Overlord suicide sac, and decoupled Zergling scout."""
     ares_mod = types.ModuleType("ares")
 
     class _DummyAresBot:
@@ -399,6 +399,7 @@ def test_update_scouting_choreography(mock_sc2_modules) -> None:
         bot._ling_scout_tag = None
         bot._last_ling_scout_time = -999.0
         bot._ling_scout_idx = 0
+        bot.scout_unit_tags = set()
         bot._get_own_natural = lambda: OvermindBot._get_own_natural(bot)
         bot._get_enemy_natural = lambda: OvermindBot._get_enemy_natural(bot)
         bot._get_enemy_scout_targets = lambda e: OvermindBot._get_enemy_scout_targets(bot, e)
@@ -407,41 +408,35 @@ def test_update_scouting_choreography(mock_sc2_modules) -> None:
         ov2 = _MockUnit(105, _MockUnitTypeId.OVERLORD, _Pos(25.0, 25.0), is_flying=True)
         bot.units = _MockUnits([ov1, ov2])
 
-        # (a) 2nd Overlord sent to watch own natural front
+        # (a) 2nd Overlord sent to watch own natural front; 1st Overlord is NOT suicided at 220s
         OvermindBot._update_scouting(bot)
         assert bot._second_ov_sent is True
         assert len(ov2.moved_to) == 1
         assert ov2.moved_to[0].distance_to(bot.mediator.get_own_nat) == pytest.approx(12.0, abs=0.5)
         assert len(ov1.moved_to) == 0
 
-        # (b) At 220s (3:40), closest Overlord sent once to enemy main
         bot.time = 220.0
         OvermindBot._update_scouting(bot)
-        assert bot._main_scout_ov_sent is True
-        assert len(ov1.moved_to) == 1
-        assert ov1.moved_to[0].distance_to(bot.enemy_start_locations[0]) < 1e-6
+        assert len(ov1.moved_to) == 0  # Zero Overlord suicide sac
 
-        # Calling again at 225s does NOT re-send main scout
-        bot.time = 225.0
-        OvermindBot._update_scouting(bot)
-        assert len(ov1.moved_to) == 1
-
-        # (c) With >= 4 Zerglings at t >= 160s, send 1 idle Zergling to enemy natural/3rd without spamming
+        # (b) With >= 6 Zerglings at t >= 180s, send 1 idle Zergling and record in scout_unit_tags
         lings = [
             _MockUnit(300 + i, _MockUnitTypeId.ZERGLING, _Pos(40.0, 40.0), is_idle=True)
-            for i in range(4)
+            for i in range(6)
         ]
         bot.units = _MockUnits([ov1, ov2, *lings])
-        bot.time = 170.0
+        bot.time = 190.0
         OvermindBot._update_scouting(bot)
         assert bot._ling_scout_tag == 300
+        assert bot.scout_unit_tags == {300}
         assert len(lings[0].moved_to) == 1
         assert all(len(l.moved_to) == 0 for l in lings[1:])
 
         # Calling again shortly after does NOT spam another Zergling
-        bot.time = 180.0
+        bot.time = 200.0
         OvermindBot._update_scouting(bot)
         assert bot._ling_scout_tag == 300
+        assert bot.scout_unit_tags == {300}
         assert len(lings[0].moved_to) == 1
         assert all(len(l.moved_to) == 0 for l in lings[1:])
 

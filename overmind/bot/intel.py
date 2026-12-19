@@ -280,7 +280,7 @@ class ZergIntel:
                 ms.position is not None and ms.position.distance_to(enemy_nat) <= 10.0
                 for ms in self.enemy_base_memory.values()
             )
-            if now >= 120.0:
+            if now >= 165.0:
                 unit_near_nat = any(
                     getattr(u, "position", None) is not None
                     and u.position.distance_to(enemy_nat) <= self.ENEMY_NAT_SCOUT_RADIUS
@@ -347,7 +347,7 @@ class ZergIntel:
             if enemy_val >= 500.0 and enemy_bases_est <= 1:
                 rush_sig = max(rush_sig, 0.75)
             if (
-                self.enemy_nat_scouted_time >= 120.0
+                self.enemy_nat_scouted_time >= 165.0
                 and len(self.enemy_base_memory) <= 1
                 and not self.enemy_nat_occupied
             ):
