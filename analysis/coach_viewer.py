@@ -527,13 +527,21 @@ function renderCombatBreakdown(rep) {
         reasons.map(r => `<div>• ${r}</div>`).join("") + `</div>`
       : "";
     const preHtml = (f.our_army_pre !== undefined && f.opp_army_pre !== undefined)
-      ? `<div style="font-size:10.5px;color:var(--muted);margin-bottom:3px;">Pre-fight army: ${Math.round(f.our_army_pre)} vs ${Math.round(f.opp_army_pre)} | Bank: ${Math.round(f.our_bank_pre || 0)}</div>`
+      ? `<div style="font-size:10.5px;color:var(--muted);margin-bottom:3px;">Pre-fight army: ${Math.round(f.our_army_pre)} vs ${Math.round(f.opp_army_pre)} | Bank: ${Math.round(f.our_bank_pre || 0)}${f.p_win_fight !== null && f.p_win_fight !== undefined ? ` | <strong style="color:#93c5fd;">P(win): ${Math.round(f.p_win_fight * 100)}%</strong>` : ""}</div>`
       : "";
+    const gradeMap = {
+      MICRO_THROW: ["MICRO THROW", "#f87171"],
+      BAD_FIGHT_SELECTION: ["BAD FIGHT", "#fb923c"],
+      MICRO_OUTPLAY: ["MICRO OUTPLAY", "#34d399"],
+      CLEAN_EXECUTION: ["CLEAN WIN", "#60a5fa"],
+    };
+    const gInfo = gradeMap[f.combat_grade];
+    const gradeHtml = gInfo ? `<span style="display:inline-block;padding:1px 5px;border-radius:4px;font-size:9.5px;font-weight:700;background:rgba(255,255,255,0.08);color:${gInfo[1]};margin-right:4px;">${gInfo[0]}</span>` : "";
     return `
       <div class="fight-card ${f.verdict}" onclick="jumpToTime(${f.t_start})">
         <div class="fight-top">
           <strong style="color:var(--amber)">${f.window_str}</strong>
-          <div><span class="zone ${f.zone}">${f.zone}</span> <strong style="color:${vCol[f.verdict] || 'var(--text)'};font-size:11px;">${f.verdict} (${f.trade_ratio}x)</strong></div>
+          <div>${gradeHtml}<span class="zone ${f.zone}">${f.zone}</span> <strong style="color:${vCol[f.verdict] || 'var(--text)'};font-size:11px;">${f.verdict} (${f.trade_ratio}x)</strong></div>
         </div>
         <div style="margin-bottom:2px;">Lost <strong>${Math.round(f.our_lost)}</strong> vs Killed <strong>${Math.round(f.opp_lost)}</strong> (<span style="color:${f.net_trade >= 0 ? 'var(--green)' : 'var(--red)'}">${netS} net</span>)</div>
         ${preHtml}

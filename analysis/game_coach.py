@@ -31,6 +31,7 @@ if _ANALYSIS_DIR not in sys.path:
     sys.path.insert(0, _ANALYSIS_DIR)
 
 import army_style_eval as ase
+import combat_model as cm_mod
 import fow_macro_policy as fmp
 import fow_win_prob as fow
 import multilabel_macro as mlm
@@ -55,6 +56,7 @@ def _diagnose_engagement(
     target_pid: int,
     *,
     t_s: int,
+    avg_pos: float,
     zone: str,
     verdict: str,
     our_lost: float,
@@ -89,17 +91,50 @@ def _diagnose_engagement(
     our_splash = float(s_own.get("splash_val", 0.0)) + float(s_own.get("siege_zone_val", 0.0))
     opp_splash = float(s_opp.get("splash_val", 0.0)) + float(s_opp.get("siege_zone_val", 0.0))
 
-    pre_ctx = {
+    # Replay Combat Win Predictor (pre-fight win probability & execution residual)
+    cm_pred = cm_mod.predict_combat_outcome(s_own, s_opp, t_start=t_s, avg_pos=avg_pos, zone=zone) if s_own else None
+    p_win_fight = cm_pred["p_win_fight"] if cm_pred else None
+    exp_ratio = cm_pred["expected_trade_ratio"] if cm_pred else None
+    actual_lt = max(-2.5, min(2.5, math.log((opp_lost + 200.0) / (our_lost + 200.0))))
+    exec_resid = round(actual_lt - cm_pred["expected_log_trade"], 3) if cm_pred else None
+
+    combat_grade = "CONTESTED"
+    if p_win_fight is not None:
+        if verdict in ("DISASTER", "BAD_TRADE") and p_win_fight >= 0.62:
+            combat_grade = "MICRO_THROW"
+        elif verdict in ("DISASTER", "BAD_TRADE") and p_win_fight <= 0.38:
+            combat_grade = "BAD_FIGHT_SELECTION"
+        elif verdict == "WON_FIGHT" and p_win_fight <= 0.42:
+            combat_grade = "MICRO_OUTPLAY"
+        elif verdict == "WON_FIGHT" and p_win_fight >= 0.62:
+            combat_grade = "CLEAN_EXECUTION"
+
+    pre_ctx: dict[str, Any] = {
         "our_army_pre": round(our_army, 0),
         "opp_army_pre": round(opp_army, 0),
         "our_bank_pre": round(our_bank, 0),
         "upgrade_diff": upg_diff,
+        "p_win_fight": p_win_fight,
+        "expected_trade_ratio": exp_ratio,
+        "execution_residual": exec_resid,
+        "combat_grade": combat_grade,
     }
 
     tags: list[str] = []
     reasons: list[str] = []
 
     if verdict in ("DISASTER", "BAD_TRADE"):
+        if combat_grade == "MICRO_THROW" and p_win_fight is not None:
+            tags.append("MICRO_THROW")
+            reasons.append(
+                f"Micro/positioning throw (entered at {p_win_fight * 100:.0f}% pre-fight win prob, traded {trade_ratio:.2f}x)"
+            )
+        elif combat_grade == "BAD_FIGHT_SELECTION" and p_win_fight is not None:
+            tags.append("BAD_FIGHT_SELECTION")
+            if zone == "HOME":
+                reasons.append(f"Forced home defense at only {p_win_fight * 100:.0f}% pre-fight win prob")
+            else:
+                reasons.append(f"Bad fight selection (only {p_win_fight * 100:.0f}% pre-fight win prob — should have retreated)")
         # 1. Undefended mineral line raid at home
         if zone == "HOME" and our_w >= 6:
             tags.append("MINERAL_LINE_RAID")
@@ -171,6 +206,11 @@ def _diagnose_engagement(
                 reasons.append(f"Unfavorable {zone.lower()} trade ({trade_ratio:.2f}x, {int(opp_lost - our_lost):+d} net)")
 
     elif verdict == "WON_FIGHT":
+        if combat_grade == "MICRO_OUTPLAY" and p_win_fight is not None:
+            tags.append("MICRO_OUTPLAY")
+            reasons.append(
+                f"Micro outplay (won {trade_ratio:.2f}x from only {p_win_fight * 100:.0f}% pre-fight win prob)"
+            )
         if opp_w >= 6:
             tags.append("WORKER_RAID")
             reasons.append(f"Damaging worker raid ({opp_w} enemy workers killed)")
@@ -186,7 +226,7 @@ def _diagnose_engagement(
         if our_splash >= opp_splash + 400:
             tags.append("SPLASH_OR_SIEGE_EDGE")
             reasons.append(f"Splash / siege advantage ({int(our_splash)} vs {int(opp_splash)})")
-        if (our_army <= 1.15 * max(opp_army, 1.0) and opp_army >= 500) or not reasons:
+        if ("MICRO_OUTPLAY" not in tags and our_army <= 1.15 * max(opp_army, 1.0) and opp_army >= 500) or not reasons:
             tags.append("MICRO_OUTPLAY")
             reasons.append(
                 f"Superior engagement / micro ({trade_ratio:.2f}x trade with {int(our_army)} vs {int(opp_army)} army)"
@@ -209,9 +249,17 @@ def summarize_combat_insights(engagements: list[dict[str, Any]]) -> list[str]:
     tot_opp = sum(float(e["opp_lost"]) for e in engagements)
     overall_ratio = tot_opp / max(tot_our, 1.0)
 
+    p_vals = [float(e["p_win_fight"]) for e in engagements if e.get("p_win_fight") is not None]
+    r_vals = [float(e["execution_residual"]) for e in engagements if e.get("execution_residual") is not None]
+    model_str = ""
+    if p_vals and r_vals:
+        avg_p = float(np.mean(p_vals)) * 100.0
+        avg_r = float(np.mean(r_vals))
+        model_str = f" | Avg Pre-Fight Win Prob: {avg_p:.0f}%, Micro Residual: {avg_r:+.2f}"
+
     insights = [
         f"Combat scorecard: {len(won_f)}W / {len(bad_f)}L across {len(engagements)} fights "
-        f"(total trade {overall_ratio:.2f}x: lost {int(tot_our)} vs killed {int(tot_opp)} res)."
+        f"(total trade {overall_ratio:.2f}x: lost {int(tot_our)} vs killed {int(tot_opp)} res){model_str}."
     ]
 
     if bad_f:
@@ -318,6 +366,7 @@ def extract_engagements(
             ev,
             target_pid,
             t_s=t_s,
+            avg_pos=avg_pos,
             zone=zone,
             verdict=verdict,
             our_lost=our_lost,

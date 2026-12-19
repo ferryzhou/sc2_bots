@@ -83,6 +83,9 @@ def aggregate_systemic_leaks(
     disaster_zones: Counter[str] = Counter()
     combat_loss_reasons: Counter[str] = Counter()
     combat_win_reasons: Counter[str] = Counter()
+    combat_grades: Counter[str] = Counter()
+    pre_fight_probs: list[float] = []
+    exec_resids: list[float] = []
     tp_banks: list[float] = []
     tp_drops: list[float] = []
     stale_games = 0
@@ -116,6 +119,12 @@ def aggregate_systemic_leaks(
             elif v == "WON_FIGHT":
                 for tag in f.get("reason_tags", []):
                     combat_win_reasons[tag] += 1
+            if f.get("p_win_fight") is not None:
+                pre_fight_probs.append(float(f["p_win_fight"]))
+            if f.get("execution_residual") is not None:
+                exec_resids.append(float(f["execution_residual"]))
+            if f.get("combat_grade") and f["combat_grade"] != "CONTESTED":
+                combat_grades[f["combat_grade"]] += 1
 
     return {
         "bot_name": bot_name,
@@ -128,6 +137,9 @@ def aggregate_systemic_leaks(
         "median_bank_at_tp": round(sorted(tp_banks)[len(tp_banks) // 2], 0) if tp_banks else 0.0,
         "games_with_stale_intel_90s": stale_games,
         "disaster_fights_by_zone": dict(disaster_zones),
+        "avg_pre_fight_win_prob_pct": round(100.0 * sum(pre_fight_probs) / len(pre_fight_probs), 1) if pre_fight_probs else None,
+        "avg_execution_residual": round(sum(exec_resids) / len(exec_resids), 3) if exec_resids else None,
+        "combat_grades": dict(combat_grades),
         "top_combat_loss_reasons": dict(combat_loss_reasons.most_common(6)),
         "top_combat_win_reasons": dict(combat_win_reasons.most_common(6)),
         "top_missed_levers": {
@@ -260,6 +272,11 @@ def format_systemic_report(summary: dict[str, Any]) -> str:
     )
     if summary["disaster_fights_by_zone"]:
         lines.append(f"Disaster Fights by Zone: {summary['disaster_fights_by_zone']}")
+    if summary.get("avg_pre_fight_win_prob_pct") is not None:
+        lines.append(
+            f"Combat Model Audit     : Avg Pre-Fight P(win) {summary['avg_pre_fight_win_prob_pct']:.1f}% | "
+            f"Micro Residual {summary['avg_execution_residual']:+.3f} | Grades {summary.get('combat_grades', {})}"
+        )
     if summary.get("top_combat_loss_reasons"):
         lines.append(f"Top Combat Loss Reasons: {summary['top_combat_loss_reasons']}")
     if summary.get("top_combat_win_reasons"):
