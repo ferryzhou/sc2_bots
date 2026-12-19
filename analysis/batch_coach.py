@@ -81,6 +81,8 @@ def aggregate_systemic_leaks(
     comp_gains: dict[str, list[float]] = defaultdict(list)
     unforced_types: Counter[str] = Counter()
     disaster_zones: Counter[str] = Counter()
+    combat_loss_reasons: Counter[str] = Counter()
+    combat_win_reasons: Counter[str] = Counter()
     tp_banks: list[float] = []
     tp_drops: list[float] = []
     stale_games = 0
@@ -105,8 +107,15 @@ def aggregate_systemic_leaks(
         for ue in r["unforced_errors"]:
             unforced_types[ue["lever"]] += 1
         for f in r.get("engagements", []):
-            if f.get("verdict") == "DISASTER":
+            v = f.get("verdict")
+            if v == "DISASTER":
                 disaster_zones[f["zone"]] += 1
+            if v in ("DISASTER", "BAD_TRADE"):
+                for tag in f.get("reason_tags", []):
+                    combat_loss_reasons[tag] += 1
+            elif v == "WON_FIGHT":
+                for tag in f.get("reason_tags", []):
+                    combat_win_reasons[tag] += 1
 
     return {
         "bot_name": bot_name,
@@ -119,6 +128,8 @@ def aggregate_systemic_leaks(
         "median_bank_at_tp": round(sorted(tp_banks)[len(tp_banks) // 2], 0) if tp_banks else 0.0,
         "games_with_stale_intel_90s": stale_games,
         "disaster_fights_by_zone": dict(disaster_zones),
+        "top_combat_loss_reasons": dict(combat_loss_reasons.most_common(6)),
+        "top_combat_win_reasons": dict(combat_win_reasons.most_common(6)),
         "top_missed_levers": {
             lv: {
                 "games": v["games"],
@@ -249,6 +260,10 @@ def format_systemic_report(summary: dict[str, Any]) -> str:
     )
     if summary["disaster_fights_by_zone"]:
         lines.append(f"Disaster Fights by Zone: {summary['disaster_fights_by_zone']}")
+    if summary.get("top_combat_loss_reasons"):
+        lines.append(f"Top Combat Loss Reasons: {summary['top_combat_loss_reasons']}")
+    if summary.get("top_combat_win_reasons"):
+        lines.append(f"Top Combat Win Reasons : {summary['top_combat_win_reasons']}")
     if summary["top_missed_levers"]:
         lines.append("\nTop Missed Macro/Tempo Levers:")
         for lv, info in summary["top_missed_levers"].items():

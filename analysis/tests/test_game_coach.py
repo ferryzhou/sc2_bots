@@ -86,6 +86,13 @@ def test_extract_engagements_and_batch_aggregation() -> None:
     assert f["our_workers_lost"] == 10
     assert f["our_lost"] == 1200.0
     assert f["opp_lost"] == 100.0
+    assert "MINERAL_LINE_RAID" in f["reason_tags"]
+    assert f["reasons"] and f["primary_reason"]
+
+    from game_coach import summarize_combat_insights
+
+    ins = summarize_combat_insights(fights)
+    assert len(ins) >= 2 and "MINERAL_LINE_RAID" in ins[1]
 
     fake_rep = {
         "replay": "test.SC2Replay",
@@ -97,13 +104,17 @@ def test_extract_engagements_and_batch_aggregation() -> None:
         "comp_mismatches": [{"our_style": "GATEWAY_CORE", "opp_style": "BIO_MEDIVAC", "recommended_style": "TEMPLAR_STORM", "expected_gain_pp": 3.5}],
         "unforced_errors": [{"lever": "EXPAND"}],
         "engagements": fights,
+        "combat_insights": ins,
         "top_takeaways": [{"headline": "Worst fight at 7:00-7:08 (HOME)."}],
     }
     agg = aggregate_systemic_leaks("TestBot", [fake_rep])
     assert agg["throws_detected"] == 1
     assert agg["disaster_fights_by_zone"]["HOME"] == 1
+    assert agg["top_combat_loss_reasons"]["MINERAL_LINE_RAID"] == 1
     assert agg["unforced_errors_by_lever"]["EXPAND"] == 1
     txt = format_systemic_report(agg)
     assert "Systemic Leak Audit: TestBot" in txt
+    assert "Top Combat Loss Reasons" in txt
+
 
 
