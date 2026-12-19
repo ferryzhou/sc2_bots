@@ -95,6 +95,16 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .ev-list { max-height: 290px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
   .ev-row { background: var(--panel2); border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-size: 12px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .ev-row:hover { border-color: var(--accent); }
+  .fight-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .fight-card { background: var(--panel2); border: 1px solid var(--border); border-left: 4px solid var(--muted); border-radius: 8px; padding: 9px 11px; font-size: 12px; cursor: pointer; transition: border-color 0.15s; }
+  .fight-card:hover { border-color: var(--accent); }
+  .fight-card.DISASTER { border-left-color: var(--red); }
+  .fight-card.BAD_TRADE { border-left-color: var(--orange); }
+  .fight-card.WON_FIGHT { border-left-color: var(--green); }
+  .fight-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+  .zone { font-size: 10px; padding: 1px 6px; border-radius: 5px; font-weight: 700; background: #0f172a; border: 1px solid var(--border); color: var(--muted); }
+  .zone.HOME { color: #fca5a5; border-color: rgba(248,113,113,0.45); }
+  .zone.ENEMY { color: #6ee7b7; border-color: rgba(52,211,153,0.45); }
   .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11.5px; color: var(--muted); }
   .leg-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
 </style>
@@ -103,7 +113,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 <header>
   <div>
     <h1>SC2 Unified Post-Game Coach</h1>
-    <div class="sub">v5 Omniscient + FoW Win-Prob · Macro Telemetry · Layer 1 Army Styles · Layer 2 Simultaneous Levers</div>
+    <div class="sub">v5 Omniscient + FoW Win-Prob · Macro Telemetry · Combat Breakdown · Layer 1 &amp; Layer 2</div>
   </div>
   <div class="sub" id="headerMeta"></div>
 </header>
@@ -165,6 +175,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   <div class="card">
     <h2>3. Layer 1 Army Style Timeline &amp; Recommended Counter-Transitions</h2>
     <div id="styleTimeline"></div>
+  </div>
+
+  <div class="card">
+    <h2>4. Fight-by-Fight Combat Breakdown <span style="font-weight:400;color:var(--muted);font-size:12px;">(click any fight to jump charts to that timestamp)</span></h2>
+    <div class="fight-grid" id="combatGrid"></div>
   </div>
 
   <div class="grid2">
@@ -484,6 +499,33 @@ function jumpToTime(t) {
   jumpTo(bestI);
 }
 
+function renderCombatBreakdown(rep) {
+  const fights = rep.engagements || [];
+  const grid = document.getElementById("combatGrid");
+  if (!grid) return;
+  if (!fights.length) {
+    grid.innerHTML = `<div style="color:var(--muted);font-size:12.5px;">No major combat engagements (&gt;=350 res) detected.</div>`;
+    return;
+  }
+  const vCol = { DISASTER: "var(--red)", BAD_TRADE: "var(--orange)", EVEN: "var(--muted)", WON_FIGHT: "var(--green)" };
+  grid.innerHTML = fights.map(f => {
+    const netS = f.net_trade >= 0 ? `+${Math.round(f.net_trade)}` : `${Math.round(f.net_trade)}`;
+    const ourL = (f.our_top_losses || []).join(", ") || "none";
+    const oppL = (f.opp_top_losses || []).join(", ") || "none";
+    return `
+      <div class="fight-card ${f.verdict}" onclick="jumpToTime(${f.t_start})">
+        <div class="fight-top">
+          <strong style="color:var(--amber)">${f.window_str}</strong>
+          <div><span class="zone ${f.zone}">${f.zone}</span> <strong style="color:${vCol[f.verdict] || 'var(--text)'};font-size:11px;">${f.verdict} (${f.trade_ratio}x)</strong></div>
+        </div>
+        <div style="margin-bottom:3px;">Lost <strong>${Math.round(f.our_lost)}</strong> vs Killed <strong>${Math.round(f.opp_lost)}</strong> (<span style="color:${f.net_trade >= 0 ? 'var(--green)' : 'var(--red)'}">${netS} net</span>)</div>
+        <div style="font-size:11px;color:#fca5a5;">Lost: ${ourL}</div>
+        <div style="font-size:11px;color:#6ee7b7;">Killed: ${oppL}</div>
+      </div>
+    `;
+  }).join("");
+}
+
 function renderAll() {
   const rep = REPORTS[curGameIdx];
   renderTabs();
@@ -492,6 +534,7 @@ function renderAll() {
   renderMacroCharts(rep);
   renderInspector(rep);
   renderStyleTimeline(rep);
+  renderCombatBreakdown(rep);
   renderTakeawaysAndBars(rep);
   renderEvents(rep);
 }

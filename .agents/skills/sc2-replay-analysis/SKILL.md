@@ -98,10 +98,19 @@ is_throw = (not our_won) and (peak_p >= 0.60)
   ```bash
   $PYTHON analysis/macro_decision_eval.py --pool aa:<aa_dir> --pool human:<human_dir> --workers 4
   ```
-- **Unified Post-Game SC2 Replay Coach (`analysis/game_coach.py`):** Single-command coaching report combining `v5` turning points & throw detection, Layer 1 army style counter-transitions, and Layer 2 missed simultaneous macro/tempo windows + optional 3-panel visual scorecard PNG:
-  ```bash
-  $PYTHON analysis/game_coach.py <path/to/replay.SC2Replay> --player-name PhoenixBot --out-png /tmp/coach_card.png
-  ```
+- **Unified Post-Game SC2 Replay Coach & Batch Ladder Audit (`analysis/game_coach.py`, `analysis/coach_viewer.py`, `analysis/batch_coach.py`):**
+  - Single replay (text + PNG scorecard + fight-by-fight combat breakdown):
+    ```bash
+    $PYTHON analysis/game_coach.py <path/to/replay.SC2Replay> --player-name PhoenixBot --out-png /tmp/coach_card.png
+    ```
+  - Interactive multi-game HTML viewer (synchronized win-prob, army, workers, income, bases/bank/tech charts + clickable combat breakdown):
+    ```bash
+    $PYTHON analysis/coach_viewer.py --replay-dir /tmp/my_losses --limit 6 --out-html /tmp/coach_viewer.html
+    ```
+  - 1-command AI Arena batch loss audit + Top-5 Systemic Leaks summary + HTML viewer (reads `AIARENA_RAW_TOKEN` or `AIARENA_API_TOKEN`):
+    ```bash
+    $PYTHON analysis/batch_coach.py --bot-id 772 --bot-name PhoenixBot --limit 30 --out-html /tmp/phoenix_coach.html --out-json /tmp/phoenix_leaks.json
+    ```
 - **Two-Layer Fog-of-War SC2 Director (`analysis/army_style_eval.py` + `analysis/multilabel_macro.py`):**
   - **Layer 1 (`army_style_director.joblib`):** Recommends 1 of 4 race-specific army styles (`Delta_V150` DR-OPE: Protoss `+2.39 pp, z=4.81`, Terran `+3.37 pp, z=8.26`, Zerg `+1.76 pp, z=3.47`) conditioned on scouted opponent style:
     ```python
