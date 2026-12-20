@@ -117,4 +117,38 @@ def test_extract_engagements_and_batch_aggregation() -> None:
     assert "Top Combat Loss Reasons" in txt
 
 
+def test_combat_model_antisymmetry_and_cv_quality():
+    """Verify Replay Combat Win Predictor has exact player-swap antisymmetry and strong online CV AUC."""
+    from combat_model import load_combat_model, predict_combat_outcome
+
+    bundle = load_combat_model()
+    assert bundle is not None, "combat_win_model.joblib must exist"
+    m = bundle["metrics"]
+    assert m["aa_auc"] >= 0.80, f"Expected AI Arena combat AUC >= 0.80, got {m['aa_auc']}"
+    assert m["overall_ece"] <= 0.05, f"Expected ECE <= 0.05, got {m['overall_ece']}"
+
+    s1 = {
+        "army_val": 3200.0, "active_army": 3000.0, "army_supply": 54.0, "army_share": 0.55,
+        "in_prog_army": 400.0, "combat_upgrades": 2.0, "upgrades": 4.0, "tech_val": 1200.0,
+        "splash_val": 600.0, "siege_zone_val": 0.0, "air_army_val": 400.0, "air_uncontested": 0.0,
+        "anti_air_val": 1200.0, "cloak_uncontested": 0.0, "anti_armored_edge": 0.2, "anti_light_edge": 0.1,
+        "static_def_val": 300.0, "bank": 450.0, "supply_block_frac": 0.04, "recent_trade_60s": 200.0,
+        "bases": 3.0, "workers": 58.0, "is_protoss": 1.0, "is_terran": 0.0, "is_zerg": 0.0,
+    }
+    s2 = {
+        "army_val": 2400.0, "active_army": 2300.0, "army_supply": 42.0, "army_share": 0.48,
+        "in_prog_army": 300.0, "combat_upgrades": 1.0, "upgrades": 2.0, "tech_val": 800.0,
+        "splash_val": 0.0, "siege_zone_val": 300.0, "air_army_val": 200.0, "air_uncontested": 0.0,
+        "anti_air_val": 900.0, "cloak_uncontested": 0.0, "anti_armored_edge": -0.1, "anti_light_edge": 0.0,
+        "static_def_val": 450.0, "bank": 900.0, "supply_block_frac": 0.12, "recent_trade_60s": -200.0,
+        "bases": 2.0, "workers": 48.0, "is_protoss": 0.0, "is_terran": 1.0, "is_zerg": 0.0,
+    }
+    out_p1 = predict_combat_outcome(s1, s2, t_start=540, avg_pos=0.72, zone="ENEMY", bundle=bundle)
+    out_p2 = predict_combat_outcome(s2, s1, t_start=540, avg_pos=0.28, zone="HOME", bundle=bundle)
+    assert out_p1 is not None and out_p2 is not None
+    assert abs((out_p1["p_win_fight"] + out_p2["p_win_fight"]) - 1.0) < 1e-9
+    assert abs(out_p1["expected_log_trade"] + out_p2["expected_log_trade"]) < 1e-9
+
+
+
 
