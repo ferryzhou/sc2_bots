@@ -37,9 +37,11 @@ def test_game_coach_on_cached_replay(tmp_path: Path) -> None:
 
     assert report["matchup"][1] == "v"
     assert len(report["timeline"]) >= 2
-    for key in ("income", "opp_income", "opp_bases", "bank", "opp_bank", "tech_val", "opp_tech_val", "sq"):
+    for key in ("p_combat", "income", "opp_income", "opp_bases", "bank", "opp_bank", "tech_val", "opp_tech_val", "sq"):
         assert key in report["timeline"][0]
+    assert 0.0 <= report["timeline"][0]["p_combat"] <= 1.0
     assert "turning_point" in report
+    assert "throw_analysis" in report
     assert isinstance(report["top_takeaways"], list)
     txt = format_text_report(report)
     assert "Unified SC2 Game Coach" in txt
@@ -56,6 +58,7 @@ def test_game_coach_on_cached_replay(tmp_path: Path) -> None:
     assert "__REPORTS_JSON__" not in html_txt
     assert report["replay"] in html_txt
     assert "SC2 Unified Post-Game Coach" in html_txt
+    assert "Combat P(win)" in html_txt
     for svg_id in ("armyChart", "workersChart", "incomeChart", "extraChart", "combatGrid"):
         assert svg_id in html_txt
     assert "engagements" in report
