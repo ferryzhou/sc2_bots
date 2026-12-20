@@ -784,11 +784,24 @@ class StrategyPlanner:
     require `min_hold_s` seconds of persistence before switching, keeping tech/composition stable.
     """
 
-    def __init__(self, min_hold_s: float = 90.0) -> None:
+    def __init__(self, min_hold_s: float = 90.0, defend_hold_s: float = 5.0) -> None:
         self._min_hold_s = min_hold_s
+        self._defend_hold_s = defend_hold_s
         self._active_plan_id: str = ""
         self._committed_at: float = -999.0
         self._committed_plan: Plan | None = None
+        self._defend_hold_until: float = -999.0
+
+    def _apply_posture_hysteresis(self, plan: Plan, now: float) -> Plan:
+        """L099: Hold DEFEND for >=5s once triggered to prevent 0.9s DEFEND<->MACRO army ping-pong."""
+        if plan.posture == Posture.DEFEND:
+            self._defend_hold_until = max(self._defend_hold_until, now + self._defend_hold_s)
+            return plan
+        if plan.posture in (Posture.MACRO, Posture.PRESSURE, Posture.ATTACK) and now < self._defend_hold_until:
+            from dataclasses import replace
+
+            return replace(plan, posture=Posture.DEFEND)
+        return plan
 
     def step(
         self,
@@ -798,12 +811,14 @@ class StrategyPlanner:
     ) -> Plan:
         candidate = compute_plan(snap, intel, assessment)
         if not self._active_plan_id or self._committed_plan is None:
-            self._commit(candidate, snap.time)
-            return candidate
+            out = self._apply_posture_hysteresis(candidate, snap.time)
+            self._commit(out, snap.time)
+            return out
 
         if candidate.plan_id == self._active_plan_id:
-            self._committed_plan = candidate
-            return candidate
+            out = self._apply_posture_hysteresis(candidate, snap.time)
+            self._committed_plan = out
+            return out
 
         # Always allow immediate entry into emergency/capital-air plans, OR immediate first-time
         # anti-air Stargate unlock (L061: never freeze target_stargates=0 for 90s vs Banshees/VoidRays).
@@ -816,11 +831,12 @@ class StrategyPlanner:
             or (self._active_plan_id in ("HOLD_LING_FLOOD", "HOLD_ONE_BASE_ALLIN") and held_s >= 20.0)
         )
         if is_urgent or (held_s >= self._min_hold_s):
-            self._commit(candidate, snap.time)
-            return candidate
+            out = self._apply_posture_hysteresis(candidate, snap.time)
+            self._commit(out, snap.time)
+            return out
 
         # Suppress non-emergency oscillation: keep live posture/economy/win_prob, preserve committed tech/comp
-        return Plan(
+        merged = Plan(
             posture=candidate.posture,
             target_workers=candidate.target_workers,
             target_bases=candidate.target_bases,
@@ -845,6 +861,7 @@ class StrategyPlanner:
             win_prob_estimate=candidate.win_prob_estimate,
             want_mineral_line_cannons=candidate.want_mineral_line_cannons,
         )
+        return self._apply_posture_hysteresis(merged, snap.time)
 
     def _commit(self, plan: Plan, now: float) -> None:
         self._active_plan_id = plan.plan_id
