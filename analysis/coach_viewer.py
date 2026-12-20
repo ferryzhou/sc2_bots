@@ -527,7 +527,7 @@ function renderCombatBreakdown(rep) {
         reasons.map(r => `<div>• ${r}</div>`).join("") + `</div>`
       : "";
     const preHtml = (f.our_army_pre !== undefined && f.opp_army_pre !== undefined)
-      ? `<div style="font-size:10.5px;color:var(--muted);margin-bottom:3px;">Pre-fight army: ${Math.round(f.our_army_pre)} vs ${Math.round(f.opp_army_pre)} | Bank: ${Math.round(f.our_bank_pre || 0)}${f.p_win_fight !== null && f.p_win_fight !== undefined ? ` | <strong style="color:#93c5fd;">P(win): ${Math.round(f.p_win_fight * 100)}%</strong>` : ""}</div>`
+      ? `<div style="font-size:10.5px;color:var(--muted);margin-bottom:3px;">Pre-fight army: ${Math.round(f.our_army_pre)} vs ${Math.round(f.opp_army_pre)} | Bank: ${Math.round(f.our_bank_pre || 0)}${f.p_win_fight !== null && f.p_win_fight !== undefined ? ` | <strong style="color:#93c5fd;">P(win): ${Math.round(f.p_win_fight * 100)}%</strong>` : ""}${f.p_win_fight_fow !== null && f.p_win_fight_fow !== undefined ? ` <span style="color:#a78bfa;">(FoW: ${Math.round(f.p_win_fight_fow * 100)}%)</span>` : ""}</div>`
       : "";
     const gradeMap = {
       MICRO_THROW: ["MICRO THROW", "#f87171"],
