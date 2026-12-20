@@ -517,11 +517,28 @@ class CombatCoordinator:
                 ):
                     local_enemies[s.type_id.name] += 1
             if local_ours and local_enemies:
+                # L100: Wire live Shield Battery defender's advantage & upgrade delta into BattleEval
+                near_bats = sum(
+                    1
+                    for b in (bot.structures(UnitID.SHIELDBATTERY).ready if hasattr(bot, "structures") else [])
+                    if b.position.distance_to(main_centroid) <= 14.0 and getattr(b, "energy", 50.0) >= 20.0
+                )
+                our_up = max(
+                    (getattr(u, "attack_upgrade_level", 0) + getattr(u, "armor_upgrade_level", 0) for u in combat_units),
+                    default=0,
+                )
+                local_e_units = [e for e in bot.enemy_units if e.position.distance_to(main_centroid) <= 18.0]
+                en_up = max(
+                    (getattr(e, "attack_upgrade_level", 0) + getattr(e, "armor_upgrade_level", 0) for e in local_e_units),
+                    default=0,
+                )
                 est = estimate_battle(
                     local_ours,
                     local_enemies,
                     in_siege_zone=bool(blocking_zones),
+                    near_shield_batteries=near_bats,
                     cohesion=cohesion,
+                    our_upgrade_adv=our_up - en_up,
                 )
                 self.last_battle_estimate: BattleEstimate | None = est
                 if self._attack_committed:

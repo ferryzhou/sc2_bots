@@ -44,12 +44,12 @@ UNIT_VALUE_BY_NAME: dict[str, tuple[int, int]] = {
     "widowmine": (75, 25),
     "cyclone": (125, 50),
     "siegetank": (150, 125),
-    "siegetanksieged": (150, 125),
+    "siegetanksieged": (200, 160),
     "thor": (300, 200),
     "vikingfighter": (150, 75),
     "medivac": (100, 100),
     "liberator": (150, 125),
-    "liberatorag": (150, 125),
+    "liberatorag": (195, 160),
     "banshee": (150, 100),
     "raven": (100, 150),
     "battlecruiser": (400, 300),
@@ -61,7 +61,7 @@ UNIT_VALUE_BY_NAME: dict[str, tuple[int, int]] = {
     "hydralisk": (100, 50),
     "lurker": (150, 150),
     "lurkermp": (150, 150),
-    "lurkermpburrowed": (150, 150),
+    "lurkermpburrowed": (195, 185),
     "queen": (150, 0),
     "mutalisk": (100, 100),
     "corruptor": (150, 100),
@@ -118,7 +118,7 @@ def _army_power_and_profile(counts: Mapping[str, int]) -> tuple[float, float, fl
 
 
 def _matchup_multiplier(counts: Mapping[str, int], opp_lg: float, opp_ag: float, opp_air: float) -> float:
-    """Compute counter-synergy multiplier (~0.65..1.35) against opponent's composition profile."""
+    """Compute counter-synergy multiplier (~0.65..1.45) against opponent's composition profile."""
     total = sum(_unit_power(k) * v for k, v in counts.items() if v > 0)
     if total <= 0.0:
         return 1.0
@@ -129,10 +129,15 @@ def _matchup_multiplier(counts: Mapping[str, int], opp_lg: float, opp_ag: float,
     mult = 1.0
     mult += 0.35 * splash_share * opp_lg
     mult += 0.28 * anti_armor_share * opp_ag
+    # L100: Medivac + Bio (Marine/Marauder) healing synergy
+    medivacs = sum(v for k, v in counts.items() if k.lower() == "medivac" and v > 0)
+    bio_cnt = sum(v for k, v in counts.items() if k.lower() in ("marine", "marauder") and v > 0)
+    if medivacs > 0 and bio_cnt >= 4:
+        mult += min(0.18, 0.045 * medivacs)
     if opp_air >= 0.30 and aa_share < opp_air * 0.70:
         # Severe penalty if unable to shoot enemy air
         mult *= max(0.45, 0.55 + 0.60 * (aa_share / max(0.01, opp_air)))
-    return max(0.45, min(1.40, mult))
+    return max(0.45, min(1.45, mult))
 
 
 def estimate_battle(
@@ -173,10 +178,10 @@ def estimate_battle(
     our_eff = (our_raw * our_mult * cohesion_mod * upgrade_mod * siege_penalty) + battery_bonus
     enemy_eff = enemy_raw * enemy_mult
 
-    # Lanchester log-ratio -> well-calibrated win probability (slope=2.2 avoids 0.00/1.00 overconfidence)
+    # Lanchester log-ratio -> calibrated win probability (L100: slope=1.5 cuts overconfident Brier errors)
     ratio = our_eff / max(1.0, enemy_eff)
     log_adv = math.log(max(0.05, ratio))
-    win_prob = 1.0 / (1.0 + math.exp(-2.2 * log_adv))
+    win_prob = 1.0 / (1.0 + math.exp(-1.5 * log_adv))
     expected_trade = round(min(5.0, ratio ** 1.35), 2)
 
     if win_prob >= 0.58:
