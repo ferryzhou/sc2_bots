@@ -126,12 +126,42 @@ def aggregate_systemic_leaks(
             if f.get("combat_grade") and f["combat_grade"] != "CONTESTED":
                 combat_grades[f["combat_grade"]] += 1
 
+    throw_types: Counter[str] = Counter()
+    throw_reasons: Counter[str] = Counter()
+    paper_tiger_games = 0
+    throw_peaks: list[float] = []
+    throw_drops: list[float] = []
+    for r in ordered:
+        ta = r.get("throw_analysis") or {}
+        if ta.get("paper_tiger_lead") or r["summary"].get("paper_tiger_lead"):
+            paper_tiger_games += 1
+        if r["summary"]["was_throw"]:
+            tt = ta.get("throw_type") or r["summary"].get("throw_type") or "REAL_THROW"
+            tr = ta.get("throw_reason") or r["summary"].get("throw_reason") or "UNCLASSIFIED"
+            throw_types[tt] += 1
+            throw_reasons[tr] += 1
+            throw_peaks.append(float(r["summary"]["peak_v5"]) * 100.0)
+            throw_drops.append(float(r["turning_point"]["delta_v5_pp"]))
+
+    n_th = len(throws)
+    throw_metrics = {
+        "throw_rate_of_losses_pct": round(100.0 * n_th / max(len(ordered), 1), 1),
+        "real_throws": throw_types.get("REAL_THROW", 0),
+        "model_blindspots": throw_types.get("MODEL_BLINDSPOT", 0),
+        "real_throw_share_pct": round(100.0 * throw_types.get("REAL_THROW", 0) / max(n_th, 1), 1) if n_th else 0.0,
+        "paper_tiger_games": paper_tiger_games,
+        "avg_peak_v5_on_throws_pct": round(sum(throw_peaks) / n_th, 1) if n_th else 0.0,
+        "median_throw_drop_pp": round(sorted(throw_drops)[n_th // 2], 1) if n_th else 0.0,
+        "throws_by_reason": dict(throw_reasons.most_common()),
+    }
+
     return {
         "bot_name": bot_name,
         "bot_id": bot_id,
         "recent_record": record,
         "coached_losses": len(ordered),
         "throws_detected": len(throws),
+        "throw_metrics": throw_metrics,
         "losses_by_matchup": dict(mu_losses),
         "median_tp_drop_pp": round(sorted(tp_drops)[len(tp_drops) // 2], 1) if tp_drops else 0.0,
         "median_bank_at_tp": round(sorted(tp_banks)[len(tp_banks) // 2], 0) if tp_banks else 0.0,
@@ -167,6 +197,8 @@ def aggregate_systemic_leaks(
                 "peak_v5": round(r["summary"]["peak_v5"] * 100.0, 1),
                 "turning_point": r["turning_point"]["window_str"],
                 "tp_drop_pp": r["turning_point"]["delta_v5_pp"],
+                "throw_type": (r.get("throw_analysis") or {}).get("throw_type", "REAL_THROW"),
+                "throw_reason": (r.get("throw_analysis") or {}).get("throw_reason", "UNCLASSIFIED"),
                 "top_takeaway": r["top_takeaways"][0]["headline"] if r["top_takeaways"] else "",
             }
             for r in throws
@@ -270,6 +302,15 @@ def format_systemic_report(summary: dict[str, Any]) -> str:
         f"Coached Losses: {summary['coached_losses']} | Throws (peak>=65%): {summary['throws_detected']} | "
         f"Median TP Drop: {summary['median_tp_drop_pp']:+.1f} pp | Median Bank @ TP: {int(summary['median_bank_at_tp'])}"
     )
+    tm = summary.get("throw_metrics") or {}
+    if summary["throws_detected"] > 0 and tm:
+        lines.append(
+            f"Throw Breakdown        : {tm.get('throw_rate_of_losses_pct', 0):.1f}% of losses | "
+            f"Real Throws {tm.get('real_throws', 0)} ({tm.get('real_throw_share_pct', 0):.0f}%) vs "
+            f"Model Blind-Spots {tm.get('model_blindspots', 0)} | "
+            f"Paper-Tiger Leads: {tm.get('paper_tiger_games', 0)} | "
+            f"Reasons: {tm.get('throws_by_reason', {})}"
+        )
     if summary["disaster_fights_by_zone"]:
         lines.append(f"Disaster Fights by Zone: {summary['disaster_fights_by_zone']}")
     if summary.get("avg_pre_fight_win_prob_pct") is not None:

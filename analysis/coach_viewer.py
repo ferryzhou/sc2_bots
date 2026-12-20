@@ -227,8 +227,12 @@ function renderTabs() {
 function renderKPIs(rep) {
   const sm = rep.summary, tp = rep.turning_point, cp = rep.coached_player, opp = rep.opponent;
   document.getElementById("headerMeta").textContent = `${rep.replay} · ${cp.name} (${cp.race}) vs ${opp.name} (${opp.race})`;
+  const ta = rep.throw_analysis || {};
+  const throwHint = ta.is_throw
+    ? `${ta.throw_type === "MODEL_BLINDSPOT" ? "Blind-Spot" : "Real Throw"}: ${ta.throw_reason}`
+    : (ta.paper_tiger_lead ? `Paper-Tiger: combat P(win) ${Math.round((ta.p_fight_at_peak || 0) * 100)}%` : `at ${sm.peak_time} -> final ${(sm.final_v5 * 100).toFixed(1)}%`);
   const items = [
-    { lbl: "Peak Win Prob (v5)", val: `${(sm.peak_v5 * 100).toFixed(1)}%`, hint: `at ${sm.peak_time} -> final ${(sm.final_v5 * 100).toFixed(1)}%`, color: sm.was_throw ? "var(--red)" : "var(--accent)" },
+    { lbl: "Peak Win Prob (v5)", val: `${(sm.peak_v5 * 100).toFixed(1)}%`, hint: throwHint, color: sm.was_throw ? (ta.throw_type === "MODEL_BLINDSPOT" ? "var(--amber)" : "var(--red)") : "var(--accent)" },
     { lbl: "Turning Point Swing", val: `${tp.delta_v5_pp > 0 ? '+' : ''}${tp.delta_v5_pp.toFixed(1)} pp`, hint: `${tp.window_str} (bank ${Math.round(tp.bank_at_end)})`, color: tp.delta_v5_pp <= -15 ? "var(--red)" : "var(--text)" },
     { lbl: "Comp Mismatches", val: sm.n_comp_mismatches, hint: "Layer 1 style transition alerts", color: sm.n_comp_mismatches > 0 ? "var(--amber)" : "var(--green)" },
     { lbl: "Missed High-EV Levers", val: sm.n_missed_levers, hint: "Layer 2 positive-lift windows", color: sm.n_missed_levers > 0 ? "var(--orange)" : "var(--green)" },
