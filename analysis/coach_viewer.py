@@ -127,6 +127,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="legend">
         <span><span class="leg-dot" style="background:#38bdf8"></span>v5 Omniscient</span>
         <span><span class="leg-dot" style="background:#93c5fd"></span>FoW Live</span>
+        <span><span class="leg-dot" style="background:#f59e0b"></span>Combat P(win)</span>
         <span><span class="leg-dot" style="background:#f87171"></span>Turning Point</span>
         <span><span class="leg-dot" style="background:#34d399"></span>EXPAND</span>
         <span><span class="leg-dot" style="background:#fb923c"></span>HARASS</span>
@@ -273,6 +274,11 @@ function renderChart(rep) {
   // Lines
   const ptsV5 = tl.map(r => `${xOf(r.t).toFixed(1)},${yOf(r.v5).toFixed(1)}`).join(" ");
   const ptsFoW = tl.map(r => `${xOf(r.t).toFixed(1)},${yOf(r.v_fow).toFixed(1)}`).join(" ");
+  const hasCombat = tl.some(r => r.p_combat !== undefined && r.p_combat !== null);
+  if (hasCombat) {
+    const ptsCmb = tl.map(r => `${xOf(r.t).toFixed(1)},${yOf(r.p_combat ?? 0.5).toFixed(1)}`).join(" ");
+    html += `<polyline points="${ptsCmb}" fill="none" stroke="#f59e0b" stroke-width="2.2" opacity="0.92"/>`;
+  }
   html += `<polyline points="${ptsFoW}" fill="none" stroke="#93c5fd" stroke-width="2" stroke-dasharray="6,4" opacity="0.85"/>`;
   html += `<polyline points="${ptsV5}" fill="none" stroke="#38bdf8" stroke-width="3"/>`;
 
@@ -291,6 +297,9 @@ function renderChart(rep) {
   const cur = tl[curSnapIdx] || tl[0];
   const sx = xOf(cur.t);
   html += `<line id="scrubLine" x1="${sx}" y1="${padT}" x2="${sx}" y2="${H - padB}" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="3,3"/>`;
+  if (hasCombat && cur.p_combat !== undefined && cur.p_combat !== null) {
+    html += `<circle cx="${sx}" cy="${yOf(cur.p_combat)}" r="4.5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.5"/>`;
+  }
   html += `<circle cx="${sx}" cy="${yOf(cur.v5)}" r="6" fill="#fbbf24" stroke="#0f172a" stroke-width="2"/>`;
 
   svg.innerHTML = html;
@@ -404,7 +413,7 @@ function renderInspector(rep) {
   const obsHtml = obsList || `<span style="color:var(--muted)">None</span>`;
   document.getElementById("snapshotInspector").innerHTML = `
     <div class="ins-item"><div class="k">Timestamp</div><div class="v" style="color:var(--amber);font-size:15px;">${r.time_str}</div></div>
-    <div class="ins-item"><div class="k">Win Prob (v5 / FoW)</div><div class="v">${(r.v5*100).toFixed(1)}% / ${(r.v_fow*100).toFixed(1)}%</div></div>
+    <div class="ins-item"><div class="k">Win Prob (v5 / FoW / Combat)</div><div class="v">${(r.v5*100).toFixed(1)}% / ${(r.v_fow*100).toFixed(1)}% / <span style="color:#f59e0b">${r.p_combat !== undefined && r.p_combat !== null ? (r.p_combat*100).toFixed(1)+'%' : 'n/a'}</span></div></div>
     <div class="ins-item"><div class="k">Workers / Bases</div><div class="v">${r.workers} vs ${r.opp_workers} (${r.bases}b vs ${r.opp_bases ?? '?'}b)</div></div>
     <div class="ins-item"><div class="k">Income (Ours / Opp)</div><div class="v">${Math.round(r.income || 0)} / ${Math.round(r.opp_income || 0)}</div></div>
     <div class="ins-item"><div class="k">Army Val (Ours / Opp)</div><div class="v">${Math.round(r.army_val)} / ${Math.round(r.opp_army_val)}</div></div>

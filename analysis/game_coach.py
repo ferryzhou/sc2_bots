@@ -730,12 +730,20 @@ def coach_replay(
                         }
                     )
 
+        b_own_t = cm_mod.extract_role_buckets(ev, target_pid, t)
+        b_opp_t = cm_mod.extract_role_buckets(ev, opp_pid, t)
+        cm_t = cm_mod.predict_combat_outcome(
+            s_now, s_opp, t_start=t, avg_pos=0.5, zone="MID", b_own=b_own_t, b_opp=b_opp_t
+        )
+        p_combat = float(cm_t["p_win_fight"]) if cm_t else 0.5
+
         timeline.append(
             {
                 "t": t,
                 "time_str": _fmt_time(t),
                 "v5": round(v5, 4),
                 "v_fow": round(v_fow, 4),
+                "p_combat": round(p_combat, 4),
                 "our_style": our_style,
                 "opp_style": opp_style,
                 "rec_style": rec_style,
@@ -986,6 +994,9 @@ def render_coaching_scorecard(report: dict[str, Any], out_png: str | Path) -> Pa
     ax1 = fig.add_subplot(gs[0, :])
     ax1.plot(times, v5, color="#1a365d", lw=2.5, label="v5 Omniscient Win Prob (%)")
     ax1.plot(times, vf, color="#3182ce", lw=1.8, ls="--", alpha=0.85, label="FoW Live Win Prob (%)")
+    if all("p_combat" in r for r in tl):
+        pc = np.asarray([r["p_combat"] * 100.0 for r in tl])
+        ax1.plot(times, pc, color="#d97706", lw=2.0, alpha=0.9, label="Combat P(win) MID (%)")
     ax1.axhline(50, color="#718096", lw=0.9, ls=":")
     ax1.axvspan(tp["t_start"] / 60.0, tp["t_end"] / 60.0, color="#feb2b2", alpha=0.45, label=f"Turning Point ({tp['window_str']}, {tp['delta_v5_pp']:+.1f} pp)")
 
