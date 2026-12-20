@@ -1110,6 +1110,17 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l098_sprint16b_late_game_expand_cadence"
     status: codified
 
+  - id: L099
+    date: "2026-12-19"
+    source: "v231_swing12 Telemetry Audit (VeTerran #1 flickered defend<->macro every 0.9s at 722-726s and 845-850s)"
+    layer: strategy
+    symptom: "Army ping-ponged between home defense and rally/attack every 0.9s whenever harass units stepped in and out of the home perimeter."
+    root_cause: "StrategyPlanner held plan_id for 90s but applied zero hysteresis to Posture.DEFEND -> MACRO/ATTACK transitions."
+    safeguards:
+      - "archon/bot/strategy.py (StrategyPlanner._apply_posture_hysteresis: hold DEFEND for >=5.0s before transitioning back to MACRO/PRESSURE/ATTACK)"
+      - "archon/tests/test_five_pillars.py::test_l099_sprint16c_defend_posture_hysteresis"
+    status: codified
+
 
 
 

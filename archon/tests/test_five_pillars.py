@@ -1246,6 +1246,30 @@ class FivePillarTests(unittest.TestCase):
         plan_early = StrategyPlanner().step(snap_early, EnemyRead(race="Terran", seen_bases=2), assess_opponent(EnemyRead(race="Terran", seen_bases=2), 390.0))
         self.assertLessEqual(plan_early.target_bases, 3)
 
+    def test_l099_sprint16c_defend_posture_hysteresis(self) -> None:
+        from bot.strategy import StrategyPlanner
+        from bot.types import MacroSnapshot, Posture
+
+        # L099: Entering DEFEND holds DEFEND for 5.0s before returning to MACRO
+        planner = StrategyPlanner(defend_hold_s=5.0)
+        base_snap = dict(
+            minerals=300, vespene=150, supply_used=90, supply_cap=110, supply_left=20,
+            workers=50, bases=3, pending_bases=0, gateways=6, robos=1, stargates=0,
+            forges=1, has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=2400.0, army_supply=40.0, opening_complete=True,
+        )
+        intel_threat = EnemyRead(race="Terran", seen_bases=2, home_threat_value=600.0, lethal_home_threat=True)
+        intel_calm = EnemyRead(race="Terran", seen_bases=2, home_threat_value=0.0, lethal_home_threat=False)
+
+        p1 = planner.step(MacroSnapshot(time=500.0, **base_snap), intel_threat, assess_opponent(intel_threat, 500.0))
+        self.assertEqual(p1.posture, Posture.DEFEND)
+        # 1.5s later threat flickers away -> must still hold DEFEND
+        p2 = planner.step(MacroSnapshot(time=501.5, **base_snap), intel_calm, assess_opponent(intel_calm, 501.5))
+        self.assertEqual(p2.posture, Posture.DEFEND)
+        # 5.5s later -> cleanly exits DEFEND back to MACRO
+        p3 = planner.step(MacroSnapshot(time=505.5, **base_snap), intel_calm, assess_opponent(intel_calm, 505.5))
+        self.assertNotEqual(p3.posture, Posture.DEFEND)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
