@@ -1165,6 +1165,87 @@ class FivePillarTests(unittest.TestCase):
         self.assertLess(idx_gw, idx_sec)
         self.assertLess(idx_sec, idx_upg)
 
+    def test_l098_sprint16b_late_game_expand_cadence(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.allocator import ProductionState, allocate_production
+        from bot.strategy import StrategyPlanner
+        from bot.types import MacroSnapshot
+
+        planner = StrategyPlanner()
+        # 1. At 11:00 (660s) on 4 bases with 6 Gateways + 2 Stargates, >=40 army supply, >=550m:
+        #    should request 5th Nexus AND allocator should allow_expand without 9-gate lockout.
+        snap_5th = MacroSnapshot(
+            time=660.0,
+            minerals=620,
+            vespene=220,
+            supply_used=128,
+            supply_cap=150,
+            supply_left=22,
+            workers=64,
+            bases=4,
+            pending_bases=0,
+            gateways=6,
+            robos=1,
+            stargates=2,
+            forges=1,
+            has_cyber=True,
+            has_twilight=True,
+            has_robo_bay=False,
+            has_templar=False,
+            army_value=4200.0,
+            army_supply=56.0,
+            opening_complete=True,
+        )
+        intel_t = EnemyRead(race="Terran", seen_bases=4, enemy_army_value=3600.0)
+        plan_5th = planner.step(snap_5th, intel_t, assess_opponent(intel_t, 660.0))
+        self.assertGreaterEqual(plan_5th.target_bases, 5)
+        self.assertTrue(plan_5th.allow_expand)
+
+        pstate = ProductionState(
+            minerals=620,
+            vespene=220,
+            supply_left=22,
+            idle_robos=0,
+            idle_stargates=0,
+            idle_gates=2,
+            total_gates=6,
+            pending_gates=0,
+            total_bases=4,
+            workers=64,
+            unit_counts={UnitID.STALKER: 14, UnitID.ZEALOT: 10},
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.TWILIGHTCOUNCIL}),
+            total_robos=1,
+            total_stargates=2,
+        )
+        dec = allocate_production(pstate, plan_5th)
+        self.assertTrue(dec.allow_expand)
+
+        # 2. Early/mid-game (<480s) must NOT trigger L098 acceleration
+        snap_early = MacroSnapshot(
+            time=390.0,
+            minerals=620,
+            vespene=180,
+            supply_used=76,
+            supply_cap=90,
+            supply_left=14,
+            workers=42,
+            bases=3,
+            pending_bases=0,
+            gateways=6,
+            robos=1,
+            stargates=0,
+            forges=1,
+            has_cyber=True,
+            has_twilight=True,
+            has_robo_bay=False,
+            has_templar=False,
+            army_value=2400.0,
+            army_supply=44.0,
+            opening_complete=True,
+        )
+        plan_early = StrategyPlanner().step(snap_early, EnemyRead(race="Terran", seen_bases=2), assess_opponent(EnemyRead(race="Terran", seen_bases=2), 390.0))
+        self.assertLessEqual(plan_early.target_bases, 3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

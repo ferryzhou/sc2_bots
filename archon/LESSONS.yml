@@ -1098,6 +1098,18 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l096_l097_sprint16a_tier_order_and_pvp_storm"
     status: codified
 
+  - id: L098
+    date: "2026-12-19"
+    source: "Live v2.29 & v2.30 Game Coach Audit (EXPAND missed 49x/+20.6 pp/loss online, +25.0 pp local in 08:00-17:00 macro games)"
+    layer: strategy
+    symptom: "ArchonBot stalled on 3-4 bases during 11:00-17:00 macro games even with >=40 army supply and >=550m banked, while Stargate/Robo builds with 6-8 Gateways were locked out of 5th/6th Nexus by required_gates=(total_bases-1)*3."
+    root_cause: "allocator.py required 9 Gateways for 5th Nexus and 12 for 6th Nexus (blocking Stargate/Robo builds until 700m), and strategy.py waited until 14:00/17:00 for 5th/6th Nexus."
+    safeguards:
+      - "archon/bot/strategy.py (_plan_economy: when t>=630s, pending_bases==0, workers>=56, army_supply>=45, request 5th@10:30/6th@13:30 without minerals>=550 deadlock)"
+      - "archon/bot/allocator.py (_allocate_tier2_infra: cap required_gates at 6 for 4th-6th Nexus, lower bypass to 550m, and reserve 400m from >=200m bank when total_army>=18 & posture!=DEFEND)"
+      - "archon/tests/test_five_pillars.py::test_l098_sprint16b_late_game_expand_cadence"
+    status: codified
+
 
 
 

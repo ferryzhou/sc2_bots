@@ -159,6 +159,20 @@ def _plan_economy(snap: MacroSnapshot, intel: EnemyRead, sit: _Situation, postur
 
     if not intel.lethal_home_threat and t >= 240.0:
         desired_bases = max(desired_bases, min(6, intel.seen_bases))
+    # L098: Late-game macro expand cadence (10:30+): when holding a strong economy (>=56 workers)
+    # and standing army (>=45 supply) with no Nexus pending, request 5th (10:30+) and 6th (13:30+)
+    # Nexus WITHOUT a minerals>=550 chicken-and-egg gate so allocator.py reserves 400m before
+    # WarpGate spending pins minerals below 400m.
+    if (
+        t >= 630.0
+        and not sit.one_base_defense
+        and snap.pending_bases == 0
+        and snap.workers >= 56
+        and snap.army_supply >= 45.0
+    ):
+        late_cap = min(6, 5 + int((t - 630.0) // 180.0))
+        if total_bases < late_cap:
+            desired_bases = max(desired_bases, total_bases + 1)
     if sit.mass_roach and snap.workers >= 32 and snap.minerals >= 400:
         desired_bases = max(desired_bases, 3)
     if sit.one_base_defense:
