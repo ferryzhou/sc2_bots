@@ -118,13 +118,14 @@ def test_extract_engagements_and_batch_aggregation() -> None:
 
 
 def test_combat_model_antisymmetry_and_cv_quality():
-    """Verify Replay Combat Win Predictor has exact player-swap antisymmetry and strong online CV AUC."""
-    from combat_model import load_combat_model, predict_combat_outcome
+    """Verify Replay Combat Win Predictor v2 (Omniscient + FoW) antisymmetry and online CV AUC."""
+    from combat_model import load_combat_model, predict_combat_fow, predict_combat_outcome
 
     bundle = load_combat_model()
     assert bundle is not None, "combat_win_model.joblib must exist"
     m = bundle["metrics"]
     assert m["aa_auc"] >= 0.80, f"Expected AI Arena combat AUC >= 0.80, got {m['aa_auc']}"
+    assert m["fow_aa_auc"] >= 0.80, f"Expected FoW AI Arena combat AUC >= 0.80, got {m['fow_aa_auc']}"
     assert m["overall_ece"] <= 0.05, f"Expected ECE <= 0.05, got {m['overall_ece']}"
 
     s1 = {
@@ -148,6 +149,14 @@ def test_combat_model_antisymmetry_and_cv_quality():
     assert out_p1 is not None and out_p2 is not None
     assert abs((out_p1["p_win_fight"] + out_p2["p_win_fight"]) - 1.0) < 1e-9
     assert abs(out_p1["expected_log_trade"] + out_p2["expected_log_trade"]) < 1e-9
+
+    fow_out = predict_combat_fow(
+        s1, t_start=540, avg_pos=0.72, zone="ENEMY", opp_race="T",
+        scout_mem={"scouted_enemy_bases": 2.0, "scouted_army_val_lag60": 2200.0, "scouted_enemy_tech_tier": 2.0},
+        scout_age_sec=40.0, bundle=bundle,
+    )
+    assert fow_out is not None
+    assert 0.0 <= fow_out["p_win_fight_fow"] <= 1.0
 
 
 

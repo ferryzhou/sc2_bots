@@ -91,9 +91,28 @@ def _diagnose_engagement(
     our_splash = float(s_own.get("splash_val", 0.0)) + float(s_own.get("siege_zone_val", 0.0))
     opp_splash = float(s_opp.get("splash_val", 0.0)) + float(s_opp.get("siege_zone_val", 0.0))
 
-    # Replay Combat Win Predictor (pre-fight win probability & execution residual)
-    cm_pred = cm_mod.predict_combat_outcome(s_own, s_opp, t_start=t_s, avg_pos=avg_pos, zone=zone) if s_own else None
+    # Replay Combat Win Predictor v2 (Omniscient + Fog-of-War)
+    b_own = cm_mod.extract_role_buckets(ev, target_pid, pre_t) if s_own else None
+    b_opp = cm_mod.extract_role_buckets(ev, opp_pid, pre_t) if s_opp else None
+    cm_pred = (
+        cm_mod.predict_combat_outcome(
+            s_own, s_opp, t_start=t_s, avg_pos=avg_pos, zone=zone, b_own=b_own, b_opp=b_opp
+        )
+        if s_own
+        else None
+    )
+    opp_race = (ev.get("players", {}).get(opp_pid, {}).get("race") or "?")[0].upper()
+    fow_pred = None
+    if s_own and ev.get("units"):
+        sm = fow._scout_memory_at(ev, opp_pid, pre_t)
+        sa = mlm.compute_scout_age_sec(ev, target_pid, pre_t)
+        fow_pred = cm_mod.predict_combat_fow(
+            s_own, t_start=t_s, avg_pos=avg_pos, zone=zone, opp_race=opp_race,
+            b_own=b_own, scout_mem=sm, scout_age_sec=sa,
+        )
+
     p_win_fight = cm_pred["p_win_fight"] if cm_pred else None
+    p_win_fight_fow = fow_pred["p_win_fight_fow"] if fow_pred else None
     exp_ratio = cm_pred["expected_trade_ratio"] if cm_pred else None
     actual_lt = max(-2.5, min(2.5, math.log((opp_lost + 200.0) / (our_lost + 200.0))))
     exec_resid = round(actual_lt - cm_pred["expected_log_trade"], 3) if cm_pred else None
@@ -115,6 +134,7 @@ def _diagnose_engagement(
         "our_bank_pre": round(our_bank, 0),
         "upgrade_diff": upg_diff,
         "p_win_fight": p_win_fight,
+        "p_win_fight_fow": p_win_fight_fow,
         "expected_trade_ratio": exp_ratio,
         "execution_residual": exec_resid,
         "combat_grade": combat_grade,
@@ -124,6 +144,15 @@ def _diagnose_engagement(
     reasons: list[str] = []
 
     if verdict in ("DISASTER", "BAD_TRADE"):
+        if (
+            p_win_fight is not None
+            and p_win_fight_fow is not None
+            and (p_win_fight_fow - p_win_fight) >= 0.20
+        ):
+            tags.append("BLINDSIDED_UNSCOUTED")
+            reasons.append(
+                f"Blindsided by unscouted army/tech (FoW looked {p_win_fight_fow * 100:.0f}%, true win prob was {p_win_fight * 100:.0f}%)"
+            )
         if combat_grade == "MICRO_THROW" and p_win_fight is not None:
             tags.append("MICRO_THROW")
             reasons.append(
