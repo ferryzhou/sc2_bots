@@ -486,8 +486,11 @@ def _allocate_tier2_infra(
     # On 2 bases with >=6 standing combat units and not in DEFEND, reserve 400m unconditionally
     # (~17s of 2-base income) so 100-125m WarpGates cannot pin minerals below 180m for 4+ minutes.
     if plan.allow_expand and state.total_bases >= 2:
-        required_gates = 3 if state.total_bases == 2 else (state.total_bases - 1) * 3
-        if state.total_gates >= required_gates or state.minerals >= 700:
+        # L098: Cap required_gates at 6 for 4th-6th Nexus so Stargate/Robo-heavy late-game
+        # builds (6-8 Gateways) are never locked out of 5th/6th Nexus until floating 700m.
+        required_gates = 3 if state.total_bases == 2 else 6
+        min_bypass = 700 if state.total_bases == 2 else 550
+        if state.total_gates >= required_gates or state.minerals >= min_bypass:
             allow_expand = True
             if state.total_bases == 2 and (total_army >= 10 or state.minerals >= 600) and plan.posture != Posture.DEFEND:
                 budget.reserve(400, 0)
@@ -495,6 +498,13 @@ def _allocate_tier2_infra(
                 tech_reserved_m == 0
                 and total_army >= 8
                 and (plan.posture != Posture.DEFEND or total_army >= 12)
+            ):
+                budget.reserve(400, 0)
+            elif (
+                state.total_bases >= 3
+                and total_army >= 18
+                and plan.posture != Posture.DEFEND
+                and budget.avail_m >= 200
             ):
                 budget.reserve(400, 0)
 
