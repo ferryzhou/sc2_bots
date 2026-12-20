@@ -1121,6 +1121,18 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l099_sprint16c_defend_posture_hysteresis"
     status: codified
 
+  - id: L100
+    date: "2026-12-20"
+    source: "Offline 259-Battle Calibration Audit (Terran Brier=0.275 vs 0.160 Zerg; combat.py passed 0 for near_shield_batteries and our_upgrade_adv)"
+    layer: combat
+    symptom: "BattleEval was overconfident vs sieged Terran/Medivac-Bio armies (Terran Brier 0.275) and ignored friendly Shield Batteries and upgrade differentials in live fights."
+    root_cause: "siegetanksieged/liberatorag/lurkermpburrowed shared unsieged values, Medivac+Bio healing had 0 synergy bonus, slope=2.2 was overconfident, and combat.py omitted near_shield_batteries and our_upgrade_adv."
+    safeguards:
+      - "archon/bot/battle_eval.py (boost sieged Tank/Liberator/Lurker power, add Medivac+Bio healing synergy, calibrate slope=1.5)"
+      - "archon/bot/combat.py (pass live near_shield_batteries and our_upgrade_adv into estimate_battle)"
+      - "archon/tests/test_five_pillars.py::test_l100_sprint17a_battle_eval_calibration"
+    status: codified
+
 
 
 

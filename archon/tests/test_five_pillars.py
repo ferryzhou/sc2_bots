@@ -1270,6 +1270,25 @@ class FivePillarTests(unittest.TestCase):
         p3 = planner.step(MacroSnapshot(time=505.5, **base_snap), intel_calm, assess_opponent(intel_calm, 505.5))
         self.assertNotEqual(p3.posture, Posture.DEFEND)
 
+    def test_l100_sprint17a_battle_eval_calibration(self) -> None:
+        from bot.battle_eval import estimate_battle
+
+        # 1. Sieged tanks rate significantly stronger than unsieged tanks
+        ours = {"stalker": 8, "zealot": 6}
+        e_unsieged = estimate_battle(ours, {"siegetank": 3, "marine": 10})
+        e_sieged = estimate_battle(ours, {"siegetanksieged": 3, "marine": 10})
+        self.assertLess(e_sieged.win_prob, e_unsieged.win_prob)
+
+        # 2. Medivac+Bio healing synergy boosts enemy bio power vs Marines alone
+        e_no_med = estimate_battle(ours, {"marine": 16, "marauder": 4})
+        e_med = estimate_battle(ours, {"marine": 16, "marauder": 4, "medivac": 2})
+        self.assertLess(e_med.win_prob, e_no_med.win_prob)
+
+        # 3. Shield Batteries and upgrade advantage visibly improve win_prob
+        e_base = estimate_battle(ours, {"marine": 16, "marauder": 4})
+        e_bat = estimate_battle(ours, {"marine": 16, "marauder": 4}, near_shield_batteries=2, our_upgrade_adv=2)
+        self.assertGreater(e_bat.win_prob, e_base.win_prob)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
