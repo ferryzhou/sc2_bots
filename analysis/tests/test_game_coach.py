@@ -105,16 +105,26 @@ def test_extract_engagements_and_batch_aggregation() -> None:
         "unforced_errors": [{"lever": "EXPAND"}],
         "engagements": fights,
         "combat_insights": ins,
+        "throw_analysis": {
+            "is_throw": True,
+            "throw_type": "REAL_THROW",
+            "throw_reason": "REAL_THROW_WORKER_RAID",
+            "p_fight_at_peak": 0.62,
+            "paper_tiger_lead": False,
+        },
         "top_takeaways": [{"headline": "Worst fight at 7:00-7:08 (HOME)."}],
     }
     agg = aggregate_systemic_leaks("TestBot", [fake_rep])
     assert agg["throws_detected"] == 1
+    assert agg["throw_metrics"]["real_throws"] == 1
+    assert agg["throw_metrics"]["throws_by_reason"]["REAL_THROW_WORKER_RAID"] == 1
     assert agg["disaster_fights_by_zone"]["HOME"] == 1
     assert agg["top_combat_loss_reasons"]["MINERAL_LINE_RAID"] == 1
     assert agg["unforced_errors_by_lever"]["EXPAND"] == 1
     txt = format_systemic_report(agg)
     assert "Systemic Leak Audit: TestBot" in txt
     assert "Top Combat Loss Reasons" in txt
+    assert "Throw Breakdown" in txt
 
 
 def test_combat_model_antisymmetry_and_cv_quality():

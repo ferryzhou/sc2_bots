@@ -312,6 +312,142 @@ def summarize_combat_insights(engagements: list[dict[str, Any]]) -> list[str]:
     return insights
 
 
+def classify_throw(
+    ev: dict[str, Any],
+    target_pid: int,
+    *,
+    pairs: dict[int, dict[str, Any]],
+    peak_t: int,
+    peak_v5: float,
+    won: bool | None,
+    turning_point: dict[str, Any],
+    engagements: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Classify a loss with peak >= 65% into Real Throw vs. Model Blind-Spot with exact root-cause reason."""
+    opp_pid = 3 - target_pid
+    is_throw = bool(won is False and peak_v5 >= 0.65)
+
+    s_pk = pairs[peak_t][f"p{target_pid}"]
+    o_pk = pairs[peak_t][f"p{opp_pid}"]
+    b_own_pk = cm_mod.extract_role_buckets(ev, target_pid, peak_t)
+    b_opp_pk = cm_mod.extract_role_buckets(ev, opp_pid, peak_t)
+    cm_pk = cm_mod.predict_combat_outcome(
+        s_pk, o_pk, t_start=peak_t, avg_pos=0.5, zone="MID", b_own=b_own_pk, b_opp=b_opp_pk
+    )
+    p_fight_pk = float(cm_pk["p_win_fight"]) if cm_pk else 0.5
+    paper_tiger = bool(peak_v5 >= 0.65 and p_fight_pk < 0.45)
+
+    if not is_throw:
+        return {
+            "is_throw": False,
+            "throw_type": "NOT_A_THROW",
+            "throw_reason": "NONE",
+            "p_fight_at_peak": round(p_fight_pk, 3),
+            "paper_tiger_lead": paper_tiger,
+            "explanation": (
+                f"Paper-tiger warning at {_fmt_time(peak_t)}: v5={peak_v5*100:.0f}% eco lead, "
+                f"but combat P(win) was only {p_fight_pk*100:.0f}%."
+                if paper_tiger
+                else ""
+            ),
+        }
+
+    tp_s_t = int(turning_point["t_start"])
+    tp_e_t = int(turning_point["t_end"])
+    worst_drop = float(turning_point["delta_v5_pp"]) / 100.0
+    s_ts = pairs[tp_s_t][f"p{target_pid}"]
+    o_ts = pairs[tp_s_t][f"p{opp_pid}"]
+
+    # Find overlapping engagements during turning point window [tp_s_t - 15, tp_e_t + 15]
+    tp_fights = [
+        e for e in engagements
+        if e["t_end"] >= tp_s_t - 15 and e["t_start"] <= tp_e_t + 15
+    ]
+    our_lost = sum(float(e["our_lost"]) for e in tp_fights)
+    opp_lost = sum(float(e["opp_lost"]) for e in tp_fights)
+    our_w_lost = sum(int(e["our_workers_lost"]) for e in tp_fights)
+    net_trade = opp_lost - our_lost
+    has_big_fight = (our_lost >= 500.0) or (our_w_lost >= 6)
+    worst_tp_fight = min(tp_fights, key=lambda e: e["net_trade"]) if tp_fights else None
+    zone = worst_tp_fight["zone"] if worst_tp_fight else "MID"
+    p_fight_tp = float(worst_tp_fight["p_win_fight"]) if (worst_tp_fight and worst_tp_fight.get("p_win_fight") is not None) else p_fight_pk
+    exec_resid = float(worst_tp_fight["execution_residual"]) if (worst_tp_fight and worst_tp_fight.get("execution_residual") is not None) else 0.0
+
+    eco_greed_allin = (
+        peak_t <= 390
+        and (s_pk["workers"] >= o_pk["workers"] + 5 or s_pk["bases"] > o_pk["bases"])
+        and s_pk["army_val"] <= o_pk["army_val"] * 1.05
+    )
+    comp_blindspot = (not eco_greed_allin) and (p_fight_pk < 0.45) and (s_pk["army_val"] >= o_pk["army_val"] * 0.85)
+    real_micro_throw = has_big_fight and (net_trade <= -450.0) and (p_fight_tp >= 0.55) and (exec_resid <= -0.45)
+    real_worker_raid = (our_w_lost >= 8) and (zone == "HOME")
+    real_macro_throw = (
+        (s_ts["bank"] >= 1500 and s_ts["bank"] > o_ts["bank"] + 500)
+        or (tp_s_t <= 600 and s_ts["supply_block_frac"] >= 0.18)
+        or (s_pk["army_val"] > o_pk["army_val"] + 500 and s_ts["army_val"] < o_ts["army_val"] - 300)
+    )
+    no_fight_cliff = (not has_big_fight) and (worst_drop <= -0.25)
+
+    if eco_greed_allin:
+        reason = "MODEL_BLINDSPOT_ECO_VS_ALLIN"
+        expl = (
+            f"Illusory early lead at {_fmt_time(peak_t)}: v5={peak_v5*100:.0f}% on worker/base greed "
+            f"({int(s_pk['workers'])} vs {int(o_pk['workers'])} workers), but army was {int(s_pk['army_val'])} vs {int(o_pk['army_val'])}."
+        )
+    elif comp_blindspot:
+        reason = "MODEL_BLINDSPOT_COMP_COUNTER"
+        expl = (
+            f"Paper-tiger / comp hard-counter at {_fmt_time(peak_t)}: v5={peak_v5*100:.0f}% on eco/army value, "
+            f"but Combat Predictor already warned only {p_fight_pk*100:.0f}% fight win prob."
+        )
+    elif no_fight_cliff:
+        reason = "MODEL_NOISE_OR_MACRO_DRIFT"
+        expl = (
+            f"Steep {turning_point['delta_v5_pp']:+.1f} pp swing at {turning_point['window_str']} without a major fight "
+            f"(sudden opponent remax/production spike or model drift)."
+        )
+    elif real_micro_throw:
+        reason = "REAL_THROW_MICRO_OR_DIVE"
+        expl = (
+            f"Real micro/positioning throw at {turning_point['window_str']} ({zone}): entered favored "
+            f"({p_fight_tp*100:.0f}% fight win prob), lost {int(our_lost)} vs {int(opp_lost)} res (resid {exec_resid:+.2f})."
+        )
+    elif real_worker_raid:
+        reason = "REAL_THROW_WORKER_RAID"
+        expl = (
+            f"Real throw via home worker raid at {turning_point['window_str']}: lost {our_w_lost} workers "
+            f"at HOME after peaking {peak_v5*100:.0f}%."
+        )
+    elif real_macro_throw:
+        reason = "REAL_THROW_MACRO_FLOAT_OR_SB"
+        expl = (
+            f"Real macro collapse after {_fmt_time(peak_t)} peak ({peak_v5*100:.0f}%): "
+            f"bank {int(s_ts['bank'])}, supply block {s_ts['supply_block_frac']*100:.0f}%."
+        )
+    elif has_big_fight and net_trade <= -400:
+        reason = "REAL_THROW_BAD_ENGAGEMENT"
+        expl = (
+            f"Real throw via bad {zone} engagement at {turning_point['window_str']}: "
+            f"lost {int(our_lost)} vs {int(opp_lost)} res ({int(net_trade):+d} net)."
+        )
+    else:
+        reason = "SLOW_BLEED_OR_OUTMACROED"
+        expl = (
+            f"Slow bleed after peaking {peak_v5*100:.0f}% at {_fmt_time(peak_t)}: "
+            f"gradually out-macro'd without a single decisive blunder."
+        )
+
+    throw_type = "MODEL_BLINDSPOT" if reason.startswith("MODEL_") else "REAL_THROW"
+    return {
+        "is_throw": True,
+        "throw_type": throw_type,
+        "throw_reason": reason,
+        "p_fight_at_peak": round(p_fight_pk, 3),
+        "paper_tiger_lead": paper_tiger,
+        "explanation": expl,
+    }
+
+
 def extract_engagements(
     ev: dict[str, Any],
     target_pid: int,
@@ -746,6 +882,16 @@ def coach_replay(
     # Candidate: Worst Combat Disaster
     engagements = extract_engagements(ev, target_pid, comp_mismatches=comp_mismatches)
     combat_insights = summarize_combat_insights(engagements)
+    throw_analysis = classify_throw(
+        ev,
+        target_pid,
+        pairs=pairs,
+        peak_t=peak_t,
+        peak_v5=peak_v5,
+        won=won,
+        turning_point=turning_point,
+        engagements=engagements,
+    )
     disasters = [e for e in engagements if e["verdict"] == "DISASTER"]
     if disasters:
         worst_f = min(disasters, key=lambda e: e["net_trade"])
@@ -787,6 +933,9 @@ def coach_replay(
             "peak_time": _fmt_time(peak_t),
             "final_v5": round(final_v5, 4),
             "was_throw": was_throw,
+            "throw_type": throw_analysis["throw_type"],
+            "throw_reason": throw_analysis["throw_reason"],
+            "paper_tiger_lead": throw_analysis["paper_tiger_lead"],
             "n_comp_mismatches": len(comp_mismatches),
             "n_missed_levers": len(missed_levers),
             "n_unforced_errors": len(unforced_errors),
@@ -795,6 +944,7 @@ def coach_replay(
             "n_disaster_fights": len(disasters),
         },
         "turning_point": turning_point,
+        "throw_analysis": throw_analysis,
         "top_takeaways": top3,
         "engagements": engagements,
         "combat_insights": combat_insights,
