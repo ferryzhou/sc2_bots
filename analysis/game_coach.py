@@ -779,6 +779,30 @@ def _resolve_target_pid(
     return 1
 
 
+def load_combat_frames(frames_json: str | Path, target_pid: int) -> dict[str, Any] | None:
+    """Load SC2-engine per-frame combat JSON (from render_replay_video.py --export-combat-frames) normalized to target_pid."""
+    p = Path(frames_json)
+    if not p.exists():
+        return None
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    norm_frames: list[list[Any]] = []
+    for item in raw.get("frames", []):
+        if not isinstance(item, list) or len(item) < 2:
+            continue
+        t_sec, units = item[0], item[1]
+        norm_u = []
+        for u in units:
+            # [pid, sh, x, y, hp, hp_max, shield, shield_max, uname]
+            if len(u) >= 9:
+                norm_u.append([1 if int(u[0]) == target_pid else 0, u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8]])
+        norm_frames.append([t_sec, norm_u])
+    return {
+        "sample_hz": raw.get("sample_hz", 2.0),
+        "bounds": raw.get("bounds"),
+        "frames": norm_frames,
+    }
+
+
 def coach_replay(
     replay_path: str | Path,
     *,
@@ -787,6 +811,7 @@ def coach_replay(
     winner_override: int | None = None,
     min_comp_gap_pp: float = 1.5,
     min_lever_lift_pp: float = 1.2,
+    frames_json: str | Path | None = None,
 ) -> dict[str, Any]:
     """Generate a unified coaching report for one SC2 replay."""
     rp = Path(replay_path)
@@ -1160,6 +1185,7 @@ def coach_replay(
         "unforced_errors": unforced_errors[:10],
         "timeline": timeline,
         "minimap": extract_minimap_data(ev, target_pid),
+        "combat_frames": load_combat_frames(frames_json, target_pid) if frames_json else None,
     }
 
 

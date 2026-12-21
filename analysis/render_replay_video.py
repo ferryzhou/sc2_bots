@@ -470,22 +470,140 @@ class ReplayVideoRenderer(BotAI):
             print(f"Done: wrote {self.frames_written} frames ({self.frames_written / self.fps:.1f}s) to {self.output_path}")
 
 
+_CF_WORKERS = frozenset({"PROBE", "SCV", "DRONE", "MULE"})
+_CF_CASTERS = frozenset({"HIGHTEMPLAR", "SENTRY", "ORACLE", "GHOST", "RAVEN", "VIPER", "INFESTOR"})
+_CF_AIR = frozenset({
+    "PHOENIX", "VOIDRAY", "ORACLE", "CARRIER", "TEMPEST", "MOTHERSHIP",
+    "MUTALISK", "CORRUPTOR", "BROODLORD", "VIPER",
+    "VIKINGFIGHTER", "MEDIVAC", "LIBERATOR", "LIBERATORAG", "BANSHEE", "RAVEN", "BATTLECRUISER",
+})
+_CF_TECH = frozenset({
+    "COLOSSUS", "IMMORTAL", "ARCHON", "DISRUPTOR", "SIEGETANK", "SIEGETANKSIEGED",
+    "THOR", "THORAP", "LURKERMP", "LURKERMPBURROWED", "ULTRALISK",
+})
+
+
+def _cf_shape_code(uname: str) -> int:
+    u = uname.upper()
+    if u in _CF_WORKERS:
+        return 1
+    if u in _CF_CASTERS:
+        return 4
+    if u in _CF_AIR:
+        return 3
+    if u in _CF_TECH:
+        return 2
+    return 0
+
+
+class CombatFrameExporter(BotAI):
+    """Steps a .SC2Replay through headless SC2 4.10 and exports per-frame unit positions + HP/shields."""
+
+    def __init__(
+        self,
+        out_json: str,
+        *,
+        sample_hz: float = 2.0,
+        windows: list[tuple[float, float]] | None = None,
+        replay_name: str = "",
+    ) -> None:
+        super().__init__()
+        self.out_json = out_json
+        self.sample_hz = max(0.5, float(sample_hz))
+        self.dt = 1.0 / self.sample_hz
+        self.next_sample = 0.0
+        self.windows = windows
+        self.replay_name = replay_name
+        self.frames: list[list[object]] = []
+        self.bounds: list[float] = [0.0, 200.0, 0.0, 200.0]
+
+    async def on_start(self) -> None:
+        area = self.game_info.playable_area
+        self.bounds = [
+            round(float(area.x), 1),
+            round(float(area.x + area.width), 1),
+            round(float(area.y), 1),
+            round(float(area.y + area.height), 1),
+        ]
+
+    def _in_windows(self, t: float) -> bool:
+        if not self.windows:
+            return True
+        return any(lo <= t <= hi for lo, hi in self.windows)
+
+    async def on_step(self, iteration: int) -> None:
+        t = float(self.time)
+        if t + 1e-6 < self.next_sample:
+            return
+        while self.next_sample <= t + 1e-6:
+            self.next_sample += self.dt
+        if not self._in_windows(t):
+            return
+
+        row_units: list[list[object]] = []
+        for pid, grp in ((1, self.units), (2, self.enemy_units)):
+            for u in grp:
+                uname = u.type_id.name
+                row_units.append(
+                    [
+                        pid,
+                        _cf_shape_code(uname),
+                        round(float(u.position.x), 1),
+                        round(float(u.position.y), 1),
+                        int(round(float(u.health))),
+                        int(round(float(u.health_max))),
+                        int(round(float(u.shield))),
+                        int(round(float(u.shield_max))),
+                        uname.title().replace("_", ""),
+                    ]
+                )
+        if row_units:
+            self.frames.append([round(t, 2), row_units])
+
+    async def on_end(self, game_result) -> None:
+        import json
+
+        payload = {
+            "version": "combat_frames_v1",
+            "replay": self.replay_name,
+            "sample_hz": self.sample_hz,
+            "bounds": self.bounds,
+            "frames": self.frames,
+        }
+        out_p = Path(self.out_json)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        print(f"Exported {len(self.frames)} HD combat frames ({self.sample_hz} Hz) -> {out_p}")
+
+
+def _parse_windows(spec: str) -> list[tuple[float, float]] | None:
+    if not spec.strip():
+        return None
+    out: list[tuple[float, float]] = []
+    for tok in spec.split(","):
+        tok = tok.strip()
+        if "-" in tok:
+            a, b = tok.split("-", 1)
+            out.append((float(a), float(b)))
+    return out or None
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Render a .SC2Replay to a 2D tactical MP4")
+    parser = argparse.ArgumentParser(description="Render a .SC2Replay to MP4 or export per-frame HD combat JSON")
     parser.add_argument("replay", help="Path to .SC2Replay file")
     parser.add_argument("output", nargs="?", help="Output .mp4 path (default: replay path with .mp4)")
     parser.add_argument("--fps", type=int, default=30, help="Output video FPS (default: 30)")
     parser.add_argument("--speed", type=float, default=8.0, help="Game speed multiplier (default: 8.0)")
     parser.add_argument("--size", type=int, default=960, help="Map render size in pixels (default: 960)")
     parser.add_argument("--fog", action="store_true", help="Show Player 1 fog of war instead of full observer vision")
+    parser.add_argument("--export-combat-frames", type=str, default="", help="Export per-frame unit positions & HP/shields JSON for coach_viewer.py instead of MP4")
+    parser.add_argument("--sample-hz", type=float, default=2.0, help="Sampling rate (Hz) for --export-combat-frames (default: 2.0)")
+    parser.add_argument("--windows", type=str, default="", help="Optional comma-separated time windows in sec, e.g. '440-495,715-770'")
     args = parser.parse_args()
 
     replay_path = str(Path(args.replay).resolve())
     if not os.path.isfile(replay_path):
         sys.exit(f"Replay not found: {replay_path}")
-
-    output_path = args.output or str(Path(replay_path).with_suffix(".mp4"))
-    output_path = str(Path(output_path).resolve())
 
     if not args.fog:
         async def _start_replay_no_fog(self, replay_path: str, realtime: bool, observed_id: int = 0):
@@ -510,6 +628,19 @@ def main() -> None:
             return result
 
         Controller.start_replay = _start_replay_no_fog
+
+    if args.export_combat_frames:
+        exporter = CombatFrameExporter(
+            out_json=str(Path(args.export_combat_frames).resolve()),
+            sample_hz=args.sample_hz,
+            windows=_parse_windows(args.windows),
+            replay_name=Path(replay_path).name,
+        )
+        run_replay(exporter, replay_path=replay_path, realtime=False, observed_id=1)
+        return
+
+    output_path = args.output or str(Path(replay_path).with_suffix(".mp4"))
+    output_path = str(Path(output_path).resolve())
 
     renderer = ReplayVideoRenderer(
         output_path=output_path,

@@ -175,5 +175,65 @@ def test_combat_model_antisymmetry_and_cv_quality():
     assert 0.0 <= fow_out["p_win_fight_fow"] <= 1.0
 
 
+def test_load_combat_frames_and_hd_viewer(tmp_path: Path) -> None:
+    """Verify SC2-engine per-frame combat JSON normalization and HD viewer rendering."""
+    import json
+    from analysis.coach_viewer import render_interactive_html
+    from analysis.game_coach import load_combat_frames
+
+    fj = tmp_path / "sample.frames.json"
+    fj.write_text(
+        json.dumps(
+            {
+                "version": "combat_frames_v1",
+                "sample_hz": 2.0,
+                "bounds": [0.0, 160.0, 0.0, 160.0],
+                "frames": [
+                    [
+                        450.0,
+                        [
+                            [1, 0, 80.0, 80.0, 75, 80, 40, 80, "Stalker"],
+                            [2, 2, 86.0, 82.0, 120, 175, 0, 0, "SiegeTankSieged"],
+                        ],
+                    ]
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    cf = load_combat_frames(fj, target_pid=2)
+    assert cf is not None
+    assert cf["sample_hz"] == 2.0
+    assert len(cf["frames"]) == 1
+    # Target pid=2 -> Stalker (pid=1) becomes is_own=0, SiegeTankSieged (pid=2) becomes is_own=1
+    assert cf["frames"][0][1][0][0] == 0
+    assert cf["frames"][0][1][1][0] == 1
+
+    fake_rep = {
+        "replay": "hd_test.SC2Replay",
+        "duration_sec": 600,
+        "duration_str": "10:00",
+        "coached_player": {"pid": 2, "name": "ArchonBot", "race": "P", "won": False},
+        "opponent": {"pid": 1, "name": "Opp", "race": "T"},
+        "matchup": "PvT",
+        "summary": {"peak_v5": 0.7, "peak_time": "7:00", "final_v5": 0.1, "was_throw": True, "n_comp_mismatches": 0, "n_missed_levers": 0, "n_unforced_errors": 0, "n_stale_intel_windows": 0},
+        "turning_point": {"t_start": 420, "t_end": 480, "window_str": "7:00 -> 8:00", "delta_v5_pp": -50.0, "bank_at_end": 200},
+        "top_takeaways": [],
+        "engagements": [],
+        "combat_insights": [],
+        "comp_mismatches": [],
+        "missed_lever_summary": {},
+        "missed_levers": [],
+        "unforced_errors": [],
+        "timeline": [{"t": 420, "time_str": "7:00", "v5": 0.7, "v_fow": 0.65, "p_combat": 0.5, "workers": 45, "opp_workers": 42, "army_val": 2000, "opp_army_val": 2000, "bases": 2, "opp_bases": 2, "bank": 200, "opp_bank": 200, "income": 1500, "opp_income": 1400, "tech_val": 400, "opp_tech_val": 400, "sq": 70, "supply_block_frac": 0.05, "scout_age_sec": 30, "our_style": "GATEWAY_CORE", "opp_style": "BIO_MEDIVAC", "rec_style": "ROBO_SPLASH", "comp_gap_pp": 2.0, "obs_levers": {}, "rec_levers": []}],
+        "minimap": {"bounds": [0, 160, 0, 160], "mains": [[20, 20], [140, 140]], "structs": [], "deaths": [], "pos_snaps": []},
+        "combat_frames": cf,
+    }
+    out_html = render_interactive_html([fake_rep], tmp_path / "hd_coach.html")
+    txt = out_html.read_text(encoding="utf-8")
+    assert "HD ENGINE" in txt and "combat_frames" in txt
+
+
+
 
 
