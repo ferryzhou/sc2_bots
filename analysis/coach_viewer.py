@@ -860,23 +860,62 @@ function renderMinimap(rep) {
   if (zFight) {
     // Live animated Zoom-In Combat Mode driven by current playhead t!
     lastZoomUnits = [];
-    // 1. Find nearest UnitPositionsEvent snapshot timestamp to t for live moving surviving units
-    const posSnaps = mm.pos_snaps || [];
-    let bestPt = null, bestPtDiff = 1e9;
-    for (let i = 0; i < posSnaps.length; i++) {
-      const pt = posSnaps[i][0];
-      const diff = Math.abs(pt - t);
-      if (diff < bestPtDiff && diff <= 35) { bestPtDiff = diff; bestPt = pt; }
-    }
-    if (bestPt !== null) {
-      for (let i = 0; i < posSnaps.length; i++) {
-        const [pt, isOwn, sh, x, y, uname] = posSnaps[i];
-        if (pt !== bestPt) continue;
+    const cf = rep.combat_frames;
+    const hasHD = Boolean(cf && cf.frames && cf.frames.length);
+
+    if (hasHD) {
+      // HD SC2-Engine Per-Frame Mode: exact unit positions + real HP & Shield bars!
+      let bestF = cf.frames[0], bestD = 1e9;
+      for (let i = 0; i < cf.frames.length; i++) {
+        const d = Math.abs(cf.frames[i][0] - t);
+        if (d < bestD) { bestD = d; bestF = cf.frames[i]; }
+      }
+      const ft = bestF[0];
+      const fUnits = bestF[1] || [];
+      for (let i = 0; i < fUnits.length; i++) {
+        const [isOwn, sh, x, y, hp, hpMax, shd, shdMax, uname] = fUnits[i];
         if (x < minX - 2 || x > maxX + 2 || y < minY - 2 || y > maxY + 2) continue;
         const px = sx(x), py = sy(y);
-        const r = sh === 2 || sh === 3 || sh === 4 ? 6.6 : 4.8;
-        drawUnitShape(ctx, px, py, sh, r, isOwn === 1, false, 0.92, unitAbbr(uname));
-        lastZoomUnits.push({ px, py, text: `${isOwn === 1 ? 'Ours' : 'Opp'} · ${uname || 'Unit'} (Alive @ ${fmtSec(pt)})` });
+        const r = sh === 2 || sh === 3 || sh === 4 ? 6.8 : 5.0;
+        drawUnitShape(ctx, px, py, sh, r, isOwn === 1, false, 0.96, unitAbbr(uname));
+        // Real HP & Protoss Shield bars directly below each unit
+        const bw = 18;
+        if (hpMax > 0) {
+          const hr = Math.max(0, Math.min(1, hp / hpMax));
+          ctx.fillStyle = "rgba(15,23,42,0.9)";
+          ctx.fillRect(px - bw / 2, py + r + 2, bw, 3);
+          ctx.fillStyle = hr > 0.5 ? "#4ade80" : (hr > 0.25 ? "#facc15" : "#ef4444");
+          ctx.fillRect(px - bw / 2, py + r + 2, Math.max(1, bw * hr), 3);
+        }
+        if (shdMax > 0) {
+          const sr = Math.max(0, Math.min(1, shd / shdMax));
+          ctx.fillStyle = "rgba(15,23,42,0.9)";
+          ctx.fillRect(px - bw / 2, py + r + 5.5, bw, 2.2);
+          ctx.fillStyle = "#38bdf8";
+          ctx.fillRect(px - bw / 2, py + r + 5.5, Math.max(0, bw * sr), 2.2);
+        }
+        const shTxt = shdMax > 0 ? ` · Shield ${shd}/${shdMax}` : "";
+        lastZoomUnits.push({ px, py, text: `${isOwn === 1 ? 'Ours' : 'Opp'} · ${uname} · HP ${hp}/${hpMax}${shTxt} (t=${ft.toFixed(1)}s)` });
+      }
+    } else {
+      // Tracker fallback: nearest UnitPositionsEvent snapshot to t
+      const posSnaps = mm.pos_snaps || [];
+      let bestPt = null, bestPtDiff = 1e9;
+      for (let i = 0; i < posSnaps.length; i++) {
+        const pt = posSnaps[i][0];
+        const diff = Math.abs(pt - t);
+        if (diff < bestPtDiff && diff <= 35) { bestPtDiff = diff; bestPt = pt; }
+      }
+      if (bestPt !== null) {
+        for (let i = 0; i < posSnaps.length; i++) {
+          const [pt, isOwn, sh, x, y, uname] = posSnaps[i];
+          if (pt !== bestPt) continue;
+          if (x < minX - 2 || x > maxX + 2 || y < minY - 2 || y > maxY + 2) continue;
+          const px = sx(x), py = sy(y);
+          const r = sh === 2 || sh === 3 || sh === 4 ? 6.6 : 4.8;
+          drawUnitShape(ctx, px, py, sh, r, isOwn === 1, false, 0.92, unitAbbr(uname));
+          lastZoomUnits.push({ px, py, text: `${isOwn === 1 ? 'Ours' : 'Opp'} · ${uname || 'Unit'} (Alive @ ${fmtSec(pt)})` });
+        }
       }
     }
 
@@ -895,9 +934,9 @@ function renderMinimap(rep) {
       const baseR = sh === 2 || sh === 3 || sh === 4 ? 6.6 : 5.0;
       if (age <= liveWin) {
         const alpha = Math.max(0.28, 1.0 - age / liveWin);
-        drawUnitShape(ctx, px, py, sh, baseR + (age / liveWin) * 4.5, isOwn === 1, true, alpha, unitAbbr(uname));
-        lastZoomUnits.push({ px, py, text: `${isOwn === 1 ? 'Ours' : 'Opp'} · ${uname || 'Unit'} (Killed @ ${fmtSec(dt)}, ${cost} res)` });
-      } else {
+        drawUnitShape(ctx, px, py, sh, baseR + (age / liveWin) * 4.5, isOwn === 1, true, alpha, hasHD ? "" : unitAbbr(uname));
+        if (!hasHD) lastZoomUnits.push({ px, py, text: `${isOwn === 1 ? 'Ours' : 'Opp'} · ${uname || 'Unit'} (Killed @ ${fmtSec(dt)}, ${cost} res)` });
+      } else if (!hasHD) {
         drawUnitShape(ctx, px, py, sh, baseR * 0.72, isOwn === 1, true, 0.22, "");
       }
     });
@@ -940,12 +979,12 @@ function renderMinimap(rep) {
       };
     }
 
-    // Zoom badge overlay with live playhead clock
-    ctx.fillStyle = "rgba(15,23,42,0.88)";
-    ctx.fillRect(8, 8, 275, 22);
-    ctx.fillStyle = "#fcd34d";
+    // Zoom badge overlay with live playhead clock & HD mode indicator
+    ctx.fillStyle = "rgba(15,23,42,0.9)";
+    ctx.fillRect(8, 8, hasHD ? 340 : 275, 22);
+    ctx.fillStyle = hasHD ? "#4ade80" : "#fcd34d";
     ctx.font = "bold 11px system-ui";
-    ctx.fillText(`🔍 ZOOM ${zFight.window_str} [${zFight.zone}] · t=${fmtSec(t)}`, 14, 23);
+    ctx.fillText(`${hasHD ? 'HD ENGINE' : '🔍 ZOOM'} ${zFight.window_str} [${zFight.zone}] · t=${fmtSec(t)}`, 14, 23);
 
     if (feed) {
       const ourLU = (zFight.our_local_units || []).join(", ") || "none tracked";
@@ -1110,6 +1149,7 @@ def main() -> None:
     ap.add_argument("--replay-dir", type=str, default="", help="Directory of .SC2Replay files")
     ap.add_argument("--limit", type=int, default=5, help="Max replays when using --replay-dir")
     ap.add_argument("--player-name", type=str, default=None)
+    ap.add_argument("--frames-json", type=str, default="", help="Optional SC2-engine per-frame combat JSON (from render_replay_video.py --export-combat-frames)")
     ap.add_argument("--out-html", type=str, required=True)
     args = ap.parse_args()
 
@@ -1120,7 +1160,8 @@ def main() -> None:
     reports: list[dict[str, Any]] = []
     for rp in paths:
         try:
-            rep = gc.coach_replay(rp, player_name=args.player_name)
+            fj = args.frames_json or (rp.with_suffix(".frames.json") if rp.with_suffix(".frames.json").exists() else None)
+            rep = gc.coach_replay(rp, player_name=args.player_name, frames_json=fj)
             reports.append(rep)
         except Exception:
             continue
