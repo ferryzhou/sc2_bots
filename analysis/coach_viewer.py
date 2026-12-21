@@ -662,7 +662,26 @@ function syncChartsToSec(rep, sec) {
   }
 }
 
-function drawUnitShape(ctx, px, py, sh, r, isOwn, died, alpha) {
+const UNIT_ABBR = {
+  Stalker: "STK", Zealot: "ZLT", Adept: "ADP", Sentry: "SNT", Immortal: "IMM", Colossus: "COL",
+  Archon: "ARC", HighTemplar: "HT", DarkTemplar: "DT", Disruptor: "DIS", Phoenix: "PHX",
+  VoidRay: "VR", Oracle: "ORC", Carrier: "CAR", Tempest: "TMP", Mothership: "MS", Probe: "PRB",
+  Marine: "MRN", Marauder: "MRD", Reaper: "RPR", Medivac: "MDV", SiegeTank: "TNK", SiegeTankSieged: "TNK",
+  VikingFighter: "VIK", VikingAssault: "VIK", Liberator: "LIB", LiberatorAG: "LIB", Battlecruiser: "BC",
+  Thor: "THR", Banshee: "BNS", Ghost: "GHO", Raven: "RVN", Hellion: "HLN", Hellbat: "HBT",
+  Cyclone: "CYC", WidowMine: "WM", WidowMineBurrowed: "WM", SCV: "SCV", MULE: "MUL",
+  Zergling: "ZLG", Baneling: "BNG", Roach: "RCH", Ravager: "RAV", Hydralisk: "HYD",
+  Lurker: "LRK", LurkerMP: "LRK", LurkerMPBurrowed: "LRK", Mutalisk: "MUT", Corruptor: "COR",
+  BroodLord: "BL", Ultralisk: "ULT", Viper: "VIP", Infestor: "INF", Queen: "QN", Drone: "DRN",
+};
+function unitAbbr(name) {
+  if (!name) return "";
+  return UNIT_ABBR[name] || name.replace(/[^A-Z]/g, "").slice(0, 3) || name.slice(0, 3).toUpperCase();
+}
+let lastZoomUnits = [];
+let hoverZoomUnit = null;
+
+function drawUnitShape(ctx, px, py, sh, r, isOwn, died, alpha, label) {
   const baseCol = isOwn ? `rgba(56,189,248,${alpha.toFixed(2)})` : `rgba(244,114,182,${alpha.toFixed(2)})`;
   const fillCol = died
     ? (isOwn ? `rgba(248,113,113,${(alpha * 0.35).toFixed(2)})` : `rgba(52,211,153,${(alpha * 0.35).toFixed(2)})`)
@@ -672,7 +691,6 @@ function drawUnitShape(ctx, px, py, sh, r, isOwn, died, alpha) {
   ctx.lineWidth = died ? 1.8 : 1.2;
 
   if (sh === 1) {
-    // Worker: amber X if killed, small amber square if alive
     ctx.strokeStyle = `rgba(251,191,36,${alpha.toFixed(2)})`;
     ctx.fillStyle = `rgba(251,191,36,${alpha.toFixed(2)})`;
     if (died) {
@@ -681,40 +699,36 @@ function drawUnitShape(ctx, px, py, sh, r, isOwn, died, alpha) {
     } else {
       ctx.fillRect(px - r * 0.7, py - r * 0.7, r * 1.4, r * 1.4);
     }
-    return;
-  }
-  ctx.beginPath();
-  if (sh === 3) {
-    // Air: Triangle (▲)
-    ctx.moveTo(px, py - r * 1.25);
-    ctx.lineTo(px + r * 1.15, py + r * 0.95);
-    ctx.lineTo(px - r * 1.15, py + r * 0.95);
-    ctx.closePath();
-  } else if (sh === 2) {
-    // Heavy / Splash Tech: Diamond (◆)
-    ctx.moveTo(px, py - r * 1.3);
-    ctx.lineTo(px + r * 1.2, py);
-    ctx.lineTo(px, py + r * 1.3);
-    ctx.lineTo(px - r * 1.2, py);
-    ctx.closePath();
-  } else if (sh === 4) {
-    // Spellcaster: 5-point Star (★)
-    for (let i = 0; i < 10; i++) {
-      const ang = (Math.PI / 5) * i - Math.PI / 2;
-      const rad = i % 2 === 0 ? r * 1.4 : r * 0.6;
-      const vx = px + Math.cos(ang) * rad, vy = py + Math.sin(ang) * rad;
-      if (i === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
-    }
-    ctx.closePath();
-  } else if (sh === 5) {
-    // Structure: Square
-    ctx.rect(px - r, py - r, r * 2, r * 2);
   } else {
-    // Core Infantry / Gateway: Circle (●)
-    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.beginPath();
+    if (sh === 3) {
+      ctx.moveTo(px, py - r * 1.25); ctx.lineTo(px + r * 1.15, py + r * 0.95); ctx.lineTo(px - r * 1.15, py + r * 0.95); ctx.closePath();
+    } else if (sh === 2) {
+      ctx.moveTo(px, py - r * 1.3); ctx.lineTo(px + r * 1.2, py); ctx.lineTo(px, py + r * 1.3); ctx.lineTo(px - r * 1.2, py); ctx.closePath();
+    } else if (sh === 4) {
+      for (let i = 0; i < 10; i++) {
+        const ang = (Math.PI / 5) * i - Math.PI / 2;
+        const rad = i % 2 === 0 ? r * 1.4 : r * 0.6;
+        const vx = px + Math.cos(ang) * rad, vy = py + Math.sin(ang) * rad;
+        if (i === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+      }
+      ctx.closePath();
+    } else if (sh === 5) {
+      ctx.rect(px - r, py - r, r * 2, r * 2);
+    } else {
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    ctx.stroke();
   }
-  ctx.fill();
-  ctx.stroke();
+
+  if (label && alpha >= 0.4) {
+    ctx.font = "bold 8.5px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillStyle = died ? `rgba(253,230,138,${Math.min(1, alpha + 0.1).toFixed(2)})` : `rgba(241,245,249,${alpha.toFixed(2)})`;
+    ctx.fillText(label, px, py - r - 2.5);
+    ctx.textAlign = "start";
+  }
 }
 
 function zoomToFight(idx) {
@@ -845,6 +859,7 @@ function renderMinimap(rep) {
 
   if (zFight) {
     // Live animated Zoom-In Combat Mode driven by current playhead t!
+    lastZoomUnits = [];
     // 1. Find nearest UnitPositionsEvent snapshot timestamp to t for live moving surviving units
     const posSnaps = mm.pos_snaps || [];
     let bestPt = null, bestPtDiff = 1e9;
@@ -855,11 +870,13 @@ function renderMinimap(rep) {
     }
     if (bestPt !== null) {
       for (let i = 0; i < posSnaps.length; i++) {
-        const [pt, isOwn, sh, x, y] = posSnaps[i];
+        const [pt, isOwn, sh, x, y, uname] = posSnaps[i];
         if (pt !== bestPt) continue;
         if (x < minX - 2 || x > maxX + 2 || y < minY - 2 || y > maxY + 2) continue;
-        const r = sh === 2 || sh === 3 || sh === 4 ? 6.4 : 4.6;
-        drawUnitShape(ctx, sx(x), sy(y), sh, r, isOwn === 1, false, 0.92);
+        const px = sx(x), py = sy(y);
+        const r = sh === 2 || sh === 3 || sh === 4 ? 6.6 : 4.8;
+        drawUnitShape(ctx, px, py, sh, r, isOwn === 1, false, 0.92, unitAbbr(uname));
+        lastZoomUnits.push({ px, py, text: `${isOwn === 1 ? 'Ours' : 'Opp'} · ${uname || 'Unit'} (Alive @ ${fmtSec(pt)})` });
       }
     }
 
@@ -867,22 +884,61 @@ function renderMinimap(rep) {
     const liveWin = 14;
     let liveOurLost = 0, liveOppLost = 0;
     (mm.deaths || []).forEach(d => {
-      const [dt, isOwn, sh, cost, x, y] = d;
+      const [dt, isOwn, sh, cost, x, y, uname] = d;
       if (dt > t || dt < zFight.t_start - 10) return;
       if (x < minX - 2 || x > maxX + 2 || y < minY - 2 || y > maxY + 2) return;
       if (dt >= zFight.t_start) {
         if (isOwn) liveOurLost += cost; else liveOppLost += cost;
       }
+      const px = sx(x), py = sy(y);
       const age = t - dt;
-      const baseR = sh === 2 || sh === 3 || sh === 4 ? 6.4 : 4.8;
+      const baseR = sh === 2 || sh === 3 || sh === 4 ? 6.6 : 5.0;
       if (age <= liveWin) {
-        const alpha = Math.max(0.25, 1.0 - age / liveWin);
-        drawUnitShape(ctx, sx(x), sy(y), sh, baseR + (age / liveWin) * 4.5, isOwn === 1, true, alpha);
+        const alpha = Math.max(0.28, 1.0 - age / liveWin);
+        drawUnitShape(ctx, px, py, sh, baseR + (age / liveWin) * 4.5, isOwn === 1, true, alpha, unitAbbr(uname));
+        lastZoomUnits.push({ px, py, text: `${isOwn === 1 ? 'Ours' : 'Opp'} · ${uname || 'Unit'} (Killed @ ${fmtSec(dt)}, ${cost} res)` });
       } else {
-        // Faint marker for earlier casualties in this fight
-        drawUnitShape(ctx, sx(x), sy(y), sh, baseR * 0.72, isOwn === 1, true, 0.22);
+        drawUnitShape(ctx, px, py, sh, baseR * 0.72, isOwn === 1, true, 0.22, "");
       }
     });
+
+    // Hover tooltip on zoomed canvas
+    if (hoverZoomUnit) {
+      const tip = hoverZoomUnit.text;
+      ctx.font = "bold 10.5px system-ui";
+      const tw = ctx.measureText(tip).width + 12;
+      const bx = Math.min(W - tw - 6, Math.max(6, hoverZoomUnit.px - tw / 2));
+      const by = Math.max(34, hoverZoomUnit.py - 28);
+      ctx.fillStyle = "rgba(15,23,42,0.94)";
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1;
+      ctx.fillRect(bx, by, tw, 19);
+      ctx.strokeRect(bx, by, tw, 19);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(tip, bx + 6, by + 13);
+    }
+
+    if (!cv._mmHoverBound) {
+      cv._mmHoverBound = true;
+      cv.onmousemove = (e) => {
+        if (zoomFightIdx === null || !lastZoomUnits.length) return;
+        const rect = cv.getBoundingClientRect();
+        const mx = ((e.clientX - rect.left) / rect.width) * cv.width;
+        const my = ((e.clientY - rect.top) / rect.height) * cv.height;
+        let best = null, bestD = 18;
+        for (const u of lastZoomUnits) {
+          const d = Math.hypot(u.px - mx, u.py - my);
+          if (d < bestD) { bestD = d; best = u; }
+        }
+        if (best !== hoverZoomUnit) {
+          hoverZoomUnit = best;
+          if (!mmPlaying) renderMinimap(REPORTS[curGameIdx]);
+        }
+      };
+      cv.onmouseleave = () => {
+        if (hoverZoomUnit) { hoverZoomUnit = null; if (!mmPlaying) renderMinimap(REPORTS[curGameIdx]); }
+      };
+    }
 
     // Zoom badge overlay with live playhead clock
     ctx.fillStyle = "rgba(15,23,42,0.88)";
