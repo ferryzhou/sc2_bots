@@ -59,6 +59,8 @@ def test_game_coach_on_cached_replay(tmp_path: Path) -> None:
     assert report["replay"] in html_txt
     assert "SC2 Unified Post-Game Coach" in html_txt
     assert "Combat P(win)" in html_txt
+    assert "sc2-replay-player" in html_txt
+    assert report["replay_player_url"] == "https://ferryzhou.github.io/web-apps/sc2-replay-player/"
     for svg_id in ("armyChart", "workersChart", "incomeChart", "extraChart", "combatGrid"):
         assert svg_id in html_txt
     assert "engagements" in report

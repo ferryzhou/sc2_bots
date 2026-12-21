@@ -107,15 +107,22 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .zone.ENEMY { color: #6ee7b7; border-color: rgba(52,211,153,0.45); }
   .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11.5px; color: var(--muted); }
   .leg-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  .hdr-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; justify-content: flex-end; }
+  .hdr-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 6px; font-size: 11px; font-weight: 600; text-decoration: none; border: 1px solid var(--border); background: var(--bg); color: var(--accent); }
+  .hdr-btn:hover { border-color: var(--accent); background: rgba(56,189,248,0.12); }
+  .hdr-btn.primary { background: rgba(56,189,248,0.15); border-color: rgba(56,189,248,0.5); color: #7dd3fc; }
 </style>
 </head>
 <body>
 <header>
   <div>
     <h1>SC2 Unified Post-Game Coach</h1>
-    <div class="sub">v5 Omniscient + FoW Win-Prob · Macro Telemetry · Combat Breakdown · Layer 1 &amp; Layer 2</div>
+    <div class="sub">v5 Omniscient + FoW Win-Prob · Combat P(win) · Macro Telemetry · Throw Breakdown</div>
   </div>
-  <div class="sub" id="headerMeta"></div>
+  <div style="text-align:right;">
+    <div class="sub" id="headerMeta"></div>
+    <div class="hdr-actions" id="headerActions"></div>
+  </div>
 </header>
 <div class="tabs" id="gameTabs"></div>
 <main>
@@ -228,6 +235,18 @@ function renderTabs() {
 function renderKPIs(rep) {
   const sm = rep.summary, tp = rep.turning_point, cp = rep.coached_player, opp = rep.opponent;
   document.getElementById("headerMeta").textContent = `${rep.replay} · ${cp.name} (${cp.race}) vs ${opp.name} (${opp.race})`;
+  const actBox = document.getElementById("headerActions");
+  if (actBox) {
+    const playerUrl = rep.replay_player_url || "https://ferryzhou.github.io/web-apps/sc2-replay-player/";
+    let btns = `<a class="hdr-btn primary" href="${playerUrl}" target="_blank" rel="noopener">2D Mini Replay Player ↗</a>`;
+    if (rep.match_url) {
+      btns += `<a class="hdr-btn" href="${rep.match_url}" target="_blank" rel="noopener">AI Arena Match #${rep.match_id || ''} ↗</a>`;
+    }
+    if (rep.replay_url) {
+      btns += `<a class="hdr-btn" href="${rep.replay_url}" target="_blank" rel="noopener">Download .SC2Replay ⬇</a>`;
+    }
+    actBox.innerHTML = btns;
+  }
   const ta = rep.throw_analysis || {};
   const throwHint = ta.is_throw
     ? `${ta.throw_type === "MODEL_BLINDSPOT" ? "Blind-Spot" : "Real Throw"}: ${ta.throw_reason}`
