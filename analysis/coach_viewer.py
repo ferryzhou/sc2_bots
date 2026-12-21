@@ -177,6 +177,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           <button class="mm-btn" id="mmPlayBtn" onclick="toggleMinimapPlay()">▶ Play</button>
           <button class="mm-btn" id="mmZoomBtn" onclick="toggleCombatZoom()" style="background:rgba(251,191,36,0.16);color:#fcd34d;border-color:rgba(251,191,36,0.45);">🔍 Zoom Combat</button>
           <select id="mmSpeed" onchange="setMinimapSpeed(this.value)" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 7px;font-size:12px;">
+            <option value="1">1x</option>
             <option value="2">2x</option>
             <option value="4" selected>4x</option>
             <option value="8">8x</option>
@@ -613,18 +614,30 @@ function toggleMinimapPlay() {
   if (mmPlaying) { stopMinimapPlay(); return; }
   const rep = REPORTS[curGameIdx];
   const dur = rep.duration_sec || 600;
-  if (curPlaySec >= dur - 2) curPlaySec = 0;
+  const zf = zoomFightIdx !== null ? (rep.engagements || [])[zoomFightIdx] : null;
+  if (zf) {
+    const lo = Math.max(0, zf.t_start - 4), hi = Math.min(dur, zf.t_end + 6);
+    if (curPlaySec < lo || curPlaySec >= hi - 1) curPlaySec = lo;
+  } else if (curPlaySec >= dur - 2) {
+    curPlaySec = 0;
+  }
   mmPlaying = true;
   const btn = document.getElementById("mmPlayBtn");
   if (btn) btn.textContent = "⏸ Pause";
   mmTimer = setInterval(() => {
     const r = REPORTS[curGameIdx];
     const maxS = r.duration_sec || 600;
-    curPlaySec += Math.max(1, mmSpeed * 0.25);
-    if (curPlaySec >= maxS) { curPlaySec = maxS; stopMinimapPlay(); }
+    const fz = zoomFightIdx !== null ? (r.engagements || [])[zoomFightIdx] : null;
+    curPlaySec += Math.max(0.15, mmSpeed * 0.1);
+    if (fz) {
+      const lo = Math.max(0, fz.t_start - 4), hi = Math.min(maxS, fz.t_end + 6);
+      if (curPlaySec >= hi) curPlaySec = lo;
+    } else if (curPlaySec >= maxS) {
+      curPlaySec = maxS; stopMinimapPlay();
+    }
     syncChartsToSec(r, curPlaySec);
     renderMinimap(r);
-  }, 250);
+  }, 100);
 }
 
 function setMinimapSpeed(v) { mmSpeed = Number(v) || 4; }
@@ -710,9 +723,10 @@ function zoomToFight(idx) {
   const f = (rep.engagements || [])[idx];
   if (!f) return;
   zoomFightIdx = idx;
-  curPlaySec = Math.min(rep.duration_sec || f.t_end, Math.round((f.t_start + f.t_end) / 2));
+  curPlaySec = Math.max(0, f.t_start - 2);
   syncChartsToSec(rep, curPlaySec);
   renderMinimap(rep);
+  toggleMinimapPlay();
   document.getElementById("minimapCanvas")?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
@@ -730,8 +744,9 @@ function toggleCombatZoom() {
       if (d < bestD) { bestD = d; bestI = idx; }
     });
     zoomFightIdx = bestI;
-    curPlaySec = Math.round((fights[bestI].t_start + fights[bestI].t_end) / 2);
+    curPlaySec = Math.max(0, fights[bestI].t_start - 2);
     syncChartsToSec(rep, curPlaySec);
+    if (!mmPlaying) toggleMinimapPlay();
   }
   renderMinimap(rep);
 }
@@ -829,26 +844,59 @@ function renderMinimap(rep) {
   }
 
   if (zFight) {
-    // Zoom-In Combat Mode: draw ALL participating units (solid = alive/survived, hollow/X = killed) with distinct shapes!
-    (zFight.local_units_xy || []).forEach(u => {
-      const [isOwn, sh, died, x, y] = u;
+    // Live animated Zoom-In Combat Mode driven by current playhead t!
+    // 1. Find nearest UnitPositionsEvent snapshot timestamp to t for live moving surviving units
+    const posSnaps = mm.pos_snaps || [];
+    let bestPt = null, bestPtDiff = 1e9;
+    for (let i = 0; i < posSnaps.length; i++) {
+      const pt = posSnaps[i][0];
+      const diff = Math.abs(pt - t);
+      if (diff < bestPtDiff && diff <= 35) { bestPtDiff = diff; bestPt = pt; }
+    }
+    if (bestPt !== null) {
+      for (let i = 0; i < posSnaps.length; i++) {
+        const [pt, isOwn, sh, x, y] = posSnaps[i];
+        if (pt !== bestPt) continue;
+        if (x < minX - 2 || x > maxX + 2 || y < minY - 2 || y > maxY + 2) continue;
+        const r = sh === 2 || sh === 3 || sh === 4 ? 6.4 : 4.6;
+        drawUnitShape(ctx, sx(x), sy(y), sh, r, isOwn === 1, false, 0.92);
+      }
+    }
+
+    // 2. Draw timed battle deaths up to playhead t (recent <=14s pulse & expand; earlier in this fight stay faint)
+    const liveWin = 14;
+    let liveOurLost = 0, liveOppLost = 0;
+    (mm.deaths || []).forEach(d => {
+      const [dt, isOwn, sh, cost, x, y] = d;
+      if (dt > t || dt < zFight.t_start - 10) return;
       if (x < minX - 2 || x > maxX + 2 || y < minY - 2 || y > maxY + 2) return;
-      const r = sh === 2 || sh === 3 || sh === 4 ? 6.2 : 4.6;
-      drawUnitShape(ctx, sx(x), sy(y), sh, r, isOwn === 1, died === 1, died === 1 ? 0.92 : 0.95);
+      if (dt >= zFight.t_start) {
+        if (isOwn) liveOurLost += cost; else liveOppLost += cost;
+      }
+      const age = t - dt;
+      const baseR = sh === 2 || sh === 3 || sh === 4 ? 6.4 : 4.8;
+      if (age <= liveWin) {
+        const alpha = Math.max(0.25, 1.0 - age / liveWin);
+        drawUnitShape(ctx, sx(x), sy(y), sh, baseR + (age / liveWin) * 4.5, isOwn === 1, true, alpha);
+      } else {
+        // Faint marker for earlier casualties in this fight
+        drawUnitShape(ctx, sx(x), sy(y), sh, baseR * 0.72, isOwn === 1, true, 0.22);
+      }
     });
-    // Zoom badge overlay
-    ctx.fillStyle = "rgba(15,23,42,0.85)";
-    ctx.fillRect(8, 8, 225, 22);
+
+    // Zoom badge overlay with live playhead clock
+    ctx.fillStyle = "rgba(15,23,42,0.88)";
+    ctx.fillRect(8, 8, 275, 22);
     ctx.fillStyle = "#fcd34d";
     ctx.font = "bold 11px system-ui";
-    ctx.fillText(`ZOOM: ${zFight.window_str} [${zFight.zone}] (${zFight.verdict})`, 14, 23);
+    ctx.fillText(`🔍 ZOOM ${zFight.window_str} [${zFight.zone}] · t=${fmtSec(t)}`, 14, 23);
 
     if (feed) {
       const ourLU = (zFight.our_local_units || []).join(", ") || "none tracked";
       const oppLU = (zFight.opp_local_units || []).join(", ") || "none tracked";
       const net = Math.round(zFight.net_trade || 0);
       feed.innerHTML = `
-        <div style="font-weight:700;color:#fcd34d;margin-bottom:6px;">🔍 Combat Zoom: ${zFight.window_str} [${zFight.zone}] · ${zFight.verdict} (${zFight.trade_ratio}x)</div>
+        <div style="font-weight:700;color:#fcd34d;margin-bottom:6px;">🔍 Combat Zoom: ${zFight.window_str} [${zFight.zone}] · ${zFight.verdict} (${zFight.trade_ratio}x) · <span style="color:#7dd3fc;">t=${fmtSec(t)}</span></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
           <div style="background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.35);border-radius:6px;padding:7px;">
             <div style="font-size:10.5px;color:#7dd3fc;font-weight:700;">OUR PARTICIPATING ARMY</div>
@@ -861,7 +909,7 @@ function renderMinimap(rep) {
             <div style="font-size:11px;color:#cbd5e1;margin-top:3px;">${oppLU}</div>
           </div>
         </div>
-        <div style="margin-bottom:4px;">Trade: Lost <strong style="color:#fca5a5">${Math.round(zFight.our_lost)}</strong> vs Killed <strong style="color:#6ee7b7">${Math.round(zFight.opp_lost)}</strong> (<span style="color:${net >= 0 ? 'var(--green)' : 'var(--red)'};font-weight:700;">${net >= 0 ? '+' : ''}${net} net</span>) | Global P(win): <strong style="color:#93c5fd;">${zFight.p_win_fight !== null && zFight.p_win_fight !== undefined ? Math.round(zFight.p_win_fight * 100) + '%' : 'n/a'}</strong></div>
+        <div style="margin-bottom:4px;">Live casualties up to <strong>${fmtSec(t)}</strong>: Lost <strong style="color:#fca5a5">${liveOurLost}</strong> vs Killed <strong style="color:#6ee7b7">${liveOppLost}</strong> &nbsp;|&nbsp; Full fight net: <span style="color:${net >= 0 ? 'var(--green)' : 'var(--red)'};font-weight:700;">${net >= 0 ? '+' : ''}${net}</span></div>
         <div style="font-size:11px;color:#fde68a;">${(zFight.reasons || []).map(r => `• ${r}`).join(" &nbsp; ")}</div>
       `;
     }
