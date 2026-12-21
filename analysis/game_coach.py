@@ -527,6 +527,11 @@ def extract_engagements(
             verdict = "EVEN"
 
         t_s, t_e = int(cl[0][0]), int(cl[-1][0])
+        cl_xs = [float(d[3]) for d in cl if d[3] is not None and d[4] is not None]
+        cl_ys = [float(d[4]) for d in cl if d[3] is not None and d[4] is not None]
+        cx = round(float(np.mean(cl_xs)), 1) if cl_xs else None
+        cy = round(float(np.mean(cl_ys)), 1) if cl_ys else None
+
         reason_tags, reasons, pre_ctx = _diagnose_engagement(
             ev,
             target_pid,
@@ -542,12 +547,64 @@ def extract_engagements(
             our_units=our_units,
             comp_mismatches=comp_mismatches,
         )
+
+        # Estimate true local participating army (died units in fight + surviving units in UnitPositionsEvent within 26 tiles)
+        our_part_units: Counter[str] = Counter()
+        opp_part_units: Counter[str] = Counter()
+        our_part_val = 0.0
+        opp_part_val = 0.0
+        local_xy: list[list[Any]] = []
+
+        for sec, d_pid, uname, dx, dy in cl:
+            sh = _unit_shape_code(uname)
+            if dx is not None and dy is not None:
+                local_xy.append([1 if d_pid == target_pid else 0, sh, 1, round(float(dx), 1), round(float(dy), 1), uname])
+            if rf.is_army(uname):
+                c_val = float(rf.val(uname))
+                if d_pid == target_pid:
+                    our_part_units[uname] += 1
+                    our_part_val += c_val
+                elif d_pid == opp_pid:
+                    opp_part_units[uname] += 1
+                    opp_part_val += c_val
+
+        if cx is not None and cy is not None:
+            seen_uids: set[int] = set()
+            for p_sec, p_pid, p_name, px, py, uid in ev.get("pos_events", []):
+                if not (t_s - 22 <= p_sec <= t_e + 18):
+                    continue
+                if uid in seen_uids or not rf.is_army(p_name):
+                    continue
+                if math.hypot(px - cx, py - cy) > 26.0:
+                    continue
+                # Skip if this unit already died inside the fight cluster (already counted above)
+                u_rec = ev.get("units", {}).get(uid)
+                if u_rec and u_rec[3] is not None and t_s <= u_rec[3] <= t_e:
+                    continue
+                seen_uids.add(uid)
+                c_val = float(rf.val(p_name))
+                sh = _unit_shape_code(p_name)
+                local_xy.append([1 if p_pid == target_pid else 0, sh, 0, round(float(px), 1), round(float(py), 1), p_name])
+                if p_pid == target_pid:
+                    our_part_units[p_name] += 1
+                    our_part_val += c_val
+                elif p_pid == opp_pid:
+                    opp_part_units[p_name] += 1
+                    opp_part_val += c_val
+
+        our_pre_a = float(pre_ctx.get("our_army_pre", 0.0))
+        opp_pre_a = float(pre_ctx.get("opp_army_pre", 0.0))
+        our_part_pct = round(min(100.0, 100.0 * our_part_val / max(our_pre_a, 1.0)), 0) if our_pre_a > 0 else 0.0
+        opp_part_pct = round(min(100.0, 100.0 * opp_part_val / max(opp_pre_a, 1.0)), 0) if opp_pre_a > 0 else 0.0
+
         engagements.append(
             {
                 "t_start": t_s,
                 "t_end": t_e,
                 "window_str": f"{_fmt_time(t_s)}-{_fmt_time(t_e)}" if t_e > t_s else _fmt_time(t_s),
                 "zone": zone,
+                "cx": cx,
+                "cy": cy,
                 "our_lost": round(our_lost, 0),
                 "opp_lost": round(opp_lost, 0),
                 "net_trade": round(net_trade, 0),
@@ -556,6 +613,13 @@ def extract_engagements(
                 "opp_workers_lost": opp_w,
                 "our_top_losses": [f"{cnt} {u}" for u, cnt in our_units.most_common(3)],
                 "opp_top_losses": [f"{cnt} {u}" for u, cnt in opp_units.most_common(3)],
+                "our_local_army_val": round(our_part_val, 0),
+                "opp_local_army_val": round(opp_part_val, 0),
+                "our_participation_pct": our_part_pct,
+                "opp_participation_pct": opp_part_pct,
+                "our_local_units": [f"{cnt} {u}" for u, cnt in our_part_units.most_common(6)],
+                "opp_local_units": [f"{cnt} {u}" for u, cnt in opp_part_units.most_common(6)],
+                "local_units_xy": local_xy[:140],
                 "verdict": verdict,
                 "reason_tags": reason_tags,
                 "reasons": reasons,
@@ -569,6 +633,130 @@ def extract_engagements(
         engagements = sorted(engagements, key=lambda e: -(e["our_lost"] + e["opp_lost"]))[:max_engagements]
         engagements.sort(key=lambda e: e["t_start"])
     return engagements
+
+
+_MINIMAP_BASES = frozenset({
+    "Nexus", "CommandCenter", "OrbitalCommand", "PlanetaryFortress", "Hatchery", "Lair", "Hive",
+})
+_MINIMAP_STATIC_DEF = frozenset({
+    "PhotonCannon", "ShieldBattery", "MissileTurret", "Bunker", "SensorTower",
+    "SpineCrawler", "SporeCrawler", "SpineCrawlerUprooted", "SporeCrawlerUprooted",
+})
+_MINIMAP_CASTERS = frozenset({
+    "HighTemplar", "Sentry", "Oracle", "Ghost", "Raven", "Viper", "Infestor",
+})
+_MINIMAP_AIR = frozenset(rf.AIR_UNITS)
+
+
+def _unit_shape_code(uname: str) -> int:
+    """Map SC2 unit name to 2D minimap shape code: 0=Core Circle, 1=Worker, 2=Heavy/Tech Diamond, 3=Air Triangle, 4=Caster Star, 5=Struct."""
+    if uname in rf.WORKERS or uname == "MULE":
+        return 1
+    if uname in _MINIMAP_CASTERS:
+        return 4
+    if uname in _MINIMAP_AIR:
+        return 3
+    if uname in _HIGH_VALUE_TECH_UNITS:
+        return 2
+    if uname in _MINIMAP_BASES or uname in _MINIMAP_STATIC_DEF or not rf.is_army(uname):
+        return 5
+    return 0
+
+
+def extract_minimap_data(ev: dict[str, Any], target_pid: int, *, max_deaths: int = 900, max_pos: int = 1200) -> dict[str, Any]:
+    """Extract compact 2D minimap tracks (bases, structures, timed deaths, and live UnitPositionsEvent snapshots)."""
+    opp_pid = 3 - target_pid
+    xs: list[float] = []
+    ys: list[float] = []
+
+    mains: list[list[float] | None] = []
+    for p in (target_pid, opp_pid):
+        loc = ev.get("main_loc", {}).get(p)
+        if loc and loc[0] is not None and loc[1] is not None:
+            mains.append([round(float(loc[0]), 1), round(float(loc[1]), 1)])
+            xs.append(float(loc[0]))
+            ys.append(float(loc[1]))
+        else:
+            mains.append(None)
+
+    # Index death locations for matching structure destruction times
+    struct_deaths: dict[tuple[int, str], list[tuple[int, float, float]]] = defaultdict(list)
+    deaths_out: list[list[Any]] = []
+    raw_deaths = sorted((d for d in ev.get("death_events", []) if d[1] in (1, 2)), key=lambda x: x[0])
+
+    for sec, d_pid, uname, dx, dy in raw_deaths:
+        if dx is None or dy is None:
+            continue
+        fx, fy = round(float(dx), 1), round(float(dy), 1)
+        xs.append(fx)
+        ys.append(fy)
+        is_own = 1 if d_pid == target_pid else 0
+        cost = float(rf.val(uname))
+        if cost <= 0.0:
+            cost = 50.0 if uname in rf.WORKERS else 0.0
+        sh = _unit_shape_code(uname)
+        if sh == 5:
+            struct_deaths[(d_pid, uname)].append((int(sec), fx, fy))
+        deaths_out.append([int(sec), is_own, sh, int(round(cost)), fx, fy, uname])
+
+    if len(deaths_out) > max_deaths:
+        step = max(1, len(deaths_out) // max_deaths)
+        kept = [d for i, d in enumerate(deaths_out) if d[2] in (1, 2, 3, 4) or d[3] >= 150 or (i % step == 0)]
+        deaths_out = kept[:max_deaths]
+
+    # Live surviving army positions from UnitPositionsEvent
+    pos_out: list[list[Any]] = []
+    for sec, p_pid, uname, px, py, _ in ev.get("pos_events", []):
+        if not rf.is_army(uname):
+            continue
+        fx, fy = round(float(px), 1), round(float(py), 1)
+        xs.append(fx)
+        ys.append(fy)
+        pos_out.append([int(sec), 1 if p_pid == target_pid else 0, _unit_shape_code(uname), fx, fy, uname])
+    if len(pos_out) > max_pos:
+        step = max(1, len(pos_out) // max_pos)
+        pos_out = pos_out[::step][:max_pos]
+
+    # Structures (bases, static defense, production/tech) from init_locs + main bases at t=0
+    structs_out: list[list[Any]] = []
+    for idx_p, p in enumerate((target_pid, opp_pid)):
+        is_own = 1 if idx_p == 0 else 0
+        if mains[idx_p] is not None:
+            structs_out.append([0, 99999, is_own, 1, mains[idx_p][0], mains[idx_p][1]])
+        for sec, uname, sx, sy in ev.get("init_locs", {}).get(p, []):
+            if sx is None or sy is None:
+                continue
+            if rf.is_army(uname) or uname in rf.WORKERS:
+                continue
+            fx, fy = round(float(sx), 1), round(float(sy), 1)
+            xs.append(fx)
+            ys.append(fy)
+            kind = 1 if uname in _MINIMAP_BASES else (2 if uname in _MINIMAP_STATIC_DEF else 0)
+            t_died = 99999
+            for d_sec, d_x, d_y in struct_deaths.get((p, uname), []):
+                if d_sec >= sec and abs(d_x - fx) <= 3.0 and abs(d_y - fy) <= 3.0:
+                    t_died = d_sec
+                    break
+            structs_out.append([int(sec), t_died, is_own, kind, fx, fy])
+
+    if xs and ys:
+        pad = 8.0
+        bounds = [
+            round(min(xs) - pad, 1),
+            round(max(xs) + pad, 1),
+            round(min(ys) - pad, 1),
+            round(max(ys) + pad, 1),
+        ]
+    else:
+        bounds = [0.0, 200.0, 0.0, 200.0]
+
+    return {
+        "bounds": bounds,
+        "mains": mains,
+        "structs": structs_out[:350],
+        "deaths": deaths_out,
+        "pos_snaps": pos_out,
+    }
 
 
 def _resolve_target_pid(
@@ -971,6 +1159,7 @@ def coach_replay(
         "missed_levers": missed_levers[:15],
         "unforced_errors": unforced_errors[:10],
         "timeline": timeline,
+        "minimap": extract_minimap_data(ev, target_pid),
     }
 
 
