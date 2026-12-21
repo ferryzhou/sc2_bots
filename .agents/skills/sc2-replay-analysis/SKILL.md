@@ -98,18 +98,24 @@ is_throw = (not our_won) and (peak_p >= 0.60)
   ```bash
   $PYTHON analysis/macro_decision_eval.py --pool aa:<aa_dir> --pool human:<human_dir> --workers 4
   ```
-- **Unified Post-Game SC2 Replay Coach & Batch Ladder Audit (`analysis/game_coach.py`, `analysis/coach_viewer.py`, `analysis/batch_coach.py`):**
+- **Unified Post-Game SC2 Replay Coach, Combat Win Predictor v2, Throw Metrics & Batch Ladder Audit (`analysis/game_coach.py`, `analysis/combat_model.py`, `analysis/coach_viewer.py`, `analysis/batch_coach.py`):**
+  - **2D Mini SC2 Replay Player (client-side browser playback):** `https://ferryzhou.github.io/web-apps/sc2-replay-player/` — linked directly in every `coach_viewer.py` game header alongside the AI Arena match URL and `.SC2Replay` download link.
+  - **Replay Combat Win Predictor v2 (`analysis/combat_model.py` + `combat_win_model.joblib`):** Omniscient (`0.8625` AI Arena AUC, `0.0161` ECE, exact `<1e-9` antisymmetry) + Fog-of-War (`0.8443` AI Arena AUC = `97.9%` of oracle). Plots the amber `Combat P(win)` trajectory curve alongside `v5` & `FoW`, separates `MICRO_THROW` vs `BAD_FIGHT_SELECTION` vs `MICRO_OUTPLAY`, and flags `BLINDSIDED_UNSCOUTED` traps.
+  - **Throw Metrics & 8-Reason Breakdown (`classify_throw()`):** Separates `REAL_THROW` (`MICRO_OR_DIVE`, `WORKER_RAID`, `MACRO_FLOAT_OR_SB`, `BAD_ENGAGEMENT`, `SLOW_BLEED`) vs `MODEL_BLINDSPOT` (`COMP_COUNTER` / Paper-Tiger leads, `ECO_VS_ALLIN`, `NOISE_OR_MACRO_DRIFT`).
   - Single replay (text + PNG scorecard + fight-by-fight combat breakdown):
     ```bash
-    $PYTHON analysis/game_coach.py <path/to/replay.SC2Replay> --player-name PhoenixBot --out-png /tmp/coach_card.png
+    $PYTHON analysis/game_coach.py <path/to/replay.SC2Replay> --player-name ArchonBot --out-png /tmp/coach_card.png
     ```
-  - Interactive multi-game HTML viewer (synchronized win-prob, army, workers, income, bases/bank/tech charts + clickable combat breakdown):
+  - Interactive multi-game HTML viewer (synchronized win-prob + Combat `P(win)` curve, macro telemetry, clickable fight breakdown, 2D Mini Replay Player & AI Arena links):
     ```bash
     $PYTHON analysis/coach_viewer.py --replay-dir /tmp/my_losses --limit 6 --out-html /tmp/coach_viewer.html
     ```
-  - 1-command AI Arena batch loss audit + Top-5 Systemic Leaks summary + HTML viewer (reads `AIARENA_RAW_TOKEN` or `AIARENA_API_TOKEN`):
+  - 1-command AI Arena live batch audit + Throw Breakdown + Combat Model Audit + HTML viewer (reads `AIARENA_RAW_TOKEN` or `AIARENA_API_TOKEN`):
     ```bash
-    $PYTHON analysis/batch_coach.py --bot-id 772 --bot-name PhoenixBot --limit 30 --out-html /tmp/phoenix_coach.html --out-json /tmp/phoenix_leaks.json
+    # ArchonBot (bot-id 1529)
+    $PYTHON analysis/batch_coach.py --bot-id 1529 --bot-name ArchonBot --limit 30 --max-losses 12 --out-html /tmp/archon_coach.html --out-json /tmp/archon_leaks.json
+    # PhoenixBot (bot-id 772)
+    $PYTHON analysis/batch_coach.py --bot-id 772 --bot-name PhoenixBot --limit 30 --max-losses 12 --out-html /tmp/phoenix_coach.html --out-json /tmp/phoenix_leaks.json
     ```
 - **Two-Layer Fog-of-War SC2 Director (`analysis/army_style_eval.py` + `analysis/multilabel_macro.py`):**
   - **Layer 1 (`army_style_director.joblib`):** Recommends 1 of 4 race-specific army styles (`Delta_V150` DR-OPE: Protoss `+2.39 pp, z=4.81`, Terran `+3.37 pp, z=8.26`, Zerg `+1.76 pp, z=3.47`) conditioned on scouted opponent style:

@@ -247,10 +247,14 @@ def batch_coach_aiarena(
         if not res_list or not res_list[0].get("replay_file"):
             continue
         rp_path = out_dir / f"aa_{mid}.SC2Replay"
+        replay_file_url = res_list[0]["replay_file"]
         try:
-            _download_replay(res_list[0]["replay_file"], rp_path)
+            _download_replay(replay_file_url, rp_path)
             rep = gc.coach_replay(rp_path, pid=our_pid, winner_override=winner_pid)
             rep["coached_player"]["name"] = f"{bot_name} #{mid}"
+            rep["match_id"] = int(mid)
+            rep["match_url"] = f"https://aiarena.net/matches/{mid}/"
+            rep["replay_url"] = replay_file_url
             reports.append(rep)
         except Exception:
             continue
