@@ -351,6 +351,7 @@ def load_replay_events(path: str | Path, include_actions: bool = False) -> dict[
     born_by_pid: dict[int, list[tuple[int, str]]] = defaultdict(list)
     init_locs: dict[int, list[tuple[int, str, float, float]]] = defaultdict(list)
     death_events: list[tuple[int, int, str, float, float]] = []  # (sec, owner_pid, name, x, y)
+    pos_events: list[tuple[int, int, str, float, float, int]] = []  # (sec, owner_pid, name, x, y, uid)
     main_loc: dict[int, tuple[float, float]] = {}
     stats: dict[int, list[Any]] = defaultdict(list)
     upgrades: dict[int, list[tuple[int, str]]] = defaultdict(list)
@@ -389,6 +390,15 @@ def load_replay_events(path: str | Path, include_actions: bool = False) -> dict[
                     owner, uname = units[e.unit_id][0], units[e.unit_id][1]
                     if owner in (1, 2):
                         death_events.append((e.second, owner, uname, float(ex), float(ey)))
+        elif ename == "UnitPositionsEvent":
+            u_map = getattr(e, "units", None) or {}
+            sec = int(getattr(e, "second", 0) or 0)
+            for u_obj, xy in u_map.items():
+                uid = getattr(u_obj, "id", None)
+                if uid in units and xy and len(xy) >= 2:
+                    owner, uname = units[uid][0], units[uid][1]
+                    if owner in (1, 2):
+                        pos_events.append((sec, owner, uname, float(xy[0]), float(xy[1]), int(uid)))
         elif ename == "PlayerStatsEvent":
             stats[e.pid].append(e)
         elif ename == "UpgradeCompleteEvent":
@@ -454,6 +464,7 @@ def load_replay_events(path: str | Path, include_actions: bool = False) -> dict[
         "born_by_pid": born_by_pid,
         "init_locs": init_locs,
         "death_events": death_events,
+        "pos_events": pos_events,
         "main_loc": main_loc,
         "stats": stats,
         "upgrades": upgrades,

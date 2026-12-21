@@ -158,18 +158,24 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
   <div class="card">
     <h2>
-      <span>2. Built-In 2D Tactical Minimap Player <span style="font-weight:400;color:var(--muted);font-size:12px;">(preloaded — zero download/upload; synced with charts &amp; fight cards)</span></span>
+      <span>2. Built-In 2D Tactical Minimap &amp; Combat Zoom-In <span style="font-weight:400;color:var(--muted);font-size:12px;">(click any Fight Card below to zoom in &amp; inspect participating armies)</span></span>
       <div class="legend">
-        <span><span class="leg-dot" style="background:#38bdf8"></span>Our Bases / Losses</span>
-        <span><span class="leg-dot" style="background:#f472b6"></span>Opp Bases / Losses</span>
-        <span><span class="leg-dot" style="background:#fbbf24"></span>Worker Death (×)</span>
+        <span><span class="leg-dot" style="background:#38bdf8"></span>Ours</span>
+        <span><span class="leg-dot" style="background:#f472b6"></span>Opponent</span>
+        <span><span class="leg-dot" style="background:#fbbf24"></span>Worker</span>
       </div>
     </h2>
     <div class="mm-wrap">
-      <canvas id="minimapCanvas" class="mm-canvas" width="360" height="320"></canvas>
+      <div>
+        <canvas id="minimapCanvas" class="mm-canvas" width="360" height="320"></canvas>
+        <div style="font-size:10.5px;color:var(--muted);margin-top:6px;line-height:1.4;">
+          Shapes: <strong>●</strong> Core · <strong>◆</strong> Heavy/Tech · <strong>▲</strong> Air · <strong>★</strong> Caster · <strong>×</strong> Worker &nbsp;|&nbsp; Solid = Alive · Ring = Killed
+        </div>
+      </div>
       <div>
         <div class="mm-ctrl">
           <button class="mm-btn" id="mmPlayBtn" onclick="toggleMinimapPlay()">▶ Play</button>
+          <button class="mm-btn" id="mmZoomBtn" onclick="toggleCombatZoom()" style="background:rgba(251,191,36,0.16);color:#fcd34d;border-color:rgba(251,191,36,0.45);">🔍 Zoom Combat</button>
           <select id="mmSpeed" onchange="setMinimapSpeed(this.value)" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 7px;font-size:12px;">
             <option value="2">2x</option>
             <option value="4" selected>4x</option>
@@ -179,7 +185,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           <input type="range" id="mmSlider" class="mm-slider" min="0" max="600" value="180" oninput="onMinimapSlide(this.value)" />
           <strong id="mmTimeLbl" style="color:var(--amber);font-size:13px;min-width:84px;text-align:right;">3:00</strong>
           <label style="font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:4px;cursor:pointer;">
-            <input type="checkbox" id="mmHeatmap" onchange="renderMinimap(REPORTS[curGameIdx])" /> Full-Game Heatmap
+            <input type="checkbox" id="mmHeatmap" onchange="renderMinimap(REPORTS[curGameIdx])" /> Heatmap
           </label>
         </div>
         <div class="mm-feed" id="mmFeed"></div>
@@ -256,6 +262,7 @@ let curPlaySec = 180;
 let mmPlaying = false;
 let mmSpeed = 4;
 let mmTimer = null;
+let zoomFightIdx = null;
 
 function fmtRes(won) { return won === true ? "WIN" : (won === false ? "LOSS" : "GAME"); }
 function fmtSec(s) { const m = Math.floor(s / 60), r = Math.floor(s % 60); return `${m}:${r < 10 ? '0' : ''}${r}`; }
@@ -283,6 +290,7 @@ function renderTabs() {
       curGameIdx = i;
       curSnapIdx = 0;
       curFilter = "ALL";
+      zoomFightIdx = null;
       const tpT = rep.turning_point ? rep.turning_point.t_start : (rep.timeline[0]?.t || 180);
       curPlaySec = tpT;
       renderAll();
@@ -641,15 +649,113 @@ function syncChartsToSec(rep, sec) {
   }
 }
 
+function drawUnitShape(ctx, px, py, sh, r, isOwn, died, alpha) {
+  const baseCol = isOwn ? `rgba(56,189,248,${alpha.toFixed(2)})` : `rgba(244,114,182,${alpha.toFixed(2)})`;
+  const fillCol = died
+    ? (isOwn ? `rgba(248,113,113,${(alpha * 0.35).toFixed(2)})` : `rgba(52,211,153,${(alpha * 0.35).toFixed(2)})`)
+    : baseCol;
+  ctx.strokeStyle = baseCol;
+  ctx.fillStyle = fillCol;
+  ctx.lineWidth = died ? 1.8 : 1.2;
+
+  if (sh === 1) {
+    // Worker: amber X if killed, small amber square if alive
+    ctx.strokeStyle = `rgba(251,191,36,${alpha.toFixed(2)})`;
+    ctx.fillStyle = `rgba(251,191,36,${alpha.toFixed(2)})`;
+    if (died) {
+      ctx.beginPath(); ctx.moveTo(px - r, py - r); ctx.lineTo(px + r, py + r);
+      ctx.moveTo(px + r, py - r); ctx.lineTo(px - r, py + r); ctx.stroke();
+    } else {
+      ctx.fillRect(px - r * 0.7, py - r * 0.7, r * 1.4, r * 1.4);
+    }
+    return;
+  }
+  ctx.beginPath();
+  if (sh === 3) {
+    // Air: Triangle (▲)
+    ctx.moveTo(px, py - r * 1.25);
+    ctx.lineTo(px + r * 1.15, py + r * 0.95);
+    ctx.lineTo(px - r * 1.15, py + r * 0.95);
+    ctx.closePath();
+  } else if (sh === 2) {
+    // Heavy / Splash Tech: Diamond (◆)
+    ctx.moveTo(px, py - r * 1.3);
+    ctx.lineTo(px + r * 1.2, py);
+    ctx.lineTo(px, py + r * 1.3);
+    ctx.lineTo(px - r * 1.2, py);
+    ctx.closePath();
+  } else if (sh === 4) {
+    // Spellcaster: 5-point Star (★)
+    for (let i = 0; i < 10; i++) {
+      const ang = (Math.PI / 5) * i - Math.PI / 2;
+      const rad = i % 2 === 0 ? r * 1.4 : r * 0.6;
+      const vx = px + Math.cos(ang) * rad, vy = py + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+  } else if (sh === 5) {
+    // Structure: Square
+    ctx.rect(px - r, py - r, r * 2, r * 2);
+  } else {
+    // Core Infantry / Gateway: Circle (●)
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+  }
+  ctx.fill();
+  ctx.stroke();
+}
+
+function zoomToFight(idx) {
+  stopMinimapPlay();
+  const rep = REPORTS[curGameIdx];
+  const f = (rep.engagements || [])[idx];
+  if (!f) return;
+  zoomFightIdx = idx;
+  curPlaySec = Math.min(rep.duration_sec || f.t_end, Math.round((f.t_start + f.t_end) / 2));
+  syncChartsToSec(rep, curPlaySec);
+  renderMinimap(rep);
+  document.getElementById("minimapCanvas")?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function toggleCombatZoom() {
+  const rep = REPORTS[curGameIdx];
+  if (zoomFightIdx !== null) {
+    zoomFightIdx = null;
+  } else {
+    const fights = rep.engagements || [];
+    if (!fights.length) return;
+    let bestI = 0, bestD = 1e9;
+    fights.forEach((f, idx) => {
+      const midT = (f.t_start + f.t_end) / 2;
+      const d = Math.abs(midT - curPlaySec);
+      if (d < bestD) { bestD = d; bestI = idx; }
+    });
+    zoomFightIdx = bestI;
+    curPlaySec = Math.round((fights[bestI].t_start + fights[bestI].t_end) / 2);
+    syncChartsToSec(rep, curPlaySec);
+  }
+  renderMinimap(rep);
+}
+
 function renderMinimap(rep) {
   const cv = document.getElementById("minimapCanvas");
   const feed = document.getElementById("mmFeed");
   const slider = document.getElementById("mmSlider");
   const lbl = document.getElementById("mmTimeLbl");
+  const zBtn = document.getElementById("mmZoomBtn");
   if (!cv) return;
   const dur = rep.duration_sec || 600;
   if (slider) { slider.max = dur; slider.value = Math.round(curPlaySec); }
   if (lbl) lbl.textContent = `${fmtSec(curPlaySec)} / ${rep.duration_str}`;
+
+  const fights = rep.engagements || [];
+  const zFight = (zoomFightIdx !== null && fights[zoomFightIdx] && fights[zoomFightIdx].cx !== null && fights[zoomFightIdx].cx !== undefined)
+    ? fights[zoomFightIdx]
+    : null;
+  if (zBtn) {
+    zBtn.textContent = zFight ? "🗺 Full Map" : "🔍 Zoom Combat";
+    zBtn.style.background = zFight ? "rgba(52,211,153,0.2)" : "rgba(251,191,36,0.16)";
+    zBtn.style.color = zFight ? "#6ee7b7" : "#fcd34d";
+  }
 
   const ctx = cv.getContext("2d");
   const W = cv.width, H = cv.height;
@@ -665,9 +771,14 @@ function renderMinimap(rep) {
     return;
   }
 
-  const [minX, maxX, minY, maxY] = mm.bounds;
-  const spanX = Math.max(20, maxX - minX), spanY = Math.max(20, maxY - minY);
-  const pad = 18;
+  let [minX, maxX, minY, maxY] = mm.bounds;
+  if (zFight) {
+    const rad = 28;
+    minX = zFight.cx - rad; maxX = zFight.cx + rad;
+    minY = zFight.cy - rad; maxY = zFight.cy + rad;
+  }
+  const spanX = Math.max(16, maxX - minX), spanY = Math.max(16, maxY - minY);
+  const pad = 16;
   const scale = Math.min((W - 2 * pad) / spanX, (H - 2 * pad) / spanY);
   const offX = (W - spanX * scale) / 2;
   const offY = (H - spanY * scale) / 2;
@@ -675,7 +786,7 @@ function renderMinimap(rep) {
   const sy = y => H - (offY + (y - minY) * scale);
 
   // Subtle tactical grid
-  ctx.strokeStyle = "rgba(51,65,85,0.35)";
+  ctx.strokeStyle = zFight ? "rgba(56,189,248,0.18)" : "rgba(51,65,85,0.35)";
   ctx.lineWidth = 1;
   for (let i = 1; i < 4; i++) {
     ctx.beginPath(); ctx.moveTo((W * i) / 4, 0); ctx.lineTo((W * i) / 4, H); ctx.stroke();
@@ -687,64 +798,102 @@ function renderMinimap(rep) {
   (mm.structs || []).forEach(st => {
     const [tb, td, isOwn, kind, x, y] = st;
     if (tb > t || td <= t) return;
+    if (x < minX - 4 || x > maxX + 4 || y < minY - 4 || y > maxY + 4) return;
     const px = sx(x), py = sy(y);
     const col = isOwn ? "#38bdf8" : "#f472b6";
+    const mult = zFight ? 1.6 : 1.0;
     if (kind === 1) {
-      // Base / Townhall
-      ctx.fillStyle = isOwn ? "rgba(56,189,248,0.28)" : "rgba(244,114,182,0.28)";
+      ctx.fillStyle = isOwn ? "rgba(56,189,248,0.22)" : "rgba(244,114,182,0.22)";
       ctx.strokeStyle = col;
       ctx.lineWidth = 2;
-      ctx.fillRect(px - 6, py - 6, 12, 12);
-      ctx.strokeRect(px - 6, py - 6, 12, 12);
+      const sz = 6 * mult;
+      ctx.fillRect(px - sz, py - sz, sz * 2, sz * 2);
+      ctx.strokeRect(px - sz, py - sz, sz * 2, sz * 2);
     } else if (kind === 2) {
-      // Static defense diamond
       ctx.fillStyle = col;
+      const sz = 4 * mult;
       ctx.beginPath();
-      ctx.moveTo(px, py - 4); ctx.lineTo(px + 4, py); ctx.lineTo(px, py + 4); ctx.lineTo(px - 4, py);
+      ctx.moveTo(px, py - sz); ctx.lineTo(px + sz, py); ctx.lineTo(px, py + sz); ctx.lineTo(px - sz, py);
       ctx.closePath(); ctx.fill();
     } else {
-      ctx.fillStyle = isOwn ? "rgba(56,189,248,0.55)" : "rgba(244,114,182,0.55)";
-      ctx.fillRect(px - 2.2, py - 2.2, 4.4, 4.4);
+      ctx.fillStyle = isOwn ? "rgba(56,189,248,0.45)" : "rgba(244,114,182,0.45)";
+      const sz = 2.4 * mult;
+      ctx.fillRect(px - sz, py - sz, sz * 2, sz * 2);
     }
   });
 
-  // Main base labels
-  if (mm.mains) {
+  if (!zFight && mm.mains) {
     ctx.font = "bold 10px system-ui";
     if (mm.mains[0]) { ctx.fillStyle = "#7dd3fc"; ctx.fillText("OURS", sx(mm.mains[0][0]) - 14, sy(mm.mains[0][1]) - 10); }
     if (mm.mains[1]) { ctx.fillStyle = "#f9a8d4"; ctx.fillText("OPP", sx(mm.mains[1][0]) - 10, sy(mm.mains[1][1]) - 10); }
   }
 
+  if (zFight) {
+    // Zoom-In Combat Mode: draw ALL participating units (solid = alive/survived, hollow/X = killed) with distinct shapes!
+    (zFight.local_units_xy || []).forEach(u => {
+      const [isOwn, sh, died, x, y] = u;
+      if (x < minX - 2 || x > maxX + 2 || y < minY - 2 || y > maxY + 2) return;
+      const r = sh === 2 || sh === 3 || sh === 4 ? 6.2 : 4.6;
+      drawUnitShape(ctx, sx(x), sy(y), sh, r, isOwn === 1, died === 1, died === 1 ? 0.92 : 0.95);
+    });
+    // Zoom badge overlay
+    ctx.fillStyle = "rgba(15,23,42,0.85)";
+    ctx.fillRect(8, 8, 225, 22);
+    ctx.fillStyle = "#fcd34d";
+    ctx.font = "bold 11px system-ui";
+    ctx.fillText(`ZOOM: ${zFight.window_str} [${zFight.zone}] (${zFight.verdict})`, 14, 23);
+
+    if (feed) {
+      const ourLU = (zFight.our_local_units || []).join(", ") || "none tracked";
+      const oppLU = (zFight.opp_local_units || []).join(", ") || "none tracked";
+      const net = Math.round(zFight.net_trade || 0);
+      feed.innerHTML = `
+        <div style="font-weight:700;color:#fcd34d;margin-bottom:6px;">🔍 Combat Zoom: ${zFight.window_str} [${zFight.zone}] · ${zFight.verdict} (${zFight.trade_ratio}x)</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+          <div style="background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.35);border-radius:6px;padding:7px;">
+            <div style="font-size:10.5px;color:#7dd3fc;font-weight:700;">OUR PARTICIPATING ARMY</div>
+            <div style="font-size:14px;font-weight:700;color:var(--text);">${Math.round(zFight.our_local_army_val || 0)} res <span style="font-size:11px;color:var(--amber);">(${Math.round(zFight.our_participation_pct || 0)}% of ${Math.round(zFight.our_army_pre || 0)})</span></div>
+            <div style="font-size:11px;color:#cbd5e1;margin-top:3px;">${ourLU}</div>
+          </div>
+          <div style="background:rgba(244,114,182,0.1);border:1px solid rgba(244,114,182,0.35);border-radius:6px;padding:7px;">
+            <div style="font-size:10.5px;color:#f9a8d4;font-weight:700;">OPP PARTICIPATING ARMY</div>
+            <div style="font-size:14px;font-weight:700;color:var(--text);">${Math.round(zFight.opp_local_army_val || 0)} res <span style="font-size:11px;color:var(--amber);">(${Math.round(zFight.opp_participation_pct || 0)}% of ${Math.round(zFight.opp_army_pre || 0)})</span></div>
+            <div style="font-size:11px;color:#cbd5e1;margin-top:3px;">${oppLU}</div>
+          </div>
+        </div>
+        <div style="margin-bottom:4px;">Trade: Lost <strong style="color:#fca5a5">${Math.round(zFight.our_lost)}</strong> vs Killed <strong style="color:#6ee7b7">${Math.round(zFight.opp_lost)}</strong> (<span style="color:${net >= 0 ? 'var(--green)' : 'var(--red)'};font-weight:700;">${net >= 0 ? '+' : ''}${net} net</span>) | Global P(win): <strong style="color:#93c5fd;">${zFight.p_win_fight !== null && zFight.p_win_fight !== undefined ? Math.round(zFight.p_win_fight * 100) + '%' : 'n/a'}</strong></div>
+        <div style="font-size:11px;color:#fde68a;">${(zFight.reasons || []).map(r => `• ${r}`).join(" &nbsp; ")}</div>
+      `;
+    }
+    return;
+  }
+
+  // Full-Map Playback Mode: show live surviving UnitPositionsEvent army dots + 22s death rings
   const heatmap = document.getElementById("mmHeatmap")?.checked;
   const winSec = 22;
   const ourDead = {}, oppDead = {};
   let ourRes = 0, oppRes = 0;
 
+  if (!heatmap) {
+    (mm.pos_snaps || []).forEach(ps => {
+      const [pt, isOwn, sh, x, y] = ps;
+      if (Math.abs(pt - t) > 20) return;
+      drawUnitShape(ctx, sx(x), sy(y), sh, 3.2, isOwn === 1, false, 0.72);
+    });
+  }
+
   (mm.deaths || []).forEach(d => {
-    const [dt, isOwn, kind, cost, x, y, uname] = d;
+    const [dt, isOwn, sh, cost, x, y, uname] = d;
     if (dt > t) return;
     const age = t - dt;
     if (!heatmap && age > winSec) return;
-    const px = sx(x), py = sy(y);
-    const alpha = heatmap ? 0.28 : Math.max(0.15, 1.0 - age / winSec);
+    const alpha = heatmap ? 0.28 : Math.max(0.18, 1.0 - age / winSec);
     if (age <= winSec) {
       if (isOwn) { ourDead[uname] = (ourDead[uname] || 0) + 1; ourRes += cost; }
       else { oppDead[uname] = (oppDead[uname] || 0) + 1; oppRes += cost; }
     }
-    if (kind === 1) {
-      // Worker death: bright amber X
-      ctx.strokeStyle = `rgba(251,191,36,${alpha.toFixed(2)})`;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath(); ctx.moveTo(px - 3.5, py - 3.5); ctx.lineTo(px + 3.5, py + 3.5);
-      ctx.moveTo(px + 3.5, py - 3.5); ctx.lineTo(px - 3.5, py + 3.5); ctx.stroke();
-    } else {
-      const r = kind === 2 ? 7.5 : (cost >= 150 ? 5.2 : 3.4);
-      ctx.strokeStyle = isOwn ? `rgba(56,189,248,${alpha.toFixed(2)})` : `rgba(244,114,182,${alpha.toFixed(2)})`;
-      ctx.fillStyle = isOwn ? `rgba(248,113,113,${(alpha * 0.45).toFixed(2)})` : `rgba(52,211,153,${(alpha * 0.45).toFixed(2)})`;
-      ctx.lineWidth = kind === 2 ? 2.2 : 1.4;
-      ctx.beginPath(); ctx.arc(px, py, r + (heatmap ? 0 : (age / winSec) * 4), 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
-    }
+    const r = sh === 2 || sh === 3 || sh === 4 ? 5.2 : (cost >= 150 ? 4.4 : 3.2);
+    drawUnitShape(ctx, sx(x), sy(y), sh, r + (heatmap ? 0 : (age / winSec) * 2.5), isOwn === 1, true, alpha);
   });
 
   if (feed) {
@@ -755,7 +904,7 @@ function renderMinimap(rep) {
       <div style="margin-bottom:4px;">Lost <strong style="color:#fca5a5">${ourRes}</strong> vs Killed <strong style="color:#6ee7b7">${oppRes}</strong> (<span style="color:${net >= 0 ? 'var(--green)' : 'var(--red)'};font-weight:700;">${net >= 0 ? '+' : ''}${net} net</span>)</div>
       <div style="font-size:11.5px;color:#fca5a5;">Our losses: ${fmtTop(ourDead)}</div>
       <div style="font-size:11.5px;color:#6ee7b7;">Opp losses: ${fmtTop(oppDead)}</div>
-      <div style="margin-top:8px;font-size:11px;color:var(--muted);">Tip: Click any <strong>Fight Card</strong> below to jump the 2D minimap straight to that battle, or toggle <strong>Full-Game Heatmap</strong> to see every skirmish at once.</div>
+      <div style="margin-top:8px;font-size:11px;color:var(--muted);">Tip: Click <strong>🔍 Zoom Combat</strong> or any <strong>Fight Card</strong> below to zoom into the battle with distinct unit shapes &amp; true participating army counts!</div>
     `;
   }
 }
@@ -776,7 +925,7 @@ function renderCombatBreakdown(rep) {
     return;
   }
   const vCol = { DISASTER: "var(--red)", BAD_TRADE: "var(--orange)", EVEN: "var(--muted)", WON_FIGHT: "var(--green)" };
-  grid.innerHTML = fights.map(f => {
+  grid.innerHTML = fights.map((f, idx) => {
     const netS = f.net_trade >= 0 ? `+${Math.round(f.net_trade)}` : `${Math.round(f.net_trade)}`;
     const ourL = (f.our_top_losses || []).join(", ") || "none";
     const oppL = (f.opp_top_losses || []).join(", ") || "none";
@@ -787,7 +936,10 @@ function renderCombatBreakdown(rep) {
         reasons.map(r => `<div>• ${r}</div>`).join("") + `</div>`
       : "";
     const preHtml = (f.our_army_pre !== undefined && f.opp_army_pre !== undefined)
-      ? `<div style="font-size:10.5px;color:var(--muted);margin-bottom:3px;">Pre-fight army: ${Math.round(f.our_army_pre)} vs ${Math.round(f.opp_army_pre)} | Bank: ${Math.round(f.our_bank_pre || 0)}${f.p_win_fight !== null && f.p_win_fight !== undefined ? ` | <strong style="color:#93c5fd;">P(win): ${Math.round(f.p_win_fight * 100)}%</strong>` : ""}${f.p_win_fight_fow !== null && f.p_win_fight_fow !== undefined ? ` <span style="color:#a78bfa;">(FoW: ${Math.round(f.p_win_fight_fow * 100)}%)</span>` : ""}</div>`
+      ? `<div style="font-size:10.5px;color:var(--muted);margin-bottom:2px;">Global army: ${Math.round(f.our_army_pre)} vs ${Math.round(f.opp_army_pre)}${f.p_win_fight !== null && f.p_win_fight !== undefined ? ` | <strong style="color:#93c5fd;">P(win): ${Math.round(f.p_win_fight * 100)}%</strong>` : ""}${f.p_win_fight_fow !== null && f.p_win_fight_fow !== undefined ? ` <span style="color:#a78bfa;">(FoW: ${Math.round(f.p_win_fight_fow * 100)}%)</span>` : ""}</div>`
+      : "";
+    const localHtml = (f.our_local_army_val !== undefined && f.opp_local_army_val !== undefined)
+      ? `<div style="font-size:10.5px;color:#fcd34d;margin-bottom:3px;">Participating army: <strong>${Math.round(f.our_local_army_val)}</strong> (${Math.round(f.our_participation_pct || 0)}%) vs <strong>${Math.round(f.opp_local_army_val)}</strong> (${Math.round(f.opp_participation_pct || 0)}%)</div>`
       : "";
     const gradeMap = {
       MICRO_THROW: ["MICRO THROW", "#f87171"],
@@ -798,13 +950,14 @@ function renderCombatBreakdown(rep) {
     const gInfo = gradeMap[f.combat_grade];
     const gradeHtml = gInfo ? `<span style="display:inline-block;padding:1px 5px;border-radius:4px;font-size:9.5px;font-weight:700;background:rgba(255,255,255,0.08);color:${gInfo[1]};margin-right:4px;">${gInfo[0]}</span>` : "";
     return `
-      <div class="fight-card ${f.verdict}" onclick="jumpToTime(${f.t_start})">
+      <div class="fight-card ${f.verdict}" onclick="zoomToFight(${idx})">
         <div class="fight-top">
-          <strong style="color:var(--amber)">${f.window_str}</strong>
+          <strong style="color:var(--amber)">🔍 ${f.window_str}</strong>
           <div>${gradeHtml}<span class="zone ${f.zone}">${f.zone}</span> <strong style="color:${vCol[f.verdict] || 'var(--text)'};font-size:11px;">${f.verdict} (${f.trade_ratio}x)</strong></div>
         </div>
         <div style="margin-bottom:2px;">Lost <strong>${Math.round(f.our_lost)}</strong> vs Killed <strong>${Math.round(f.opp_lost)}</strong> (<span style="color:${f.net_trade >= 0 ? 'var(--green)' : 'var(--red)'}">${netS} net</span>)</div>
         ${preHtml}
+        ${localHtml}
         <div style="font-size:11px;color:#fca5a5;">Lost: ${ourL}</div>
         <div style="font-size:11px;color:#6ee7b7;">Killed: ${oppL}</div>
         ${reasonHtml}
