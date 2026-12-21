@@ -571,6 +571,104 @@ def extract_engagements(
     return engagements
 
 
+_MINIMAP_BASES = frozenset({
+    "Nexus", "CommandCenter", "OrbitalCommand", "PlanetaryFortress", "Hatchery", "Lair", "Hive",
+})
+_MINIMAP_STATIC_DEF = frozenset({
+    "PhotonCannon", "ShieldBattery", "MissileTurret", "Bunker", "SensorTower",
+    "SpineCrawler", "SporeCrawler", "SpineCrawlerUprooted", "SporeCrawlerUprooted",
+})
+
+
+def extract_minimap_data(ev: dict[str, Any], target_pid: int, *, max_deaths: int = 900) -> dict[str, Any]:
+    """Extract compact 2D minimap tracks (bases, structures, and timed battle deaths) for HTML canvas playback."""
+    opp_pid = 3 - target_pid
+    xs: list[float] = []
+    ys: list[float] = []
+
+    mains: list[list[float] | None] = []
+    for p in (target_pid, opp_pid):
+        loc = ev.get("main_loc", {}).get(p)
+        if loc and loc[0] is not None and loc[1] is not None:
+            mains.append([round(float(loc[0]), 1), round(float(loc[1]), 1)])
+            xs.append(float(loc[0]))
+            ys.append(float(loc[1]))
+        else:
+            mains.append(None)
+
+    # Index death locations for matching structure destruction times
+    struct_deaths: dict[tuple[int, str], list[tuple[int, float, float]]] = defaultdict(list)
+    deaths_out: list[list[Any]] = []
+    raw_deaths = sorted((d for d in ev.get("death_events", []) if d[1] in (1, 2)), key=lambda x: x[0])
+
+    for sec, d_pid, uname, dx, dy in raw_deaths:
+        if dx is None or dy is None:
+            continue
+        fx, fy = round(float(dx), 1), round(float(dy), 1)
+        xs.append(fx)
+        ys.append(fy)
+        is_own = 1 if d_pid == target_pid else 0
+        cost = float(rf.val(uname))
+        if cost <= 0.0:
+            cost = 50.0 if uname in rf.WORKERS else 0.0
+        if uname in rf.WORKERS:
+            kind = 1  # worker
+        elif uname in _HIGH_VALUE_TECH_UNITS:
+            kind = 2  # high-value tech
+        elif uname in _MINIMAP_BASES or uname in _MINIMAP_STATIC_DEF or not rf.is_army(uname):
+            kind = 3  # structure/other
+            struct_deaths[(d_pid, uname)].append((int(sec), fx, fy))
+        else:
+            kind = 0  # standard army
+        deaths_out.append([int(sec), is_own, kind, int(round(cost)), fx, fy, uname])
+
+    if len(deaths_out) > max_deaths:
+        # Downsample low-cost standard deaths first so major fights & workers stay crisp
+        step = max(1, len(deaths_out) // max_deaths)
+        kept = [d for i, d in enumerate(deaths_out) if d[2] in (1, 2) or d[3] >= 150 or (i % step == 0)]
+        deaths_out = kept[:max_deaths]
+
+    # Structures (bases, static defense, production/tech) from init_locs + main bases at t=0
+    structs_out: list[list[Any]] = []
+    for idx_p, p in enumerate((target_pid, opp_pid)):
+        is_own = 1 if idx_p == 0 else 0
+        if mains[idx_p] is not None:
+            structs_out.append([0, 99999, is_own, 1, mains[idx_p][0], mains[idx_p][1]])
+        for sec, uname, sx, sy in ev.get("init_locs", {}).get(p, []):
+            if sx is None or sy is None:
+                continue
+            if rf.is_army(uname) or uname in rf.WORKERS:
+                continue
+            fx, fy = round(float(sx), 1), round(float(sy), 1)
+            xs.append(fx)
+            ys.append(fy)
+            kind = 1 if uname in _MINIMAP_BASES else (2 if uname in _MINIMAP_STATIC_DEF else 0)
+            t_died = 99999
+            for d_sec, d_x, d_y in struct_deaths.get((p, uname), []):
+                if d_sec >= sec and abs(d_x - fx) <= 3.0 and abs(d_y - fy) <= 3.0:
+                    t_died = d_sec
+                    break
+            structs_out.append([int(sec), t_died, is_own, kind, fx, fy])
+
+    if xs and ys:
+        pad = 8.0
+        bounds = [
+            round(min(xs) - pad, 1),
+            round(max(xs) + pad, 1),
+            round(min(ys) - pad, 1),
+            round(max(ys) + pad, 1),
+        ]
+    else:
+        bounds = [0.0, 200.0, 0.0, 200.0]
+
+    return {
+        "bounds": bounds,
+        "mains": mains,
+        "structs": structs_out[:350],
+        "deaths": deaths_out,
+    }
+
+
 def _resolve_target_pid(
     ev: dict[str, Any],
     pid: int | None,
@@ -971,6 +1069,7 @@ def coach_replay(
         "missed_levers": missed_levers[:15],
         "unforced_errors": unforced_errors[:10],
         "timeline": timeline,
+        "minimap": extract_minimap_data(ev, target_pid),
     }
 
 

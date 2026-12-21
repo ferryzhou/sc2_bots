@@ -111,13 +111,21 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .hdr-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 6px; font-size: 11px; font-weight: 600; text-decoration: none; border: 1px solid var(--border); background: var(--bg); color: var(--accent); }
   .hdr-btn:hover { border-color: var(--accent); background: rgba(56,189,248,0.12); }
   .hdr-btn.primary { background: rgba(56,189,248,0.15); border-color: rgba(56,189,248,0.5); color: #7dd3fc; }
+  .mm-wrap { display: grid; grid-template-columns: 360px 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 820px) { .mm-wrap { grid-template-columns: 1fr; } }
+  .mm-canvas { width: 100%; max-width: 360px; height: auto; display: block; background: #070d1a; border: 1px solid var(--border); border-radius: 10px; }
+  .mm-ctrl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .mm-btn { background: rgba(56,189,248,0.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.45); border-radius: 6px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer; }
+  .mm-btn:hover { background: rgba(56,189,248,0.28); }
+  .mm-slider { flex: 1; min-width: 140px; accent-color: #38bdf8; cursor: pointer; }
+  .mm-feed { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 12px; line-height: 1.5; max-height: 220px; overflow-y: auto; }
 </style>
 </head>
 <body>
 <header>
   <div>
     <h1>SC2 Unified Post-Game Coach</h1>
-    <div class="sub">v5 Omniscient + FoW Win-Prob · Combat P(win) · Macro Telemetry · Throw Breakdown</div>
+    <div class="sub">v5 Omniscient + FoW Win-Prob · Combat P(win) · Live 2D Minimap · Macro Telemetry</div>
   </div>
   <div style="text-align:right;">
     <div class="sub" id="headerMeta"></div>
@@ -130,7 +138,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
   <div class="card">
     <h2>
-      <span>1. Win-Probability Trajectory &amp; Missed High-EV Levers <span style="font-weight:400;color:var(--muted);font-size:12px;">(hover/tap any chart to scrub all charts together)</span></span>
+      <span>1. Win-Probability Trajectory &amp; Missed High-EV Levers <span style="font-weight:400;color:var(--muted);font-size:12px;">(hover/tap any chart to scrub all charts + 2D minimap together)</span></span>
       <div class="legend">
         <span><span class="leg-dot" style="background:#38bdf8"></span>v5 Omniscient</span>
         <span><span class="leg-dot" style="background:#93c5fd"></span>FoW Live</span>
@@ -146,6 +154,37 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <svg id="wpChart" class="chart" viewBox="0 0 1100 300"></svg>
     </div>
     <div class="inspector" id="snapshotInspector"></div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>2. Built-In 2D Tactical Minimap Player <span style="font-weight:400;color:var(--muted);font-size:12px;">(preloaded — zero download/upload; synced with charts &amp; fight cards)</span></span>
+      <div class="legend">
+        <span><span class="leg-dot" style="background:#38bdf8"></span>Our Bases / Losses</span>
+        <span><span class="leg-dot" style="background:#f472b6"></span>Opp Bases / Losses</span>
+        <span><span class="leg-dot" style="background:#fbbf24"></span>Worker Death (×)</span>
+      </div>
+    </h2>
+    <div class="mm-wrap">
+      <canvas id="minimapCanvas" class="mm-canvas" width="360" height="320"></canvas>
+      <div>
+        <div class="mm-ctrl">
+          <button class="mm-btn" id="mmPlayBtn" onclick="toggleMinimapPlay()">▶ Play</button>
+          <select id="mmSpeed" onchange="setMinimapSpeed(this.value)" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 7px;font-size:12px;">
+            <option value="2">2x</option>
+            <option value="4" selected>4x</option>
+            <option value="8">8x</option>
+            <option value="16">16x</option>
+          </select>
+          <input type="range" id="mmSlider" class="mm-slider" min="0" max="600" value="180" oninput="onMinimapSlide(this.value)" />
+          <strong id="mmTimeLbl" style="color:var(--amber);font-size:13px;min-width:84px;text-align:right;">3:00</strong>
+          <label style="font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:4px;cursor:pointer;">
+            <input type="checkbox" id="mmHeatmap" onchange="renderMinimap(REPORTS[curGameIdx])" /> Full-Game Heatmap
+          </label>
+        </div>
+        <div class="mm-feed" id="mmFeed"></div>
+      </div>
+    </div>
   </div>
 
   <div class="card">
@@ -213,8 +252,20 @@ const STYLE_PALETTE = ["#2563eb", "#059669", "#7c3aed", "#d97706", "#dc2626", "#
 let curGameIdx = 0;
 let curSnapIdx = 0;
 let curFilter = "ALL";
+let curPlaySec = 180;
+let mmPlaying = false;
+let mmSpeed = 4;
+let mmTimer = null;
 
 function fmtRes(won) { return won === true ? "WIN" : (won === false ? "LOSS" : "GAME"); }
+function fmtSec(s) { const m = Math.floor(s / 60), r = Math.floor(s % 60); return `${m}:${r < 10 ? '0' : ''}${r}`; }
+
+function stopMinimapPlay() {
+  mmPlaying = false;
+  if (mmTimer) { clearInterval(mmTimer); mmTimer = null; }
+  const btn = document.getElementById("mmPlayBtn");
+  if (btn) btn.textContent = "▶ Play";
+}
 
 function renderTabs() {
   const wrap = document.getElementById("gameTabs");
@@ -227,7 +278,15 @@ function renderTabs() {
     const throwBadge = rep.summary.was_throw ? `<span class="badge throw">THROW</span>` : "";
     const resBadge = `<span class="badge ${cp.won === true ? 'win' : 'loss'}">${res}</span>`;
     btn.innerHTML = `<span>${cp.name} (${rep.matchup}) · ${rep.duration_str}</span>${resBadge}${throwBadge}`;
-    btn.onclick = () => { curGameIdx = i; curSnapIdx = 0; curFilter = "ALL"; renderAll(); };
+    btn.onclick = () => {
+      stopMinimapPlay();
+      curGameIdx = i;
+      curSnapIdx = 0;
+      curFilter = "ALL";
+      const tpT = rep.turning_point ? rep.turning_point.t_start : (rep.timeline[0]?.t || 180);
+      curPlaySec = tpT;
+      renderAll();
+    };
     wrap.appendChild(btn);
   });
 }
@@ -339,9 +398,11 @@ function bindScrub(svg, W, padL, padR, tl, xOf) {
     if (bestI !== curSnapIdx) {
       curSnapIdx = bestI;
       const rep = REPORTS[curGameIdx];
+      curPlaySec = tl[bestI].t;
       renderChart(rep);
       renderMacroCharts(rep);
       renderInspector(rep);
+      renderMinimap(rep);
     }
   };
   svg.onmousemove = svg.onclick = (e) => scrub(e.clientX);
@@ -521,15 +582,182 @@ function setFilter(f) { curFilter = f; renderEvents(REPORTS[curGameIdx]); }
 function jumpTo(idx) {
   curSnapIdx = idx;
   const rep = REPORTS[curGameIdx];
+  curPlaySec = rep.timeline[idx]?.t || curPlaySec;
   renderChart(rep);
   renderMacroCharts(rep);
   renderInspector(rep);
+  renderMinimap(rep);
 }
 function jumpToTime(t) {
-  const tl = REPORTS[curGameIdx].timeline;
+  const rep = REPORTS[curGameIdx];
+  const tl = rep.timeline;
   let bestI = 0, bestD = 1e9;
   tl.forEach((r, idx) => { const d = Math.abs(r.t - t); if (d < bestD) { bestD = d; bestI = idx; } });
-  jumpTo(bestI);
+  curSnapIdx = bestI;
+  curPlaySec = Math.min(rep.duration_sec || t, t + 6);
+  renderChart(rep);
+  renderMacroCharts(rep);
+  renderInspector(rep);
+  renderMinimap(rep);
+}
+
+function toggleMinimapPlay() {
+  if (mmPlaying) { stopMinimapPlay(); return; }
+  const rep = REPORTS[curGameIdx];
+  const dur = rep.duration_sec || 600;
+  if (curPlaySec >= dur - 2) curPlaySec = 0;
+  mmPlaying = true;
+  const btn = document.getElementById("mmPlayBtn");
+  if (btn) btn.textContent = "⏸ Pause";
+  mmTimer = setInterval(() => {
+    const r = REPORTS[curGameIdx];
+    const maxS = r.duration_sec || 600;
+    curPlaySec += Math.max(1, mmSpeed * 0.25);
+    if (curPlaySec >= maxS) { curPlaySec = maxS; stopMinimapPlay(); }
+    syncChartsToSec(r, curPlaySec);
+    renderMinimap(r);
+  }, 250);
+}
+
+function setMinimapSpeed(v) { mmSpeed = Number(v) || 4; }
+
+function onMinimapSlide(val) {
+  stopMinimapPlay();
+  const rep = REPORTS[curGameIdx];
+  curPlaySec = Number(val) || 0;
+  syncChartsToSec(rep, curPlaySec);
+  renderMinimap(rep);
+}
+
+function syncChartsToSec(rep, sec) {
+  const tl = rep.timeline;
+  let bestI = 0, bestD = 1e9;
+  tl.forEach((r, idx) => { const d = Math.abs(r.t - sec); if (d < bestD) { bestD = d; bestI = idx; } });
+  if (bestI !== curSnapIdx) {
+    curSnapIdx = bestI;
+    renderChart(rep);
+    renderMacroCharts(rep);
+    renderInspector(rep);
+  }
+}
+
+function renderMinimap(rep) {
+  const cv = document.getElementById("minimapCanvas");
+  const feed = document.getElementById("mmFeed");
+  const slider = document.getElementById("mmSlider");
+  const lbl = document.getElementById("mmTimeLbl");
+  if (!cv) return;
+  const dur = rep.duration_sec || 600;
+  if (slider) { slider.max = dur; slider.value = Math.round(curPlaySec); }
+  if (lbl) lbl.textContent = `${fmtSec(curPlaySec)} / ${rep.duration_str}`;
+
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#070d1a";
+  ctx.fillRect(0, 0, W, H);
+
+  const mm = rep.minimap;
+  if (!mm || !mm.bounds) {
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "12px system-ui";
+    ctx.fillText("No minimap coordinate data in this replay.", 20, H / 2);
+    return;
+  }
+
+  const [minX, maxX, minY, maxY] = mm.bounds;
+  const spanX = Math.max(20, maxX - minX), spanY = Math.max(20, maxY - minY);
+  const pad = 18;
+  const scale = Math.min((W - 2 * pad) / spanX, (H - 2 * pad) / spanY);
+  const offX = (W - spanX * scale) / 2;
+  const offY = (H - spanY * scale) / 2;
+  const sx = x => offX + (x - minX) * scale;
+  const sy = y => H - (offY + (y - minY) * scale);
+
+  // Subtle tactical grid
+  ctx.strokeStyle = "rgba(51,65,85,0.35)";
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    ctx.beginPath(); ctx.moveTo((W * i) / 4, 0); ctx.lineTo((W * i) / 4, H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, (H * i) / 4); ctx.lineTo(W, (H * i) / 4); ctx.stroke();
+  }
+
+  const t = curPlaySec;
+  // Draw structures alive at time t
+  (mm.structs || []).forEach(st => {
+    const [tb, td, isOwn, kind, x, y] = st;
+    if (tb > t || td <= t) return;
+    const px = sx(x), py = sy(y);
+    const col = isOwn ? "#38bdf8" : "#f472b6";
+    if (kind === 1) {
+      // Base / Townhall
+      ctx.fillStyle = isOwn ? "rgba(56,189,248,0.28)" : "rgba(244,114,182,0.28)";
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2;
+      ctx.fillRect(px - 6, py - 6, 12, 12);
+      ctx.strokeRect(px - 6, py - 6, 12, 12);
+    } else if (kind === 2) {
+      // Static defense diamond
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(px, py - 4); ctx.lineTo(px + 4, py); ctx.lineTo(px, py + 4); ctx.lineTo(px - 4, py);
+      ctx.closePath(); ctx.fill();
+    } else {
+      ctx.fillStyle = isOwn ? "rgba(56,189,248,0.55)" : "rgba(244,114,182,0.55)";
+      ctx.fillRect(px - 2.2, py - 2.2, 4.4, 4.4);
+    }
+  });
+
+  // Main base labels
+  if (mm.mains) {
+    ctx.font = "bold 10px system-ui";
+    if (mm.mains[0]) { ctx.fillStyle = "#7dd3fc"; ctx.fillText("OURS", sx(mm.mains[0][0]) - 14, sy(mm.mains[0][1]) - 10); }
+    if (mm.mains[1]) { ctx.fillStyle = "#f9a8d4"; ctx.fillText("OPP", sx(mm.mains[1][0]) - 10, sy(mm.mains[1][1]) - 10); }
+  }
+
+  const heatmap = document.getElementById("mmHeatmap")?.checked;
+  const winSec = 22;
+  const ourDead = {}, oppDead = {};
+  let ourRes = 0, oppRes = 0;
+
+  (mm.deaths || []).forEach(d => {
+    const [dt, isOwn, kind, cost, x, y, uname] = d;
+    if (dt > t) return;
+    const age = t - dt;
+    if (!heatmap && age > winSec) return;
+    const px = sx(x), py = sy(y);
+    const alpha = heatmap ? 0.28 : Math.max(0.15, 1.0 - age / winSec);
+    if (age <= winSec) {
+      if (isOwn) { ourDead[uname] = (ourDead[uname] || 0) + 1; ourRes += cost; }
+      else { oppDead[uname] = (oppDead[uname] || 0) + 1; oppRes += cost; }
+    }
+    if (kind === 1) {
+      // Worker death: bright amber X
+      ctx.strokeStyle = `rgba(251,191,36,${alpha.toFixed(2)})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(px - 3.5, py - 3.5); ctx.lineTo(px + 3.5, py + 3.5);
+      ctx.moveTo(px + 3.5, py - 3.5); ctx.lineTo(px - 3.5, py + 3.5); ctx.stroke();
+    } else {
+      const r = kind === 2 ? 7.5 : (cost >= 150 ? 5.2 : 3.4);
+      ctx.strokeStyle = isOwn ? `rgba(56,189,248,${alpha.toFixed(2)})` : `rgba(244,114,182,${alpha.toFixed(2)})`;
+      ctx.fillStyle = isOwn ? `rgba(248,113,113,${(alpha * 0.45).toFixed(2)})` : `rgba(52,211,153,${(alpha * 0.45).toFixed(2)})`;
+      ctx.lineWidth = kind === 2 ? 2.2 : 1.4;
+      ctx.beginPath(); ctx.arc(px, py, r + (heatmap ? 0 : (age / winSec) * 4), 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    }
+  });
+
+  if (feed) {
+    const fmtTop = obj => Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${v} ${k}`).join(", ") || "none";
+    const net = oppRes - ourRes;
+    feed.innerHTML = `
+      <div style="font-weight:700;color:var(--text);margin-bottom:5px;">Live 22s Battle Window (${fmtSec(Math.max(0, t - winSec))} – ${fmtSec(t)})</div>
+      <div style="margin-bottom:4px;">Lost <strong style="color:#fca5a5">${ourRes}</strong> vs Killed <strong style="color:#6ee7b7">${oppRes}</strong> (<span style="color:${net >= 0 ? 'var(--green)' : 'var(--red)'};font-weight:700;">${net >= 0 ? '+' : ''}${net} net</span>)</div>
+      <div style="font-size:11.5px;color:#fca5a5;">Our losses: ${fmtTop(ourDead)}</div>
+      <div style="font-size:11.5px;color:#6ee7b7;">Opp losses: ${fmtTop(oppDead)}</div>
+      <div style="margin-top:8px;font-size:11px;color:var(--muted);">Tip: Click any <strong>Fight Card</strong> below to jump the 2D minimap straight to that battle, or toggle <strong>Full-Game Heatmap</strong> to see every skirmish at once.</div>
+    `;
+  }
 }
 
 function renderCombatBreakdown(rep) {
@@ -592,12 +820,14 @@ function renderAll() {
   renderChart(rep);
   renderMacroCharts(rep);
   renderInspector(rep);
+  renderMinimap(rep);
   renderStyleTimeline(rep);
   renderCombatBreakdown(rep);
   renderTakeawaysAndBars(rep);
   renderEvents(rep);
 }
 
+if (REPORTS[0] && REPORTS[0].turning_point) { curPlaySec = REPORTS[0].turning_point.t_start + 15; }
 renderAll();
 </script>
 </body>
