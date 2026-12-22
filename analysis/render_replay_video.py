@@ -576,6 +576,133 @@ class CombatFrameExporter(BotAI):
         print(f"Exported {len(self.frames)} HD combat frames ({self.sample_hz} Hz) -> {out_p}")
 
 
+async def export_combat_frames_direct(
+    replay_path: str,
+    out_json: str,
+    *,
+    sample_hz: float = 2.0,
+    windows: list[tuple[float, float]] | None = None,
+    disable_fog: bool = True,
+) -> int:
+    """Step a .SC2Replay directly via SC2Process and export per-frame unit positions & HP/shields.
+
+    Bypasses burnysc2 BotAI._prepare_units (which raises Race.NoRace on some replay configs),
+    filters out structures via SC2 unit-type metadata, and fast-forwards between --windows.
+    """
+    import json
+    from sc2.sc2process import SC2Process
+
+    try:
+        from loguru import logger as _loguru_logger
+        _loguru_logger.disable("sc2")
+    except Exception:
+        pass
+
+    sample_hz = max(0.5, float(sample_hz))
+    fine_step = max(1, int(round(22.4 / sample_hz)))
+    coarse_step = 224  # 10s jump when outside requested windows
+    sorted_wins = sorted(windows) if windows else None
+    max_win_hi = max(hi for _, hi in sorted_wins) if sorted_wins else None
+
+    async with SC2Process() as server:
+        ifopts = sc_pb.InterfaceOptions(
+            raw=True,
+            score=False,
+            show_cloaked=True,
+            show_burrowed_shadows=True,
+            show_placeholders=False,
+            raw_affects_selection=False,
+            raw_crop_to_playable_area=False,
+        )
+        req = sc_pb.RequestStartReplay(
+            replay_data=Path(replay_path).read_bytes(),
+            observed_player_id=1,
+            realtime=False,
+            options=ifopts,
+            disable_fog=disable_fog,
+        )
+        res = await server._execute(start_replay=req)
+        assert res.status == 4, f"{res.start_replay.error} - {res.start_replay.error_details}"
+
+        ginfo = (await server._execute(game_info=sc_pb.RequestGameInfo())).game_info
+        area = ginfo.start_raw.playable_area
+        bounds = [
+            round(float(area.p0.x), 1),
+            round(float(area.p1.x), 1),
+            round(float(area.p0.y), 1),
+            round(float(area.p1.y), 1),
+        ]
+
+        dresp = (await server._execute(data=sc_pb.RequestData(unit_type_id=True))).data
+        type_names: dict[int, str] = {}
+        structure_ids: set[int] = set()
+        for ut in dresp.units:
+            type_names[int(ut.unit_id)] = ut.name
+            # data_pb2.Attribute.Structure == 10
+            if 10 in list(ut.attributes):
+                structure_ids.add(int(ut.unit_id))
+
+        frames: list[list[object]] = []
+        while True:
+            obs_res = await server._execute(observation=sc_pb.RequestObservation())
+            if obs_res.status != 4:
+                break
+            obs = obs_res.observation.observation
+            t = round(obs.game_loop / 22.4, 2)
+            if max_win_hi is not None and t > max_win_hi + 2.0:
+                break
+
+            in_win = (not sorted_wins) or any(lo <= t <= hi for lo, hi in sorted_wins)
+            if in_win:
+                row_units: list[list[object]] = []
+                for u in obs.raw_data.units:
+                    if u.owner not in (1, 2):
+                        continue
+                    uid = int(u.unit_type)
+                    if uid in structure_ids:
+                        continue
+                    uname = type_names.get(uid, str(uid))
+                    row_units.append(
+                        [
+                            int(u.owner),
+                            _cf_shape_code(uname),
+                            round(float(u.pos.x), 1),
+                            round(float(u.pos.y), 1),
+                            int(round(float(u.health))),
+                            int(round(float(u.health_max))),
+                            int(round(float(u.shield))),
+                            int(round(float(u.shield_max))),
+                            uname,
+                        ]
+                    )
+                if row_units:
+                    frames.append([t, row_units])
+                step_count = fine_step
+            else:
+                next_lo = next((lo for lo, _ in (sorted_wins or []) if lo > t), None)
+                if next_lo is None:
+                    break
+                gap_loops = max(fine_step, int((next_lo - t - 1.0) * 22.4))
+                step_count = min(coarse_step, gap_loops) if gap_loops > fine_step else fine_step
+
+            step_res = await server._execute(step=sc_pb.RequestStep(count=step_count))
+            if step_res.status != 4:
+                break
+
+    payload = {
+        "version": "combat_frames_v1",
+        "replay": Path(replay_path).name,
+        "sample_hz": sample_hz,
+        "bounds": bounds,
+        "frames": frames,
+    }
+    out_p = Path(out_json)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    print(f"Exported {len(frames)} HD combat frames ({sample_hz} Hz) -> {out_p}")
+    return len(frames)
+
+
 def _parse_windows(spec: str) -> list[tuple[float, float]] | None:
     if not spec.strip():
         return None
@@ -605,6 +732,20 @@ def main() -> None:
     if not os.path.isfile(replay_path):
         sys.exit(f"Replay not found: {replay_path}")
 
+    if args.export_combat_frames:
+        import asyncio
+
+        asyncio.run(
+            export_combat_frames_direct(
+                replay_path=replay_path,
+                out_json=str(Path(args.export_combat_frames).resolve()),
+                sample_hz=args.sample_hz,
+                windows=_parse_windows(args.windows),
+                disable_fog=(not args.fog),
+            )
+        )
+        return
+
     if not args.fog:
         async def _start_replay_no_fog(self, replay_path: str, realtime: bool, observed_id: int = 0):
             ifopts = sc_pb.InterfaceOptions(
@@ -628,16 +769,6 @@ def main() -> None:
             return result
 
         Controller.start_replay = _start_replay_no_fog
-
-    if args.export_combat_frames:
-        exporter = CombatFrameExporter(
-            out_json=str(Path(args.export_combat_frames).resolve()),
-            sample_hz=args.sample_hz,
-            windows=_parse_windows(args.windows),
-            replay_name=Path(replay_path).name,
-        )
-        run_replay(exporter, replay_path=replay_path, realtime=False, observed_id=1)
-        return
 
     output_path = args.output or str(Path(replay_path).with_suffix(".mp4"))
     output_path = str(Path(output_path).resolve())
