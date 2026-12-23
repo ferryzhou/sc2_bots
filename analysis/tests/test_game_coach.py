@@ -386,6 +386,25 @@ def test_batch_coach_format_leak_diff() -> None:
     assert "HARASS 200->403pp" in txt
 
 
+def test_accuracy_dashboard_renders(tmp_path: Path) -> None:
+    """Verify analysis/accuracy_history.json loads cleanly and renders valid HTML and Markdown."""
+    from analysis.render_accuracy_dashboard import (
+        load_accuracy_history,
+        render_dashboard_html,
+        render_markdown_log,
+    )
+
+    hist = load_accuracy_history()
+    assert len(hist.get("iterations", [])) >= 10
+    assert len(hist.get("kpis", [])) == 4
+    md = render_markdown_log(hist, tmp_path / "MODEL_ACCURACY_LOG.md")
+    assert "Omniscient Win Prob (v5)" in md and "0.9041" in md
+    out_html = render_dashboard_html(hist, tmp_path / "dashboard.html")
+    htxt = out_html.read_text(encoding="utf-8")
+    assert "Model Accuracy" in htxt and "trendChart" in htxt
+
+
+
 
 
 

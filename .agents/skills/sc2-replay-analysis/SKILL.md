@@ -156,3 +156,10 @@ Any change to `analysis/replay_features.py`, `analysis/win_prob_model.py`, or `a
    - Synthetic fault-injection recall `20/20`
    - `0` `NOISY` / `INVERTED` feature flags
    - `0` sign-inverted causal explanation bullets
+4. **HD SC2-Engine Combat Frames & Terrain (AI Arena `4.10` replays):**
+   - Pass `--hd-frames` to `analysis/batch_coach.py` (or run `analysis/render_replay_video.py <replay> --export-combat-frames <out.frames.json> --loops-per-sec 16.0 --observed-id <pid>`) when headless SC2 `4.10` (`~/StarCraftII/Versions/Base75689`) is installed to export 1:1-aligned per-frame unit HP/shields, `weapon_cooldown`, and playable-area terrain/ramp grids, automatically unlocking **HD ENGINE + TERRAIN** Zoom-In playback and [`analysis/hd_combat_metrics.py`](../../../analysis/hd_combat_metrics.py) micro root-cause tags (`SPLIT_ARMY`, `TRICKLE_FEED`, `UPHILL_CHOKE_TRAP`, `IDLE_OR_STUTTER_DPS`, `NO_FOCUS_FIRE`, `SPLASH_CLUMP`, `LOW_PRE_FIGHT_EHP`).
+5. **Update the Model Accuracy Dashboard on every model/feature iteration:**
+   - Append the verified 5-fold `GroupKFold` metrics to `analysis/accuracy_history.json` and regenerate `docs/MODEL_ACCURACY_LOG.md` (and optional HTML dashboard):
+     ```bash
+     $PYTHON analysis/render_accuracy_dashboard.py --out-md docs/MODEL_ACCURACY_LOG.md --out-html /tmp/accuracy_dashboard.html
+     ```
