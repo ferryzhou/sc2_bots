@@ -62,31 +62,6 @@ FORGE_UPGRADE_CHAIN: tuple[tuple[UpgradeId, Optional[UpgradeId], bool], ...] = (
     ),
 )
 
-AIR_UPGRADE_CHAIN: tuple[tuple[UpgradeId, Optional[UpgradeId], bool], ...] = (
-    (UpgradeId.PROTOSSAIRWEAPONSLEVEL1, None, False),
-    (UpgradeId.PROTOSSAIRARMORSLEVEL1, None, False),
-    (
-        UpgradeId.PROTOSSAIRWEAPONSLEVEL2,
-        UpgradeId.PROTOSSAIRWEAPONSLEVEL1,
-        True,
-    ),
-    (
-        UpgradeId.PROTOSSAIRARMORSLEVEL2,
-        UpgradeId.PROTOSSAIRARMORSLEVEL1,
-        True,
-    ),
-    (
-        UpgradeId.PROTOSSAIRWEAPONSLEVEL3,
-        UpgradeId.PROTOSSAIRWEAPONSLEVEL2,
-        True,
-    ),
-    (
-        UpgradeId.PROTOSSAIRARMORSLEVEL3,
-        UpgradeId.PROTOSSAIRARMORSLEVEL2,
-        True,
-    ),
-)
-
 
 class ProductionMixin:
     """Priority Robo/Stargate/Observer/Archon training, research, and Chrono Boost."""
@@ -217,18 +192,13 @@ class ProductionMixin:
                 for s in self.enemy_structures
             )
         )
-        ground_air_sup = max(
-            0.0,
-            air_sup
-            - 2.0 * len(self.mediator.get_enemy_army_dict[UnitID.PHOENIX]),
-        )
         if armored_ground >= 12.0:
             max_imm = 6
         elif armored_ground >= 6.0:
             max_imm = 4
-        elif armored_ground >= 3.0 and ground_air_sup < 16.0 and not emerg_stargate:
+        elif armored_ground >= 3.0 and air_sup < 16.0 and not emerg_stargate:
             max_imm = 3
-        elif ground_air_sup < 16.0 and not emerg_stargate:
+        elif air_sup < 16.0 and not emerg_stargate:
             max_imm = 2
         else:
             max_imm = 0
@@ -705,33 +675,8 @@ class ProductionMixin:
             return UpgradeId.BLINKTECH
         return UpgradeId.CHARGE if need_charge else None
 
-    def _research_air_upgrades(self) -> None:
-        """Research Air Weapons/Armor from idle CyberneticsCore for Tempest/VoidRay squads."""
-        if UpgradeId.WARPGATERESEARCH not in self.state.upgrades:
-            return
-        air_units = self._unit_total(UnitID.TEMPEST) + self._unit_total(
-            UnitID.VOIDRAY
-        )
-        if not (self._seen_capital_air or air_units >= 2):
-            return
-        idle_cores = self.structures(UnitID.CYBERNETICSCORE).ready.idle
-        if not idle_cores:
-            return
-        has_beacon = bool(self.structures(UnitID.FLEETBEACON).ready)
-        for core in idle_cores:
-            for upg, prereq, need_beacon in AIR_UPGRADE_CHAIN:
-                if not self._upgrade_needed(upg):
-                    continue
-                if prereq is not None and prereq not in self.state.upgrades:
-                    continue
-                if need_beacon and not has_beacon:
-                    continue
-                if self.can_afford(upg):
-                    core.research(upg)
-                    break
-
     def _research_forge_and_twilight(self) -> None:
-        """Keep already-constructed Twilight Council, Forges, and CyberCore researching."""
+        """Keep already-constructed Twilight Council and Forges researching."""
         if self._home_threat() and self._army_supply() < 12.0:
             return
         if self._need_detection and self._unit_total(UnitID.OBSERVER) == 0:
@@ -741,8 +686,6 @@ class ProductionMixin:
             target_upg = self._next_twilight_upgrade()
             if target_upg is not None and self.can_afford(target_upg):
                 idle_twilights.first.research(target_upg)
-
-        self._research_air_upgrades()
 
         idle_forges = self.structures(UnitID.FORGE).ready.idle
         if not idle_forges:
