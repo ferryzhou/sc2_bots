@@ -315,8 +315,8 @@ def diagnose_hd_fight(
                     if int(u[9]) > 0:
                         opp_firing += 1
 
-    our_active_firing_pct = round(100.0 * our_firing / our_in_range, 1) if (has_cd_data and our_in_range >= 5) else None
-    opp_active_firing_pct = round(100.0 * opp_firing / opp_in_range, 1) if (has_cd_data and opp_in_range >= 5) else None
+    our_active_firing_pct = round(100.0 * our_firing / our_in_range, 1) if (has_cd_data and our_in_range >= 5 and our_firing > 0) else None
+    opp_active_firing_pct = round(100.0 * opp_firing / opp_in_range, 1) if (has_cd_data and opp_in_range >= 5 and opp_firing > 0) else None
     trickle_ratio = round(peak_our_ehp / max(200.0, s_our["local_ehp"]), 2) if s_our["local_ehp"] > 0 else 1.0
     opp_wounded_pct = round(100.0 * sum(opp_wounded_samples) / len(opp_wounded_samples), 1) if opp_wounded_samples else 0.0
     elev_delta = round(s_our["mean_elev"] - s_opp["mean_elev"], 1)

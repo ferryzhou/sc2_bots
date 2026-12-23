@@ -279,7 +279,15 @@ def maybe_attach_hd_frames(
 
     target_pid = int((rep.get("coached_player") or {}).get("pid") or 1)
     frames_path = replay_path.with_suffix(".frames.json")
-    if not frames_path.exists():
+    needs_export = not frames_path.exists()
+    if not needs_export and _sc2_headless_available():
+        try:
+            hdr = json.loads(frames_path.read_text(encoding="utf-8"))
+            if abs(float(hdr.get("loops_per_sec") or 0.0) - 16.0) > 1e-3:
+                needs_export = True
+        except Exception:
+            needs_export = True
+    if needs_export:
         if not _sc2_headless_available():
             return False
         wins = select_hd_combat_windows(rep, max_fights=max_fights)
@@ -301,6 +309,8 @@ def maybe_attach_hd_frames(
                     str(sample_hz),
                     "--windows",
                     win_spec,
+                    "--observed-id",
+                    str(target_pid),
                 ],
                 env=env,
                 capture_output=True,

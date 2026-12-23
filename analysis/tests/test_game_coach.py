@@ -278,7 +278,7 @@ def test_hd_combat_metrics_antisymmetry_and_diagnostics() -> None:
 
     # Frame at t=450: Ours (1) on low ground/ramp with pre-damaged HP, idle cd=0; Opp (0) on high ground firing cd=6
     f_start_units = [
-        [1, 0, 78.0, 79.0, 40, 80, 10, 80, "Stalker", 0],
+        [1, 0, 78.0, 79.0, 40, 80, 10, 80, "Stalker", 4],
         [1, 0, 79.0, 80.0, 45, 80, 15, 80, "Stalker", 0],
         [1, 0, 80.0, 80.0, 50, 80, 10, 80, "Stalker", 0],
         [1, 0, 79.0, 81.0, 40, 80, 10, 80, "Stalker", 0],
@@ -311,6 +311,46 @@ def test_hd_combat_metrics_antisymmetry_and_diagnostics() -> None:
     assert "IDLE_OR_STUTTER_DPS" in diag["hd_tags"]
     assert diag["elev_diff"] < -5.0
     assert any(t in diag["hd_tags"] for t in ("UPHILL_CHOKE_TRAP", "UPHILL_DISADVANTAGE"))
+
+
+def test_combat_frames_timescale_alignment(tmp_path: Path) -> None:
+    """Verify 16.0 lps files stay 1:1 and legacy 22.4 lps files auto-rescale by 1.4x."""
+    import json
+    from analysis.game_coach import load_combat_frames
+
+    unit_row = [1, 0, 80.0, 80.0, 80, 80, 80, 80, "Stalker", 4]
+    f16 = tmp_path / "new_16.frames.json"
+    f16.write_text(json.dumps({"loops_per_sec": 16.0, "sample_hz": 2.0, "frames": [[450.0, [unit_row]]]}), encoding="utf-8")
+    c16 = load_combat_frames(f16, target_pid=1)
+    assert c16 is not None and abs(c16["frames"][0][0] - 450.0) < 1e-6
+
+    f_legacy = tmp_path / "legacy_224.frames.json"
+    f_legacy.write_text(json.dumps({"sample_hz": 2.0, "frames": [[400.0, [unit_row]]]}), encoding="utf-8")
+    c_leg = load_combat_frames(f_legacy, target_pid=1)
+    assert c_leg is not None and abs(c_leg["frames"][0][0] - 560.0) < 1e-6
+
+
+def test_extract_engagements_splits_chained_megafight() -> None:
+    """Verify continuous skirmishes spaced <=12s apart split cleanly at max_duration_sec."""
+    from analysis.game_coach import extract_engagements
+
+    deaths = [(200 + i * 8, 1 if i % 2 == 0 else 2, "Stalker", 80.0, 80.0) for i in range(40)]
+    ev = {
+        "length": 600,
+        "death_events": deaths,
+        "pos_events": [],
+        "main_loc": {1: (20.0, 20.0), 2: (140.0, 140.0)},
+        "players": {1: {"race": "P", "name": "P1"}, 2: {"race": "P", "name": "P2"}},
+        "unit_born": [],
+        "unit_init": [],
+        "unit_done": [],
+        "upgrades": [],
+        "stats": [],
+    }
+    engs = extract_engagements(ev, target_pid=1, max_duration_sec=90)
+    assert len(engs) >= 3, f"Expected >=3 split fights, got {len(engs)}"
+    for e in engs:
+        assert (e["t_end"] - e["t_start"]) <= 90, f"Fight exceeded 90s cap: {e['t_start']}..{e['t_end']}"
 
 
 def test_batch_coach_format_leak_diff() -> None:
