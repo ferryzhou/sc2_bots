@@ -178,6 +178,8 @@ def main() -> None:
                         help="also enroll/activate the bot in this competition ID (e.g. 38 for 2026 Season 2)")
     parser.add_argument("--enroll-only", action="store_true",
                         help="skip uploading a zip and only enroll in --competition-id")
+    parser.add_argument("--allow-dirty", action="store_true",
+                        help="override clean-tree upload lock (NOT recommended for ranked releases)")
     args = parser.parse_args()
 
     if args.enroll_only and args.competition_id is None:
@@ -192,6 +194,12 @@ def main() -> None:
         sys.exit("Set AIARENA_API_TOKEN (from https://aiarena.net/profile/token/)")
 
     if not args.enroll_only:
+        sha, _subj, dirty = _git_meta(args.bot)
+        if dirty and not args.allow_dirty:
+            sys.exit(
+                f"UPLOAD BLOCKED: working tree has uncommitted changes in {args.bot}/bot/ or protoss_builds.yml "
+                f"(HEAD={sha}). Commit/merge first or pass --allow-dirty only for emergencies."
+            )
         upload_zip(token, args.bot_id, Path(args.zip), args.wiki)
         record_upload(token, args.bot, args.bot_id, note=args.note)
 
