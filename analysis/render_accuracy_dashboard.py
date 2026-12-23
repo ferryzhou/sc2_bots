@@ -19,7 +19,8 @@ DEFAULT_MD = Path(__file__).resolve().parent.parent / "docs" / "MODEL_ACCURACY_L
 _FAM_META = {
     "v5": ("v5 Value", "t-v5", "#38bdf8"),
     "fow": ("FoW Value", "t-fow", "#a78bfa"),
-    "combat": ("Combat", "t-cmb", "#4ade80"),
+    "combat": ("Combat (1,359-rep)", "t-cmb", "#4ade80"),
+    "combat_hd": ("Combat HD (30-rep)", "t-hd", "#22d3ee"),
     "policy": ("Policy", "t-pol", "#fbbf24"),
 }
 
@@ -135,6 +136,7 @@ def render_dashboard_html(history: dict[str, Any], out_html: str | Path) -> Path
   .t-v5 {{ background: rgba(56,189,248,0.16); color: #7dd3fc; }}
   .t-fow {{ background: rgba(167,139,250,0.18); color: #c4b5fd; }}
   .t-cmb {{ background: rgba(74,222,128,0.16); color: #86efac; }}
+  .t-hd {{ background: rgba(34,211,238,0.16); color: #67e8f9; }}
   .t-pol {{ background: rgba(251,191,36,0.16); color: #fde68a; }}
   .note {{ background: var(--panel2); border-left: 3px solid var(--blue); border-radius: 6px; padding: 10px 12px; font-size: 12px; color: #cbd5e1; line-height: 1.5; }}
 </style>
@@ -194,7 +196,7 @@ const ITERATIONS = (HISTORY.iterations || []).slice().sort((a, b) => {{
   return pa - pb;
 }}).map((r, idx) => ({{ ...r, iter_num: idx + 1 }}));
 const LIFTS = HISTORY.lifts || [];
-const FAM_META = {{ v5: ["v5 Value", "t-v5", "#38bdf8"], fow: ["FoW Value", "t-fow", "#a78bfa"], combat: ["Combat", "t-cmb", "#4ade80"], policy: ["Policy", "t-pol", "#fbbf24"] }};
+const FAM_META = {{ v5: ["v5 Value", "t-v5", "#38bdf8"], fow: ["FoW Value", "t-fow", "#a78bfa"], combat: ["Combat (1,359-rep)", "t-cmb", "#4ade80"], combat_hd: ["Combat HD (30-rep)", "t-hd", "#22d3ee"], policy: ["Policy", "t-pol", "#fbbf24"] }};
 
 function drawAxes(ctx, W, H, padL, padR, padT, padB, yLabel, xLabel) {{
   ctx.strokeStyle = "#475569"; ctx.lineWidth = 1.2;
@@ -220,15 +222,18 @@ function drawTrend(fam) {{
   const padL = 62, padR = 22, padT = 26, padB = 46;
   const cw = W - padL - padR, ch = H - padT - padB;
 
-  if (fam === "all") {{
-    document.getElementById("chartTitle").innerHTML = 'Accuracy (AUC) vs. Iteration # <span class="pill">5-Fold GroupKFold AUC</span>';
-    const tracks = ["v5", "fow", "combat"];
+  if (fam === "all" || fam === "combat") {{
+    const tracks = fam === "all" ? ["v5", "fow", "combat", "combat_hd"] : ["combat", "combat_hd"];
+    document.getElementById("chartTitle").innerHTML = fam === "all"
+      ? 'Accuracy (AUC) vs. Iteration # <span class="pill">Apples-to-Apples Series</span>'
+      : 'Combat Accuracy (AUC) vs. Iteration # <span class="pill">Full Pool vs. 30-Replay HD</span>';
     const predRows = ITERATIONS.filter(r => tracks.includes(r.family));
     const allVals = predRows.map(r => r.value);
     const minY = Math.max(0.70, Math.min(...allVals) - 0.025);
     const maxY = Math.min(0.95, Math.max(...allVals) + 0.02);
-    const maxIter = Math.max(2, ITERATIONS.length);
-    const sx = itNum => padL + ((itNum - 1) / (maxIter - 1)) * cw;
+    const xList = fam === "all" ? ITERATIONS.map(r => r.iter_num) : predRows.map((_, i) => i + 1);
+    const maxX = Math.max(2, xList.length);
+    const sx = idx1 => padL + ((idx1 - 1) / (maxX - 1)) * cw;
     const sy = v => padT + ch - ((v - minY) / Math.max(0.001, maxY - minY)) * ch;
 
     ctx.strokeStyle = "rgba(51,65,85,0.4)"; ctx.lineWidth = 1;
@@ -240,35 +245,38 @@ function drawTrend(fam) {{
       ctx.fillText(yv.toFixed(2), padL - 6, py + 3);
     }}
     ctx.textAlign = "center";
-    for (let it = 1; it <= maxIter; it++) {{
+    for (let it = 1; it <= maxX; it++) {{
       const px = sx(it);
       ctx.strokeStyle = "rgba(51,65,85,0.22)";
       ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, H - padB); ctx.stroke();
       ctx.fillStyle = "#cbd5e1"; ctx.font = "10px ui-monospace";
-      ctx.fillText(`#${{it}}`, px, H - padB + 14);
+      const lbl = fam === "all" ? `#${{it}}` : `Iter ${{it}} (${{predRows[it - 1].pr}})`;
+      ctx.fillText(lbl, px, H - padB + 14);
     }}
     ctx.textAlign = "left";
     drawAxes(ctx, W, H, padL, padR, padT, padB, "Accuracy (AUC)", "Iteration #");
 
+    const xOf = (r) => fam === "all" ? r.iter_num : (predRows.indexOf(r) + 1);
     tracks.forEach((f, si) => {{
       const pts = ITERATIONS.filter(r => r.family === f);
       const col = FAM_META[f][2];
-      ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+      ctx.strokeStyle = col; ctx.lineWidth = 2.6;
       ctx.beginPath();
       pts.forEach((r, i) => {{
-        const px = sx(r.iter_num), py = sy(r.value);
+        const px = sx(xOf(r)), py = sy(r.value);
         if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }});
       ctx.stroke();
       pts.forEach((r) => {{
-        const px = sx(r.iter_num), py = sy(r.value);
-        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px, py, 4.4, 0, Math.PI * 2); ctx.fill();
+        const px = sx(xOf(r)), py = sy(r.value);
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = "#f8fafc"; ctx.font = "bold 9.5px ui-monospace"; ctx.textAlign = "center";
-        ctx.fillText(r.value.toFixed(3), px, py - 8);
+        ctx.fillText(r.value.toFixed(4), px, py - 8);
       }});
       ctx.textAlign = "left";
-      ctx.fillStyle = col; ctx.fillRect(padL + si * 145, 7, 10, 10);
-      ctx.fillStyle = "#f8fafc"; ctx.font = "11px system-ui"; ctx.fillText(FAM_META[f][0], padL + si * 145 + 14, 16);
+      const stepW = fam === "all" ? 142 : 185;
+      ctx.fillStyle = col; ctx.fillRect(padL + si * stepW, 7, 10, 10);
+      ctx.fillStyle = "#f8fafc"; ctx.font = "10.5px system-ui"; ctx.fillText(FAM_META[f][0], padL + si * stepW + 14, 16);
     }});
     return;
   }}
@@ -335,7 +343,7 @@ function drawLift() {{
 }}
 
 function renderTable(fam) {{
-  const rows = fam === "all" ? ITERATIONS : ITERATIONS.filter(r => r.family === fam);
+  const rows = fam === "all" ? ITERATIONS : (fam === "combat" ? ITERATIONS.filter(r => r.family === "combat" || r.family === "combat_hd") : ITERATIONS.filter(r => r.family === fam));
   document.getElementById("rowCount").textContent = `${{rows.length}} milestones`;
   document.getElementById("logBody").innerHTML = rows.slice().reverse().map((r, idx, arr) => {{
     const [flbl, fcls] = FAM_META[r.family] || [r.family, "t-v5"];
