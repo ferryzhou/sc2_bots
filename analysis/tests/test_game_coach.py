@@ -181,6 +181,9 @@ def test_load_combat_frames_and_hd_viewer(tmp_path: Path) -> None:
     from analysis.coach_viewer import render_interactive_html
     from analysis.game_coach import load_combat_frames
 
+    import base64
+    from analysis.batch_coach import select_hd_combat_windows
+
     fj = tmp_path / "sample.frames.json"
     fj.write_text(
         json.dumps(
@@ -188,6 +191,13 @@ def test_load_combat_frames_and_hd_viewer(tmp_path: Path) -> None:
                 "version": "combat_frames_v1",
                 "sample_hz": 2.0,
                 "bounds": [0.0, 160.0, 0.0, 160.0],
+                "terrain": {
+                    "x0": 10,
+                    "y0": 10,
+                    "w": 4,
+                    "h": 4,
+                    "grid": base64.b64encode(bytes([0, 16, 24, 56] * 4)).decode("ascii"),
+                },
                 "frames": [
                     [
                         450.0,
@@ -205,6 +215,7 @@ def test_load_combat_frames_and_hd_viewer(tmp_path: Path) -> None:
     assert cf is not None
     assert cf["sample_hz"] == 2.0
     assert len(cf["frames"]) == 1
+    assert cf.get("terrain", {}).get("w") == 4
     # Target pid=2 -> Stalker (pid=1) becomes is_own=0, SiegeTankSieged (pid=2) becomes is_own=1
     assert cf["frames"][0][1][0][0] == 0
     assert cf["frames"][0][1][1][0] == 1
@@ -219,7 +230,10 @@ def test_load_combat_frames_and_hd_viewer(tmp_path: Path) -> None:
         "summary": {"peak_v5": 0.7, "peak_time": "7:00", "final_v5": 0.1, "was_throw": True, "n_comp_mismatches": 0, "n_missed_levers": 0, "n_unforced_errors": 0, "n_stale_intel_windows": 0},
         "turning_point": {"t_start": 420, "t_end": 480, "window_str": "7:00 -> 8:00", "delta_v5_pp": -50.0, "bank_at_end": 200},
         "top_takeaways": [],
-        "engagements": [],
+        "engagements": [
+            {"t_start": 200, "t_end": 220, "our_lost": 300, "opp_lost": 200},
+            {"t_start": 430, "t_end": 465, "our_lost": 2400, "opp_lost": 1200},
+        ],
         "combat_insights": [],
         "comp_mismatches": [],
         "missed_lever_summary": {},
@@ -229,9 +243,12 @@ def test_load_combat_frames_and_hd_viewer(tmp_path: Path) -> None:
         "minimap": {"bounds": [0, 160, 0, 160], "mains": [[20, 20], [140, 140]], "structs": [], "deaths": [], "pos_snaps": []},
         "combat_frames": cf,
     }
+    wins = select_hd_combat_windows(fake_rep, max_fights=1)
+    assert len(wins) == 1 and wins[0][0] == 426.0 and wins[0][1] == 469.0
+
     out_html = render_interactive_html([fake_rep], tmp_path / "hd_coach.html")
     txt = out_html.read_text(encoding="utf-8")
-    assert "HD ENGINE" in txt and "combat_frames" in txt
+    assert "HD ENGINE + TERRAIN" in txt and "combat_frames" in txt and "_terrainCanvas" in txt
 
 
 

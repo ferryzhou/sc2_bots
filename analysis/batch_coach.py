@@ -206,6 +206,112 @@ def aggregate_systemic_leaks(
     }
 
 
+def _sc2_headless_available() -> bool:
+    """Return True if a headless SC2 installation exists under SC2PATH or ~/StarCraftII."""
+    sc2_dir = Path(os.environ.get("SC2PATH", str(Path.home() / "StarCraftII")))
+    return (sc2_dir / "Versions").is_dir()
+
+
+def select_hd_combat_windows(
+    report: dict[str, Any],
+    *,
+    max_fights: int = 3,
+    pad_sec: float = 4.0,
+    max_span_sec: float = 60.0,
+) -> list[tuple[float, float]]:
+    """Select and merge top decisive fight windows [lo, hi] (sec) for fast HD SC2 export."""
+    engs = list(report.get("engagements") or [])
+    if not engs:
+        tp = report.get("turning_point") or {}
+        if tp.get("t_start") is not None and tp.get("t_end") is not None:
+            lo = max(0.0, float(tp["t_start"]) - pad_sec)
+            hi = min(float(tp["t_end"]) + pad_sec, lo + max_span_sec)
+            return [(round(lo, 1), round(hi, 1))]
+        return []
+
+    tp = report.get("turning_point") or {}
+    tp_lo = float(tp.get("t_start") or -1)
+    tp_hi = float(tp.get("t_end") or -1)
+
+    def _score(e: dict[str, Any]) -> tuple[int, float]:
+        t0, t1 = float(e.get("t_start") or 0), float(e.get("t_end") or 0)
+        overlaps_tp = int(tp_lo >= 0 and t0 <= tp_hi and t1 >= tp_lo)
+        vol = float(e.get("our_lost") or 0) + float(e.get("opp_lost") or 0)
+        return (overlaps_tp, vol)
+
+    picked = sorted(engs, key=_score, reverse=True)[: max(1, int(max_fights))]
+    raw_wins: list[tuple[float, float]] = []
+    for e in picked:
+        t0 = float(e.get("t_start") or 0)
+        t1 = float(e.get("t_end") or t0)
+        lo = max(0.0, t0 - pad_sec)
+        hi = min(t1 + pad_sec, lo + max_span_sec)
+        raw_wins.append((round(lo, 1), round(max(lo + 5.0, hi), 1)))
+    raw_wins.sort()
+
+    merged: list[tuple[float, float]] = []
+    for lo, hi in raw_wins:
+        if merged and lo <= merged[-1][1] + 2.0:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    return merged
+
+
+def maybe_attach_hd_frames(
+    rep: dict[str, Any],
+    replay_path: Path,
+    *,
+    sample_hz: float = 2.0,
+    max_fights: int = 3,
+    timeout_sec: int = 120,
+) -> bool:
+    """Export (or load cached) SC2-engine HD frames + terrain for `rep` and attach them in-place."""
+    import subprocess
+    import sys
+
+    target_pid = int((rep.get("coached_player") or {}).get("pid") or 1)
+    frames_path = replay_path.with_suffix(".frames.json")
+    if not frames_path.exists():
+        if not _sc2_headless_available():
+            return False
+        wins = select_hd_combat_windows(rep, max_fights=max_fights)
+        if not wins:
+            return False
+        win_spec = ",".join(f"{lo:.0f}-{hi:.0f}" for lo, hi in wins)
+        exporter_script = Path(__file__).resolve().parent / "render_replay_video.py"
+        env = dict(os.environ)
+        env.setdefault("SC2PATH", str(Path.home() / "StarCraftII"))
+        try:
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(exporter_script),
+                    str(replay_path),
+                    "--export-combat-frames",
+                    str(frames_path),
+                    "--sample-hz",
+                    str(sample_hz),
+                    "--windows",
+                    win_spec,
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+            )
+            if proc.returncode != 0:
+                return False
+        except Exception:
+            return False
+
+    cf = gc.load_combat_frames(frames_path, target_pid)
+    if cf and cf.get("frames"):
+        rep["combat_frames"] = cf
+        return True
+    return False
+
+
 def batch_coach_aiarena(
     bot_id: int,
     bot_name: str,
@@ -213,6 +319,9 @@ def batch_coach_aiarena(
     limit: int = 30,
     max_losses: int = 12,
     cache_dir: Path | None = None,
+    hd_frames: bool = False,
+    hd_sample_hz: float = 2.0,
+    hd_max_fights: int = 3,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Download recent AI Arena ranked losses for `bot_id` and batch-coach them."""
     token = _get_aiarena_token()
@@ -255,6 +364,8 @@ def batch_coach_aiarena(
             rep["match_id"] = int(mid)
             rep["match_url"] = f"https://aiarena.net/matches/{mid}/"
             rep["replay_url"] = replay_file_url
+            if hd_frames:
+                maybe_attach_hd_frames(rep, rp_path, sample_hz=hd_sample_hz, max_fights=hd_max_fights)
             reports.append(rep)
         except Exception:
             continue
@@ -278,12 +389,17 @@ def batch_coach_directory(
     *,
     player_name: str | None = None,
     max_replays: int = 12,
+    hd_frames: bool = False,
+    hd_sample_hz: float = 2.0,
+    hd_max_fights: int = 3,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Batch-coach replays from a local directory."""
     reports: list[dict[str, Any]] = []
     for rp in sorted(replay_dir.glob("*.SC2Replay")):
         try:
             rep = gc.coach_replay(rp, player_name=player_name)
+            if hd_frames:
+                maybe_attach_hd_frames(rep, rp, sample_hz=hd_sample_hz, max_fights=hd_max_fights)
             reports.append(rep)
         except Exception:
             continue
@@ -351,16 +467,31 @@ def main() -> None:
     ap.add_argument("--max-losses", type=int, default=12, help="Max losses to coach")
     ap.add_argument("--out-json", type=str, default="")
     ap.add_argument("--out-html", type=str, default="")
+    ap.add_argument("--hd-frames", action="store_true", help="Auto-export SC2-engine per-frame HD combat + terrain data for key fights (requires headless SC2 4.10)")
+    ap.add_argument("--hd-sample-hz", type=float, default=2.0, help="Sampling rate (Hz) for --hd-frames (default: 2.0)")
+    ap.add_argument("--hd-max-fights", type=int, default=3, help="Max top fights per replay to export with --hd-frames (default: 3)")
     args = ap.parse_args()
 
     if args.bot_id is not None:
         summary, reports = batch_coach_aiarena(
-            args.bot_id, args.bot_name, limit=args.limit, max_losses=args.max_losses
+            args.bot_id,
+            args.bot_name,
+            limit=args.limit,
+            max_losses=args.max_losses,
+            hd_frames=args.hd_frames,
+            hd_sample_hz=args.hd_sample_hz,
+            hd_max_fights=args.hd_max_fights,
         )
     elif args.replay_dir:
         target_player = args.player_name or (args.bot_name if args.bot_name != "Bot" else None)
         summary, reports = batch_coach_directory(
-            Path(args.replay_dir), args.bot_name, player_name=target_player, max_replays=args.max_losses
+            Path(args.replay_dir),
+            args.bot_name,
+            player_name=target_player,
+            max_replays=args.max_losses,
+            hd_frames=args.hd_frames,
+            hd_sample_hz=args.hd_sample_hz,
+            hd_max_fights=args.hd_max_fights,
         )
     else:
         raise SystemExit("Provide either --bot-id <ID> or --replay-dir <DIR>.")

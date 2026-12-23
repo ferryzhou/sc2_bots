@@ -796,11 +796,14 @@ def load_combat_frames(frames_json: str | Path, target_pid: int) -> dict[str, An
             if len(u) >= 9:
                 norm_u.append([1 if int(u[0]) == target_pid else 0, u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8]])
         norm_frames.append([t_sec, norm_u])
-    return {
+    out: dict[str, Any] = {
         "sample_hz": raw.get("sample_hz", 2.0),
         "bounds": raw.get("bounds"),
         "frames": norm_frames,
     }
+    if isinstance(raw.get("terrain"), dict):
+        out["terrain"] = raw["terrain"]
+    return out
 
 
 def coach_replay(
