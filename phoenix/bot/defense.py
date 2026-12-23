@@ -479,33 +479,18 @@ class DefenseMixin:
             and self._is_engageable_home_raider(u)
         )
         enemy_nat: Point2 = self.mediator.get_enemy_nat
-        need_obs_for_det = self._need_detection and len(observers) < 3
-        can_periodic_scout = (
-            self.time >= 270.0
-            and not self._commenced_attack
-            and (len(observers) >= 2 or not self._need_detection)
-        )
         if (
-            home_hidden
-            or need_obs_for_det
+            self._enemy_has_expanded
+            or home_hidden
+            or (self._need_detection and len(observers) < 3)
             or self._home_threat()
-            or (self._enemy_has_expanded and not can_periodic_scout)
         ):
             self._obs_nat_check_active = False
         elif (
             not self._obs_nat_check_active
-            and not need_obs_for_det
-            and (
-                (
-                    not self._enemy_has_expanded
-                    and self.time >= 220.0
-                    and self.time - self._last_obs_nat_check >= 60.0
-                )
-                or (
-                    can_periodic_scout
-                    and self.time - self._last_obs_nat_check >= 75.0
-                )
-            )
+            and (not self._need_detection or len(observers) >= 3)
+            and self.time >= 220.0
+            and self.time - self._last_obs_nat_check >= 60.0
         ):
             self._obs_nat_check_active = True
             self._last_obs_nat_check = self.time

@@ -135,13 +135,6 @@ class StrategyMixin:
             target = 4
         if self.time >= 600.0 and w >= 66 and army_supply >= 28.0:
             target = 5
-        if (
-            self.time >= 720.0
-            and w >= 66
-            and army_supply >= 60.0
-            and self.minerals >= 1500
-        ):
-            target = 6
         if self.time >= 480.0 and w >= 54 and army_supply >= 20.0:
             healthy_ths = sum(
                 1
@@ -283,14 +276,6 @@ class StrategyMixin:
                 or (self.time >= 330.0 and armored >= 6.0)
                 or (self.time >= 345.0 and self._enemy_air_supply() < 12.0)
             )
-        ):
-            return True
-        if (
-            self.enemy_race == Race.Protoss
-            and self.time >= 360.0
-            and len(self.townhalls.ready) >= 3
-            and self._unit_total(UnitID.IMMORTAL) >= 2
-            and air < 12.0
         ):
             return True
         return (
