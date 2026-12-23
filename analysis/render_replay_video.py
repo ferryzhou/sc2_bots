@@ -708,6 +708,7 @@ async def export_combat_frames_direct(
                             int(round(float(u.shield))),
                             int(round(float(u.shield_max))),
                             uname,
+                            int(round(float(getattr(u, "weapon_cooldown", 0.0)) * 10.0)),
                         ]
                     )
                 if row_units:

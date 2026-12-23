@@ -1058,6 +1058,22 @@ function renderMinimap(rep) {
       const ourLU = (zFight.our_local_units || []).join(", ") || "none tracked";
       const oppLU = (zFight.opp_local_units || []).join(", ") || "none tracked";
       const net = Math.round(zFight.net_trade || 0);
+      const hd = zFight.hd_diag;
+      const hdStrip = hd ? `
+        <div style="margin:6px 0;padding:7px 9px;background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.3);border-radius:6px;font-size:11px;">
+          <div style="font-weight:700;color:#4ade80;margin-bottom:4px;">⚡ HD ENGINE MICRO &amp; TERRAIN SCORECARD</div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;color:#e2e8f0;">
+            <span>Local EHP: <strong>${hd.our_local_ehp}</strong> vs <strong>${hd.opp_local_ehp}</strong> (${hd.our_local_share_pct}% of army)</span>
+            <span>Pre-HP: <strong>${hd.our_hp_pct}%</strong> vs ${hd.opp_hp_pct}%</span>
+            ${hd.has_terrain ? `<span>High-Ground Δ: <strong style="color:${hd.elev_diff < -1.5 ? '#fca5a5' : (hd.elev_diff > 1.5 ? '#4ade80' : '#e2e8f0')}">${hd.elev_diff >= 0 ? '+' : ''}${hd.elev_diff}</strong> (choke ${hd.our_choke_pct}%)</span>` : ''}
+            ${hd.our_active_firing_pct !== null && hd.our_active_firing_pct !== undefined ? `<span>Active Firing: <strong style="color:${hd.our_active_firing_pct < 38 ? '#fca5a5' : '#4ade80'}">${hd.our_active_firing_pct}%</strong>${hd.opp_active_firing_pct !== null && hd.opp_active_firing_pct !== undefined ? ` vs opp ${hd.opp_active_firing_pct}%` : ''}</span>` : ''}
+            <span>Trickle: <strong>${hd.trickle_ratio}x</strong></span>
+            <span>Spread: <strong>${hd.our_spread}</strong>t</span>
+          </div>
+          ${(hd.hd_tags && hd.hd_tags.length) ? `<div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:5px;">${hd.hd_tags.map(tg => `<span style="background:rgba(248,113,113,0.2);border:1px solid rgba(248,113,113,0.45);color:#fca5a5;padding:1px 6px;border-radius:4px;font-weight:700;font-size:10px;">${tg}</span>`).join('')}</div>` : ''}
+          ${(hd.hd_notes && hd.hd_notes.length) ? `<div style="margin-top:4px;color:#fde68a;">${hd.hd_notes.map(n => `• ${n}`).join('<br>')}</div>` : ''}
+        </div>
+      ` : "";
       feed.innerHTML = `
         <div style="font-weight:700;color:#fcd34d;margin-bottom:6px;">🔍 Combat Zoom: ${zFight.window_str} [${zFight.zone}] · ${zFight.verdict} (${zFight.trade_ratio}x) · <span style="color:#7dd3fc;">t=${fmtSec(t)}</span></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
@@ -1072,6 +1088,7 @@ function renderMinimap(rep) {
             <div style="font-size:11px;color:#cbd5e1;margin-top:3px;">${oppLU}</div>
           </div>
         </div>
+        ${hdStrip}
         <div style="margin-bottom:4px;">Live casualties up to <strong>${fmtSec(t)}</strong>: Lost <strong style="color:#fca5a5">${liveOurLost}</strong> vs Killed <strong style="color:#6ee7b7">${liveOppLost}</strong> &nbsp;|&nbsp; Full fight net: <span style="color:${net >= 0 ? 'var(--green)' : 'var(--red)'};font-weight:700;">${net >= 0 ? '+' : ''}${net}</span></div>
         <div style="font-size:11px;color:#fde68a;">${(zFight.reasons || []).map(r => `• ${r}`).join(" &nbsp; ")}</div>
       `;

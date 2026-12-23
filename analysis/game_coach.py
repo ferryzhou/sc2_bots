@@ -792,8 +792,10 @@ def load_combat_frames(frames_json: str | Path, target_pid: int) -> dict[str, An
         t_sec, units = item[0], item[1]
         norm_u = []
         for u in units:
-            # [pid, sh, x, y, hp, hp_max, shield, shield_max, uname]
-            if len(u) >= 9:
+            # [pid, sh, x, y, hp, hp_max, shield, shield_max, uname, (optional) cd_tenths]
+            if len(u) >= 10:
+                norm_u.append([1 if int(u[0]) == target_pid else 0, u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9]])
+            elif len(u) >= 9:
                 norm_u.append([1 if int(u[0]) == target_pid else 0, u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8]])
         norm_frames.append([t_sec, norm_u])
     out: dict[str, Any] = {
@@ -1142,7 +1144,7 @@ def coach_replay(
     if len(parts) >= 2 and parts[0] == "aa" and parts[1].isdigit():
         match_id = int(parts[1])
 
-    return {
+    report = {
         "replay": rp.name,
         "match_id": match_id,
         "match_url": f"https://aiarena.net/matches/{match_id}/" if match_id else None,
@@ -1190,6 +1192,28 @@ def coach_replay(
         "minimap": extract_minimap_data(ev, target_pid),
         "combat_frames": load_combat_frames(frames_json, target_pid) if frames_json else None,
     }
+    attach_hd_combat_diagnostics(report)
+    return report
+
+
+def attach_hd_combat_diagnostics(report: dict[str, Any]) -> int:
+    """Populate `eng['hd_diag']` and `eng['hd_tags']` on every fight covered by `report['combat_frames']`."""
+    cf = report.get("combat_frames")
+    if not cf or not cf.get("frames"):
+        return 0
+    try:
+        from analysis.hd_combat_metrics import diagnose_hd_fight
+    except ImportError:
+        from hd_combat_metrics import diagnose_hd_fight  # type: ignore
+
+    n_attached = 0
+    for eng in report.get("engagements") or []:
+        hd = diagnose_hd_fight(cf, eng)
+        if hd is not None:
+            eng["hd_diag"] = hd
+            eng["hd_tags"] = hd["hd_tags"]
+            n_attached += 1
+    return n_attached
 
 
 def render_coaching_scorecard(report: dict[str, Any], out_png: str | Path) -> Path:
