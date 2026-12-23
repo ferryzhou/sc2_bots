@@ -1,0 +1,57 @@
+# PhoenixBot Verified Ladder Lessons & Anti-Regression Memory
+# Referenced by Tier-0 tests (`phoenix/tests/test_decision_snapshots.py`) and release reviews.
+
+- id: L001
+  date: "2026-12-13"
+  release: "iter65-50631cd (rolled back to iter56-27730a9)"
+  matchup: PvP
+  evidence: "Regressed 3W-12L (20% WR) in PvP after iter58-65 early-game tech bloat; rollback to iter56 rebounded +36 Elo (1624->1660)."
+  rule: "Never modify 00:00-05:00 default macro openers without Tier-0 decision snapshot proof across PvT, PvP, and PvZ."
+  guard: "phoenix/tests/test_decision_snapshots.py::test_early_game_no_premature_colossus_or_ta_all_races"
+
+- id: L002
+  date: "2026-12-23"
+  release: "iter67-6942812 (rolled back to iter56-68d8824)"
+  matchup: PvP
+  evidence: >
+    iter67 went 29W-38L (43.3% WR, -31 Elo, Div 5->6) with PvP collapsing to 5W-13L (27.8% WR).
+    Across all 13 PvP losses: 12/13 built RoboticsBay (vs 1/4 post-rollback iter56 PvP losses),
+    6/13 overlapped RoboticsBay + TemplarArchive before ThermalLance finished,
+    11/13 faced >=3 enemy Immortals, 12/13 had >=90s stale intel (100 windows, avg 1.62 Obs built / 0.62 lost),
+    7/13 had >=9.8% supply block at turning point, and 18/21 disaster fights happened at HOME.
+    Rollback to iter56 immediately rebounded to 10W-6L (62.5% WR, +16 Elo).
+  rule: >
+    Do not force early 3-base PvP RoboticsBay (360s) or lower PvP TemplarArchive army gate (26->18)
+    when gas is not banked and Immortals are outnumbered.
+  guard: "phoenix/tests/test_decision_snapshots.py::test_pvp_three_base_360s_does_not_force_proactive_robobay"
+
+- id: L003
+  date: "2026-12-23"
+  release: "iter67 postmortem (all 25 coached losses)"
+  matchup: ALL
+  evidence: >
+    All 10/10 throws across 25 coached iter67 losses were REAL_THROW (0 model blind-spots, 0 Paper-Tiger leads).
+    Combat Model v2 flagged BAD_FIGHT_SELECTION=41 vs MICRO_THROW=2 (avg pre-fight P(win)=35.3%).
+    Dual-tech RB+TA overlap also hit PvZ/PvT throws (muratet, sludgement2-revived, PaperCuts, Reynard).
+  rule: >
+    Prioritize race-agnostic armored-vs-light Robo unit selection and sequential tech budgeting
+    (finish active RoboticsBay branch before TemplarArchive unless urgent_archon or high gas bank).
+  guard: "Planned PR A (production.py + strategy.py + macro.py) gated by scripts/ab_gate.py"
+
+- id: L004
+  date: "2026-12-23"
+  release: "iter67 postmortem"
+  matchup: ALL
+  evidence: "7/13 PvP losses hit >=9.8% supply block at TP, and HOME mineral-line raids drove 27/43 disaster fights."
+  rule: "Keep midgame supply-buffer and home-raid defense PRs strictly isolated from macro/tech PRs."
+  guard: "AGENTS.md rule 2 (separate combat/defense PRs from macro/opening PRs)"
+
+- id: L005
+  date: "2026-12-23"
+  release: "harness v2"
+  matchup: ALL
+  evidence: "iter67 passed an 8-game binary W/L offline A/B (7W-1L vs 6W-1L) with dirty:true upload, then lost -31 Elo live."
+  rule: >
+    Every live release must be clean-tree (dirty=false enforced by upload_to_aiarena.py), pass pytest phoenix/tests/,
+    and pass fixed-map paired scripts/ab_gate.py (2400s timeout + continuous Game Coach non-regression gate).
+  guard: "scripts/ab_gate.py + scripts/upload_to_aiarena.py + scripts/test_release_gates.py"

@@ -320,12 +320,62 @@ def maybe_attach_hd_frames(
     return False
 
 
+def _fetch_filtered_participations(
+    bot_id: int,
+    token: str,
+    *,
+    limit: int = 30,
+    since: str | None = None,
+    until: str | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch match participations, paginating by -id when time-window filters are supplied."""
+    if not since and not until:
+        url = f"https://aiarena.net/api/match-participations/?bot={bot_id}&ordering=-match&limit={limit}"
+        return _api_get(url, token).get("results", [])
+
+    since_n = (since or "").replace("Z", "")[:19]
+    until_n = (until or "").replace("Z", "")[:19]
+    url: str | None = f"https://aiarena.net/api/match-participations/?bot={bot_id}&ordering=-id&limit=100"
+    matched: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    older_streak = 0
+    while url and older_streak < 35 and len(matched) < limit:
+        page = _api_get(url, token)
+        for p in page.get("results", []):
+            mid = int(p["match"])
+            if mid in seen:
+                continue
+            seen.add(mid)
+            if (p.get("result") or "").lower() not in ("win", "loss", "tie"):
+                continue
+            md = _api_get(f"https://aiarena.net/api/matches/{mid}/", token)
+            started = (md.get("started") or "").replace("Z", "")[:19]
+            if not started:
+                continue
+            if since_n and started < since_n:
+                older_streak += 1
+                if older_streak >= 35:
+                    break
+                continue
+            older_streak = 0
+            if until_n and started >= until_n:
+                continue
+            matched.append(p)
+            if len(matched) >= limit:
+                break
+        url = page.get("next") if older_streak < 35 else None
+    return matched
+
+
 def batch_coach_aiarena(
     bot_id: int,
     bot_name: str,
     *,
     limit: int = 30,
     max_losses: int = 12,
+    since: str | None = None,
+    until: str | None = None,
+    matchup: str | None = None,
     cache_dir: Path | None = None,
     hd_frames: bool = False,
     hd_sample_hz: float = 2.0,
@@ -340,8 +390,7 @@ def batch_coach_aiarena(
     out_dir = cache_dir or (Path("/tmp/bot_coach_replays") / bot_name.lower())
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    url = f"https://aiarena.net/api/match-participations/?bot={bot_id}&ordering=-match&limit={limit}"
-    parts = _api_get(url, token).get("results", [])
+    parts = _fetch_filtered_participations(bot_id, token, limit=limit, since=since, until=until)
 
     wins = losses = ties = 0
     loss_items: list[dict[str, Any]] = []
@@ -355,8 +404,11 @@ def batch_coach_aiarena(
         elif res == "tie":
             ties += 1
 
+    mu_filter = matchup.strip().upper() if matchup else None
     reports: list[dict[str, Any]] = []
-    for p in loss_items[:max_losses]:
+    for p in loss_items:
+        if len(reports) >= max_losses:
+            break
         mid = p["match"]
         our_pid = int(p["participant_number"])
         winner_pid = 3 - our_pid
@@ -368,6 +420,8 @@ def batch_coach_aiarena(
         try:
             _download_replay(replay_file_url, rp_path)
             rep = gc.coach_replay(rp_path, pid=our_pid, winner_override=winner_pid)
+            if mu_filter and (rep.get("matchup") or "").upper() != mu_filter:
+                continue
             rep["coached_player"]["name"] = f"{bot_name} #{mid}"
             rep["match_id"] = int(mid)
             rep["match_url"] = f"https://aiarena.net/matches/{mid}/"
@@ -467,6 +521,66 @@ def format_systemic_report(summary: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def format_leak_diff(prev: dict[str, Any], curr: dict[str, Any]) -> str:
+    """Render a version-to-version systemic leak delta between two batch_coach summaries."""
+    p_name = prev.get("bot_name", "Previous")
+    c_name = curr.get("bot_name", "Current")
+    lines = [f"=== Leak Diff: {p_name} -> {c_name} ==="]
+
+    p_rec = prev.get("recent_record") or {}
+    c_rec = curr.get("recent_record") or {}
+    if p_rec and c_rec:
+        p_wr = float(p_rec.get("win_rate_pct", 0.0))
+        c_wr = float(c_rec.get("win_rate_pct", 0.0))
+        lines.append(f"  Win Rate        : {p_wr:.1f}% -> {c_wr:.1f}% ({c_wr - p_wr:+.1f} pp)")
+
+    p_tm = prev.get("throw_metrics") or {}
+    c_tm = curr.get("throw_metrics") or {}
+    p_tr = float(p_tm.get("throw_rate_of_losses_pct", 0.0))
+    c_tr = float(c_tm.get("throw_rate_of_losses_pct", 0.0))
+    lines.append(
+        f"  Throw Rate      : {p_tr:.1f}% ({prev.get('throws_detected', 0)}) -> "
+        f"{c_tr:.1f}% ({curr.get('throws_detected', 0)}) ({c_tr - p_tr:+.1f} pp)"
+    )
+    p_rt = int(p_tm.get("real_throws", 0))
+    c_rt = int(c_tm.get("real_throws", 0))
+    lines.append(f"  Real Throws     : {p_rt} -> {c_rt} ({c_rt - p_rt:+d})")
+    p_tp = float(prev.get("median_tp_drop_pp", 0.0))
+    c_tp = float(curr.get("median_tp_drop_pp", 0.0))
+    lines.append(f"  Median TP Drop  : {p_tp:+.1f} pp -> {c_tp:+.1f} pp ({c_tp - p_tp:+.1f} pp)")
+    p_si = int(prev.get("games_with_stale_intel_90s", 0))
+    c_si = int(curr.get("games_with_stale_intel_90s", 0))
+    lines.append(f"  Stale Intel>=90s: {p_si} -> {c_si} ({c_si - p_si:+d} games)")
+
+    if prev.get("avg_pre_fight_win_prob_pct") is not None and curr.get("avg_pre_fight_win_prob_pct") is not None:
+        p_pf = float(prev["avg_pre_fight_win_prob_pct"])
+        c_pf = float(curr["avg_pre_fight_win_prob_pct"])
+        lines.append(f"  Pre-Fight P(win): {p_pf:.1f}% -> {c_pf:.1f}% ({c_pf - p_pf:+.1f} pp)")
+
+    p_loss = prev.get("top_combat_loss_reasons") or {}
+    c_loss = curr.get("top_combat_loss_reasons") or {}
+    all_reasons = sorted(set(p_loss) | set(c_loss), key=lambda k: -(int(c_loss.get(k, 0)) + int(p_loss.get(k, 0))))
+    if all_reasons:
+        lines.append("  Loss Reasons    : " + ", ".join(
+            f"{k} {p_loss.get(k, 0)}->{c_loss.get(k, 0)} ({int(c_loss.get(k, 0)) - int(p_loss.get(k, 0)):+d})"
+            for k in all_reasons[:6]
+        ))
+
+    p_lv = prev.get("top_missed_levers") or {}
+    c_lv = curr.get("top_missed_levers") or {}
+    all_lvs = sorted(
+        set(p_lv) | set(c_lv),
+        key=lambda k: -(float((c_lv.get(k) or {}).get("total_lift_pp", 0.0)) + float((p_lv.get(k) or {}).get("total_lift_pp", 0.0))),
+    )
+    if all_lvs:
+        lines.append("  Missed Levers   : " + ", ".join(
+            f"{k} {float((p_lv.get(k) or {}).get('total_lift_pp', 0.0)):.0f}->"
+            f"{float((c_lv.get(k) or {}).get('total_lift_pp', 0.0)):.0f}pp"
+            for k in all_lvs[:5]
+        ))
+    return "\n".join(lines)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Batch SC2 Ladder Loss Coach & Systemic Leak Aggregator")
     ap.add_argument("--bot-id", type=int, default=None, help="AI Arena bot ID (e.g. 772, 1529)")
@@ -475,6 +589,10 @@ def main() -> None:
     ap.add_argument("--player-name", type=str, default=None, help="Target player name substring (local mode)")
     ap.add_argument("--limit", type=int, default=30, help="Recent AI Arena matches to scan")
     ap.add_argument("--max-losses", type=int, default=12, help="Max losses to coach")
+    ap.add_argument("--since", type=str, default=None, help="ISO UTC lower bound for match start time (AI Arena mode)")
+    ap.add_argument("--until", type=str, default=None, help="ISO UTC upper bound (exclusive) for match start time")
+    ap.add_argument("--matchup", type=str, default=None, help="Filter coached losses to one matchup (e.g. PvP, PvT, PvZ)")
+    ap.add_argument("--diff-json", type=str, default="", help="Compare systemic summary against a previous --out-json file")
     ap.add_argument("--out-json", type=str, default="")
     ap.add_argument("--out-html", type=str, default="")
     ap.add_argument("--hd-frames", action="store_true", help="Auto-export SC2-engine per-frame HD combat + terrain data for key fights (requires headless SC2 4.10)")
@@ -488,6 +606,9 @@ def main() -> None:
             args.bot_name,
             limit=args.limit,
             max_losses=args.max_losses,
+            since=args.since,
+            until=args.until,
+            matchup=args.matchup,
             hd_frames=args.hd_frames,
             hd_sample_hz=args.hd_sample_hz,
             hd_max_fights=args.hd_max_fights,
@@ -511,6 +632,9 @@ def main() -> None:
     if args.out_html and reports:
         cv.render_interactive_html(reports, args.out_html)
     print(format_systemic_report(summary))
+    if args.diff_json:
+        prev = json.loads(Path(args.diff_json).read_text())
+        print("\n" + format_leak_diff(prev, summary))
 
 
 if __name__ == "__main__":
