@@ -251,6 +251,69 @@ def test_load_combat_frames_and_hd_viewer(tmp_path: Path) -> None:
     assert "HD ENGINE + TERRAIN" in txt and "combat_frames" in txt and "_terrainCanvas" in txt
 
 
+def test_hd_combat_metrics_antisymmetry_and_diagnostics() -> None:
+    """Verify exact player-swap antisymmetry (<1e-9) of HD pre-fight features and micro root-cause tags."""
+    import base64
+    from analysis.hd_combat_metrics import (
+        HD_PRE_FEATURE_KEYS,
+        diagnose_hd_fight,
+        extract_hd_prefight_features,
+    )
+
+    # 20x20 terrain: left half (x<10) low ground (elev=2, pathable), right half high ground (elev=12, pathable),
+    # x==10 ramp (bit 32), top/bottom borders unpathable cliffs.
+    w, h = 20, 20
+    grid = bytearray(w * h)
+    for ry in range(h):
+        for rx in range(w):
+            if ry < 3 or ry >= h - 3:
+                grid[ry * w + rx] = 2  # unpathable cliff
+            elif rx == 10:
+                grid[ry * w + rx] = 7 | 16 | 32  # ramp
+            elif rx < 10:
+                grid[ry * w + rx] = 2 | 16  # low ground
+            else:
+                grid[ry * w + rx] = 12 | 16  # high ground
+    ter = {"x0": 70, "y0": 70, "w": w, "h": h, "grid": base64.b64encode(bytes(grid)).decode("ascii")}
+
+    # Frame at t=450: Ours (1) on low ground/ramp with pre-damaged HP, idle cd=0; Opp (0) on high ground firing cd=6
+    f_start_units = [
+        [1, 0, 78.0, 79.0, 40, 80, 10, 80, "Stalker", 0],
+        [1, 0, 79.0, 80.0, 45, 80, 15, 80, "Stalker", 0],
+        [1, 0, 80.0, 80.0, 50, 80, 10, 80, "Stalker", 0],
+        [1, 0, 79.0, 81.0, 40, 80, 10, 80, "Stalker", 0],
+        # Split army far away
+        [1, 2, 20.0, 20.0, 200, 200, 100, 100, "Immortal", 0],
+        [1, 2, 22.0, 20.0, 200, 200, 100, 100, "Immortal", 0],
+        [1, 2, 24.0, 20.0, 200, 200, 100, 100, "Immortal", 0],
+        # Opp on high ground
+        [0, 0, 84.0, 78.0, 55, 55, 0, 0, "Marine", 6],
+        [0, 0, 85.0, 80.0, 55, 55, 0, 0, "Marine", 6],
+        [0, 0, 84.0, 82.0, 55, 55, 0, 0, "Marine", 6],
+        [0, 2, 86.0, 80.0, 175, 175, 0, 0, "SiegeTankSieged", 8],
+    ]
+    cf = {"sample_hz": 2.0, "terrain": ter, "frames": [[450.0, f_start_units], [452.0, f_start_units]]}
+    swapped_units = [[1 - u[0], *u[1:]] for u in f_start_units]
+    cf_swap = {"sample_hz": 2.0, "terrain": ter, "frames": [[450.0, swapped_units], [452.0, swapped_units]]}
+
+    res1 = extract_hd_prefight_features(cf, 450.0, 81.0, 80.0)
+    res2 = extract_hd_prefight_features(cf_swap, 450.0, 81.0, 80.0)
+    assert res1 is not None and res2 is not None
+    f1, _ = res1
+    f2, _ = res2
+    for k in HD_PRE_FEATURE_KEYS:
+        assert abs(f1[k] + f2[k]) < 1e-9, f"Antisymmetry violated on {k}: {f1[k]} vs {f2[k]}"
+
+    diag = diagnose_hd_fight(cf, {"t_start": 450.0, "t_end": 465.0, "cx": 81.0, "cy": 80.0, "net_trade": -600.0, "verdict": "DISASTER"})
+    assert diag is not None
+    assert "SPLIT_ARMY" in diag["hd_tags"]
+    assert "LOW_PRE_FIGHT_EHP" in diag["hd_tags"]
+    assert "IDLE_OR_STUTTER_DPS" in diag["hd_tags"]
+    assert diag["elev_diff"] < -5.0
+    assert any(t in diag["hd_tags"] for t in ("UPHILL_CHOKE_TRAP", "UPHILL_DISADVANTAGE"))
+
+
+
 
 
 

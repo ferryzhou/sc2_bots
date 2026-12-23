@@ -126,6 +126,12 @@ def aggregate_systemic_leaks(
             if f.get("combat_grade") and f["combat_grade"] != "CONTESTED":
                 combat_grades[f["combat_grade"]] += 1
 
+    hd_micro_tags: Counter[str] = Counter()
+    for r in ordered:
+        for f in r.get("engagements") or []:
+            for tg in f.get("hd_tags") or []:
+                hd_micro_tags[tg] += 1
+
     throw_types: Counter[str] = Counter()
     throw_reasons: Counter[str] = Counter()
     paper_tiger_games = 0
@@ -172,6 +178,7 @@ def aggregate_systemic_leaks(
         "combat_grades": dict(combat_grades),
         "top_combat_loss_reasons": dict(combat_loss_reasons.most_common(6)),
         "top_combat_win_reasons": dict(combat_win_reasons.most_common(6)),
+        "top_hd_micro_tags": dict(hd_micro_tags.most_common(8)),
         "top_missed_levers": {
             lv: {
                 "games": v["games"],
@@ -308,6 +315,7 @@ def maybe_attach_hd_frames(
     cf = gc.load_combat_frames(frames_path, target_pid)
     if cf and cf.get("frames"):
         rep["combat_frames"] = cf
+        gc.attach_hd_combat_diagnostics(rep)
         return True
     return False
 
@@ -442,6 +450,8 @@ def format_systemic_report(summary: dict[str, Any]) -> str:
         lines.append(f"Top Combat Loss Reasons: {summary['top_combat_loss_reasons']}")
     if summary.get("top_combat_win_reasons"):
         lines.append(f"Top Combat Win Reasons : {summary['top_combat_win_reasons']}")
+    if summary.get("top_hd_micro_tags"):
+        lines.append(f"HD Micro/Terrain Causes: {summary['top_hd_micro_tags']}")
     if summary["top_missed_levers"]:
         lines.append("\nTop Missed Macro/Tempo Levers:")
         for lv, info in summary["top_missed_levers"].items():
