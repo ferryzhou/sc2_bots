@@ -814,8 +814,63 @@ function renderMinimap(rep) {
   const sx = x => offX + (x - minX) * scale;
   const sy = y => H - (offY + (y - minY) * scale);
 
+  // Optional SC2-engine terrain layer (elevation + pathing cliffs + ramps), cached per replay
+  const cfTer = rep.combat_frames && rep.combat_frames.terrain;
+  if (cfTer && cfTer.grid && cfTer.w > 0 && cfTer.h > 0) {
+    if (!rep._terrainCanvas) {
+      const bin = atob(cfTer.grid);
+      const tw = cfTer.w, th = cfTer.h;
+      const off = document.createElement("canvas");
+      off.width = tw; off.height = th;
+      const octx = off.getContext("2d");
+      const img = octx.createImageData(tw, th);
+      const d = img.data;
+      const isPath = (x, y) => (x >= 0 && x < tw && y >= 0 && y < th) ? ((bin.charCodeAt(y * tw + x) & 16) !== 0) : false;
+      for (let ry = 0; ry < th; ry++) {
+        const imgY = th - 1 - ry;
+        for (let rx = 0; rx < tw; rx++) {
+          const v = bin.charCodeAt(ry * tw + rx);
+          const hNorm = (v & 15) / 15.0;
+          const pathable = (v & 16) !== 0;
+          const isRamp = (v & 32) !== 0;
+          let r, g, b;
+          if (pathable) {
+            // Low ground (cool dark teal-slate) -> High ground (brighter warm slate-steel)
+            r = Math.round(24 + hNorm * 44);
+            g = Math.round(37 + hNorm * 52);
+            b = Math.round(54 + hNorm * 58);
+            if (isRamp) {
+              // Subtle amber-ochre highlight on ramps / elevation slopes
+              r = Math.min(255, Math.round(r * 0.65 + 210 * 0.35));
+              g = Math.min(255, Math.round(g * 0.65 + 165 * 0.35));
+              b = Math.min(255, Math.round(b * 0.65 + 95 * 0.35));
+            } else if (!isPath(rx - 1, ry) || !isPath(rx + 1, ry) || !isPath(rx, ry - 1) || !isPath(rx, ry + 1)) {
+              // Crisp cliff-edge contour along pathable boundary
+              r = Math.min(255, r + 18);
+              g = Math.min(255, g + 22);
+              b = Math.min(255, b + 28);
+            }
+          } else {
+            // Unpathable cliff walls / void
+            r = Math.round(9 + hNorm * 11);
+            g = Math.round(13 + hNorm * 14);
+            b = Math.round(22 + hNorm * 18);
+          }
+          const idx = (imgY * tw + rx) * 4;
+          d[idx] = r; d[idx + 1] = g; d[idx + 2] = b; d[idx + 3] = 255;
+        }
+      }
+      octx.putImageData(img, 0, 0);
+      rep._terrainCanvas = off;
+    }
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(rep._terrainCanvas, sx(cfTer.x0), sy(cfTer.y0 + cfTer.h), cfTer.w * scale, cfTer.h * scale);
+    ctx.restore();
+  }
+
   // Subtle tactical grid
-  ctx.strokeStyle = zFight ? "rgba(56,189,248,0.18)" : "rgba(51,65,85,0.35)";
+  ctx.strokeStyle = zFight ? "rgba(56,189,248,0.16)" : "rgba(51,65,85,0.28)";
   ctx.lineWidth = 1;
   for (let i = 1; i < 4; i++) {
     ctx.beginPath(); ctx.moveTo((W * i) / 4, 0); ctx.lineTo((W * i) / 4, H); ctx.stroke();
@@ -979,12 +1034,25 @@ function renderMinimap(rep) {
       };
     }
 
-    // Zoom badge overlay with live playhead clock & HD mode indicator
+    // Zoom badge overlay with live playhead clock & HD/Terrain mode indicator
+    const hasTer = Boolean(cfTer && cfTer.grid);
+    const badgeTag = hasHD ? (hasTer ? 'HD ENGINE + TERRAIN' : 'HD ENGINE') : '🔍 ZOOM';
     ctx.fillStyle = "rgba(15,23,42,0.9)";
-    ctx.fillRect(8, 8, hasHD ? 340 : 275, 22);
+    ctx.fillRect(8, 8, hasTer ? 380 : (hasHD ? 340 : 275), 22);
     ctx.fillStyle = hasHD ? "#4ade80" : "#fcd34d";
     ctx.font = "bold 11px system-ui";
-    ctx.fillText(`${hasHD ? 'HD ENGINE' : '🔍 ZOOM'} ${zFight.window_str} [${zFight.zone}] · t=${fmtSec(t)}`, 14, 23);
+    ctx.fillText(`${badgeTag} ${zFight.window_str} [${zFight.zone}] · t=${fmtSec(t)}`, 14, 23);
+    if (hasTer) {
+      ctx.fillStyle = "rgba(15,23,42,0.85)";
+      ctx.fillRect(W - 188, H - 24, 180, 18);
+      ctx.fillStyle = "#182536"; ctx.fillRect(W - 182, H - 19, 9, 9);
+      ctx.fillStyle = "#44627e"; ctx.fillRect(W - 170, H - 19, 9, 9);
+      ctx.fillStyle = "#94a3b8"; ctx.font = "10px system-ui"; ctx.fillText("Low→High", W - 157, H - 11);
+      ctx.fillStyle = "#b5915b"; ctx.fillRect(W - 102, H - 19, 9, 9);
+      ctx.fillStyle = "#cbd5e1"; ctx.fillText("Ramp", W - 89, H - 11);
+      ctx.fillStyle = "#0b1120"; ctx.strokeStyle = "#475569"; ctx.strokeRect(W - 55, H - 19, 9, 9); ctx.fillRect(W - 55, H - 19, 9, 9);
+      ctx.fillStyle = "#94a3b8"; ctx.fillText("Cliff", W - 42, H - 11);
+    }
 
     if (feed) {
       const ourLU = (zFight.our_local_units || []).join(", ") || "none tracked";

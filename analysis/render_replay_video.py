@@ -633,6 +633,41 @@ async def export_combat_frames_direct(
             round(float(area.p1.y), 1),
         ]
 
+        # Extract compact 1-byte-per-tile terrain grid for playable area:
+        #   bits 0..3: normalized elevation bucket (0..15)
+        #   bit 4 (16): pathable (1) vs unpathable cliff/void (0)
+        #   bit 5 (32): ramp / elevation-transition tile (1)
+        terrain_payload: dict[str, object] | None = None
+        try:
+            import base64
+            from sc2.game_info import GameInfo
+
+            gi = GameInfo(ginfo)
+            th = gi.terrain_height.data_numpy  # (H, W) uint8
+            pg = gi.pathing_grid.data_numpy    # (H, W) uint8, >0 = pathable
+            x0, x1 = max(0, int(area.p0.x)), min(th.shape[1], int(area.p1.x))
+            y0, y1 = max(0, int(area.p0.y)), min(th.shape[0], int(area.p1.y))
+            if x1 > x0 and y1 > y0:
+                th_c = th[y0:y1, x0:x1].astype(np.float32)
+                pg_c = (pg[y0:y1, x0:x1] > 0)
+                t_min = float(th_c.min())
+                t_max = float(th_c.max())
+                h_lvl = np.clip(np.round((th_c - t_min) / max(1.0, t_max - t_min) * 15.0), 0, 15).astype(np.uint8)
+                # Detect ramps: pathable tiles with local height gradient
+                gx = np.abs(np.diff(th_c, axis=1, prepend=th_c[:, :1]))
+                gy = np.abs(np.diff(th_c, axis=0, prepend=th_c[:1, :]))
+                is_ramp = pg_c & ((gx >= 2.0) | (gy >= 2.0))
+                grid = h_lvl | (pg_c.astype(np.uint8) << 4) | (is_ramp.astype(np.uint8) << 5)
+                terrain_payload = {
+                    "x0": x0,
+                    "y0": y0,
+                    "w": int(x1 - x0),
+                    "h": int(y1 - y0),
+                    "grid": base64.b64encode(grid.tobytes()).decode("ascii"),
+                }
+        except Exception:
+            terrain_payload = None
+
         dresp = (await server._execute(data=sc_pb.RequestData(unit_type_id=True))).data
         type_names: dict[int, str] = {}
         structure_ids: set[int] = set()
@@ -689,13 +724,15 @@ async def export_combat_frames_direct(
             if step_res.status != 4:
                 break
 
-    payload = {
+    payload: dict[str, object] = {
         "version": "combat_frames_v1",
         "replay": Path(replay_path).name,
         "sample_hz": sample_hz,
         "bounds": bounds,
         "frames": frames,
     }
+    if terrain_payload is not None:
+        payload["terrain"] = terrain_payload
     out_p = Path(out_json)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
