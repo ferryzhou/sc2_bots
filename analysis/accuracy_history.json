@@ -1,0 +1,214 @@
+{
+  "version": "accuracy_history_v1",
+  "updated": "2026-12-23",
+  "design_note": "All win-probability and combat models train with Binary Cross-Entropy (Log-Loss) on exact 50/50 P1<->P2 symmetrized online-only data rather than pairwise AUC loss, preserving probability calibration (ECE 0.0055-0.0161) needed for throw thresholds, DR-OPE percentage-point lift, and combat execution_residual.",
+  "kpis": [
+    {
+      "family": "v5",
+      "title": "Omniscient Win Prob (v5)",
+      "value": "0.9041",
+      "unit": "AA AUC",
+      "delta": "Human Pro pre-75%: 0.781 -> 0.860 (+7.9 pp)",
+      "meta": "1,403 online replays · 97 features · 0.0 ULP swap err"
+    },
+    {
+      "family": "fow",
+      "title": "Live Fog-of-War Value (fow_scout)",
+      "value": "0.9032",
+      "unit": "AA AUC",
+      "delta": "99.9% of omniscient oracle · 0.0055 ECE",
+      "meta": "Zero-scout: 0.8853 AA AUC (0.0070 ECE) · <1 ms"
+    },
+    {
+      "family": "combat",
+      "title": "Combat Win Predictor (v2 + HD)",
+      "value": "0.8625",
+      "unit": "AA AUC",
+      "delta": "HD Local EHP + Terrain: +4.73 pp AUC, 2.14x R^2",
+      "meta": "FoW Combat: 0.8443 AA AUC (97.9% of oracle) · 0.0161 ECE"
+    },
+    {
+      "family": "policy",
+      "title": "Macro & Style Director (L1 + L2)",
+      "value": "+2.71",
+      "unit": "pp DR-ATE",
+      "delta": "Protoss +1.65pp (z=3.45) · Terran +2.60pp (z=7.52)",
+      "meta": "4 styles/race (EB shrinkage) · 5 simultaneous levers"
+    }
+  ],
+  "lifts": [
+    {"name": "Human Pro v4->v5+Comp", "gain": 7.9, "unit": "pp AUC", "color": "#38bdf8"},
+    {"name": "HD Local EHP + Terrain", "gain": 4.73, "unit": "pp Fight AUC", "color": "#4ade80"},
+    {"name": "FoW v1 -> v2 Ensemble", "gain": 2.9, "unit": "pp AA AUC", "color": "#a78bfa"},
+    {"name": "L2 HARASS DR-ATE Lift", "gain": 2.71, "unit": "pp Win%", "color": "#fbbf24"},
+    {"name": "FoW + 60s Scout Memory", "gain": 1.8, "unit": "pp AA AUC", "color": "#c084fc"},
+    {"name": "FoW v3 Timing Spikes", "gain": 1.7, "unit": "pp AA AUC", "color": "#818cf8"}
+  ],
+  "iterations": [
+    {
+      "pr": "#265",
+      "date": "2026-12-13",
+      "family": "v5",
+      "label": "v4 Clock Fix",
+      "short": "v4\n(#265)",
+      "value": 0.781,
+      "metric": "Human pre-75% AUC",
+      "aux": "778 replays · true 1.4x clock",
+      "change": "Fixed 1.4x Faster clock truncation (last ~29% of replays previously cut off)."
+    },
+    {
+      "pr": "#273",
+      "date": "2026-12-13",
+      "family": "v5",
+      "label": "v5 Human Pro + Morphs",
+      "short": "v5\n(#273)",
+      "value": 0.828,
+      "metric": "Human pre-75% AUC",
+      "aux": "825 replays · 10/10 SIGNAL flags",
+      "change": "Added morph/upgrade fixes, calibrated SUPPLY_BLOCK, Human Pro features (+4.7 pp)."
+    },
+    {
+      "pr": "#281",
+      "date": "2026-12-14",
+      "family": "v5",
+      "label": "v5 + Actions GBDT",
+      "short": "v5+Act\n(#281)",
+      "value": 0.876,
+      "metric": "Human pre-75% AUC",
+      "aux": "pytest invariants · 0.0 ULP",
+      "change": "Added --with-actions Human Pro GBDT & automated invariant test suite."
+    },
+    {
+      "pr": "#306",
+      "date": "2026-12-16",
+      "family": "v5",
+      "label": "v5 Comp Counters",
+      "short": "v5+Comp\n(#306)",
+      "value": 0.9041,
+      "metric": "AA AUC (Human 0.860)",
+      "aux": "1,403 replays · 95 features",
+      "change": "Added air/splash/anti-armored/anti-light hard-counter features & retrained on 1,403 online replays."
+    },
+    {
+      "pr": "#321",
+      "date": "2026-12-17",
+      "family": "v5",
+      "label": "v5 + Cloak/StaticDef",
+      "short": "v5+Clk\n(#321)",
+      "value": 0.9041,
+      "metric": "AA AUC (97 feats)",
+      "aux": "0.0 ULP swap · 20/20 fault recall",
+      "change": "Added cloak_uncontested & static_def_val to eliminate stealth/cannon-rush blind-spots."
+    },
+    {
+      "pr": "#289",
+      "date": "2026-12-14",
+      "family": "fow",
+      "label": "FoW v1 Baseline",
+      "short": "FoW v1\n(#289)",
+      "value": 0.842,
+      "metric": "AA AUC (zero-scout)",
+      "aux": "First FoW-legal model",
+      "change": "Built strictly Fog-of-War-legal value estimator (own state + elapsed time only)."
+    },
+    {
+      "pr": "#294",
+      "date": "2026-12-15",
+      "family": "fow",
+      "label": "FoW v2 Ensemble",
+      "short": "FoW v2\n(#294)",
+      "value": 0.871,
+      "metric": "AA AUC (zero-scout)",
+      "aux": "Custom-mod filter",
+      "change": "Upgraded GBDT ensemble features & filtered custom-mod replays (+2.9 pp)."
+    },
+    {
+      "pr": "#305",
+      "date": "2026-12-16",
+      "family": "fow",
+      "label": "FoW v3 Timing Spikes",
+      "short": "FoW v3\n(#305)",
+      "value": 0.888,
+      "metric": "AA AUC (zero-scout)",
+      "aux": "0.0082 ECE · <1 ms",
+      "change": "Added power-spike timing & upgrade-completion momentum features (+1.7 pp)."
+    },
+    {
+      "pr": "#306",
+      "date": "2026-12-16",
+      "family": "fow",
+      "label": "FoW v3 + 60s Scout Memory",
+      "short": "FoW+Sct\n(#306)",
+      "value": 0.9032,
+      "metric": "AA AUC (99.9% oracle)",
+      "aux": "0.0055 ECE · 60s lag",
+      "change": "Added 60s-lagged FoW scout_intel memory (enemy bases, army, tech tier) (+1.8 pp)."
+    },
+    {
+      "pr": "#339",
+      "date": "2026-12-19",
+      "family": "combat",
+      "label": "Combat Predictor v1",
+      "short": "Cmb v1\n(#339)",
+      "value": 0.8597,
+      "metric": "AA Fight AUC",
+      "aux": "0.0198 ECE · 4,718 fights",
+      "change": "Built dedicated pre-fight Combat Win Predictor separating fight selection vs micro."
+    },
+    {
+      "pr": "#341",
+      "date": "2026-12-20",
+      "family": "combat",
+      "label": "Combat v2 + FoW",
+      "short": "Cmb v2\n(#341)",
+      "value": 0.8625,
+      "metric": "AA Fight AUC (FoW 0.8443)",
+      "aux": "0.0161 ECE · 0.333 R^2",
+      "change": "41 omniscient + 44 FoW features (role buckets, splash/air/siege, scout age)."
+    },
+    {
+      "pr": "#351",
+      "date": "2026-12-22",
+      "family": "combat",
+      "label": "HD Local EHP + Terrain",
+      "short": "HD+Ter\n(#351)",
+      "value": 0.8549,
+      "metric": "5-Fold HD Subset (+4.73pp)",
+      "aux": "R^2 0.226->0.483 (2.14x)",
+      "change": "Headless SC2 4.10 Local EHP, pre-fight HP%, elevation/ramp/choke (+4.73 pp over 0.8076 subset baseline; 100% MICRO_THROW explained)."
+    },
+    {
+      "pr": "#298",
+      "date": "2026-12-15",
+      "family": "policy",
+      "label": "DR Macro Q v1 (Single)",
+      "short": "DR v1\n(#298)",
+      "value": 1.15,
+      "metric": "+pp DR-OPE Lift",
+      "aux": "Coarse 4-action space",
+      "change": "Initial Doubly Robust Macro Q(s, a) with 90s shaping horizon."
+    },
+    {
+      "pr": "#308",
+      "date": "2026-12-16",
+      "family": "policy",
+      "label": "FoW T-Learner v3 + Gate",
+      "short": "T-Lrn v3\n(#308)",
+      "value": 1.65,
+      "metric": "+pp EXPAND DR-ATE",
+      "aux": "120s horizon (z=4.56)",
+      "change": "T-learner v3 + SC2 expand_gate; fixed greed-expand false positives."
+    },
+    {
+      "pr": "#311",
+      "date": "2026-12-16",
+      "family": "policy",
+      "label": "Two-Layer Director v2",
+      "short": "L1+L2\n(#311)",
+      "value": 2.71,
+      "metric": "+pp HARASS DR-ATE",
+      "aux": "Terran +2.60pp (z=7.52)",
+      "change": "4 race-specific army styles + 5 simultaneous levers (EB shrinkage + hysteresis in #322)."
+    }
+  ]
+}
