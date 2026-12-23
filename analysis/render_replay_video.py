@@ -583,11 +583,14 @@ async def export_combat_frames_direct(
     sample_hz: float = 2.0,
     windows: list[tuple[float, float]] | None = None,
     disable_fog: bool = True,
+    loops_per_sec: float = 16.0,
+    observed_id: int = 1,
 ) -> int:
     """Step a .SC2Replay directly via SC2Process and export per-frame unit positions & HP/shields.
 
-    Bypasses burnysc2 BotAI._prepare_units (which raises Race.NoRace on some replay configs),
-    filters out structures via SC2 unit-type metadata, and fast-forwards between --windows.
+    Uses `loops_per_sec=16.0` by default to match `sc2reader` (`e.second = game_loop / 16.0`),
+    keeping `--windows` and exported timestamps 1:1 aligned with `replay_features.py` and
+    `game_coach.py` (eliminating the 1.4x Faster-speed clock offset).
     """
     import json
     from sc2.sc2process import SC2Process
@@ -598,9 +601,10 @@ async def export_combat_frames_direct(
     except Exception:
         pass
 
+    lps = max(1.0, float(loops_per_sec))
     sample_hz = max(0.5, float(sample_hz))
-    fine_step = max(1, int(round(22.4 / sample_hz)))
-    coarse_step = 224  # 10s jump when outside requested windows
+    fine_step = max(1, int(round(lps / sample_hz)))
+    coarse_step = int(round(10.0 * lps))  # 10s jump when outside requested windows
     sorted_wins = sorted(windows) if windows else None
     max_win_hi = max(hi for _, hi in sorted_wins) if sorted_wins else None
 
@@ -616,7 +620,7 @@ async def export_combat_frames_direct(
         )
         req = sc_pb.RequestStartReplay(
             replay_data=Path(replay_path).read_bytes(),
-            observed_player_id=1,
+            observed_player_id=int(observed_id),
             realtime=False,
             options=ifopts,
             disable_fog=disable_fog,
@@ -683,7 +687,7 @@ async def export_combat_frames_direct(
             if obs_res.status != 4:
                 break
             obs = obs_res.observation.observation
-            t = round(obs.game_loop / 22.4, 2)
+            t = round(obs.game_loop / lps, 2)
             if max_win_hi is not None and t > max_win_hi + 2.0:
                 break
 
@@ -718,7 +722,7 @@ async def export_combat_frames_direct(
                 next_lo = next((lo for lo, _ in (sorted_wins or []) if lo > t), None)
                 if next_lo is None:
                     break
-                gap_loops = max(fine_step, int((next_lo - t - 1.0) * 22.4))
+                gap_loops = max(fine_step, int((next_lo - t - 1.0) * lps))
                 step_count = min(coarse_step, gap_loops) if gap_loops > fine_step else fine_step
 
             step_res = await server._execute(step=sc_pb.RequestStep(count=step_count))
@@ -728,6 +732,7 @@ async def export_combat_frames_direct(
     payload: dict[str, object] = {
         "version": "combat_frames_v1",
         "replay": Path(replay_path).name,
+        "loops_per_sec": lps,
         "sample_hz": sample_hz,
         "bounds": bounds,
         "frames": frames,
@@ -737,7 +742,7 @@ async def export_combat_frames_direct(
     out_p = Path(out_json)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-    print(f"Exported {len(frames)} HD combat frames ({sample_hz} Hz) -> {out_p}")
+    print(f"Exported {len(frames)} HD combat frames ({sample_hz} Hz, {lps} lps) -> {out_p}")
     return len(frames)
 
 
@@ -764,6 +769,8 @@ def main() -> None:
     parser.add_argument("--export-combat-frames", type=str, default="", help="Export per-frame unit positions & HP/shields JSON for coach_viewer.py instead of MP4")
     parser.add_argument("--sample-hz", type=float, default=2.0, help="Sampling rate (Hz) for --export-combat-frames (default: 2.0)")
     parser.add_argument("--windows", type=str, default="", help="Optional comma-separated time windows in sec, e.g. '440-495,715-770'")
+    parser.add_argument("--loops-per-sec", type=float, default=16.0, help="Loops per second for timestamps/--windows (default: 16.0 to match sc2reader; use 22.4 for Faster real-time)")
+    parser.add_argument("--observed-id", type=int, default=1, help="Observed player ID (1 or 2) so SC2 populates weapon_cooldown for that player")
     args = parser.parse_args()
 
     replay_path = str(Path(args.replay).resolve())
@@ -780,6 +787,8 @@ def main() -> None:
                 sample_hz=args.sample_hz,
                 windows=_parse_windows(args.windows),
                 disable_fog=(not args.fog),
+                loops_per_sec=args.loops_per_sec,
+                observed_id=args.observed_id,
             )
         )
         return

@@ -454,6 +454,7 @@ def extract_engagements(
     *,
     min_total_res: float = 350.0,
     gap_sec: int = 12,
+    max_duration_sec: int = 90,
     max_engagements: int = 12,
     comp_mismatches: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
@@ -472,7 +473,7 @@ def extract_engagements(
         sec, d_pid = d[0], d[1]
         if d_pid not in (1, 2):
             continue
-        if not cur or (sec - cur[-1][0]) <= gap_sec:
+        if not cur or ((sec - cur[-1][0]) <= gap_sec and (sec - cur[0][0]) <= max_duration_sec):
             cur.append(d)
         else:
             clusters.append(cur)
@@ -780,16 +781,23 @@ def _resolve_target_pid(
 
 
 def load_combat_frames(frames_json: str | Path, target_pid: int) -> dict[str, Any] | None:
-    """Load SC2-engine per-frame combat JSON (from render_replay_video.py --export-combat-frames) normalized to target_pid."""
+    """Load SC2-engine per-frame combat JSON normalized to `target_pid` and sc2reader's 16.0 loops/sec clock.
+
+    Legacy files exported before `loops_per_sec` was recorded used 22.4 loops/sec (Faster real-time)
+    and are automatically rescaled by `22.4 / 16.0 = 1.4` to match `replay_features.py` & `game_coach.py`.
+    """
     p = Path(frames_json)
     if not p.exists():
         return None
     raw = json.loads(p.read_text(encoding="utf-8"))
+    lps = float(raw.get("loops_per_sec") or 22.4)
+    time_scale = lps / 16.0
     norm_frames: list[list[Any]] = []
     for item in raw.get("frames", []):
         if not isinstance(item, list) or len(item) < 2:
             continue
-        t_sec, units = item[0], item[1]
+        t_sec = round(float(item[0]) * time_scale, 2)
+        units = item[1]
         norm_u = []
         for u in units:
             # [pid, sh, x, y, hp, hp_max, shield, shield_max, uname, (optional) cd_tenths]
@@ -799,6 +807,7 @@ def load_combat_frames(frames_json: str | Path, target_pid: int) -> dict[str, An
                 norm_u.append([1 if int(u[0]) == target_pid else 0, u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8]])
         norm_frames.append([t_sec, norm_u])
     out: dict[str, Any] = {
+        "loops_per_sec": 16.0,
         "sample_hz": raw.get("sample_hz", 2.0),
         "bounds": raw.get("bounds"),
         "frames": norm_frames,
