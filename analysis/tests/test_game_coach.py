@@ -313,6 +313,40 @@ def test_hd_combat_metrics_antisymmetry_and_diagnostics() -> None:
     assert any(t in diag["hd_tags"] for t in ("UPHILL_CHOKE_TRAP", "UPHILL_DISADVANTAGE"))
 
 
+def test_batch_coach_format_leak_diff() -> None:
+    import batch_coach as bc
+
+    prev = {
+        "bot_name": "iter56",
+        "recent_record": {"win_rate_pct": 54.5},
+        "throws_detected": 4,
+        "throw_metrics": {"throw_rate_of_losses_pct": 40.0, "real_throws": 4},
+        "median_tp_drop_pp": -30.0,
+        "games_with_stale_intel_90s": 5,
+        "avg_pre_fight_win_prob_pct": 42.0,
+        "top_combat_loss_reasons": {"COMP_MISMATCH": 10, "BAD_FIGHT_SELECTION": 8},
+        "top_missed_levers": {"HARASS": {"total_lift_pp": 200.0}},
+    }
+    curr = {
+        "bot_name": "iter67",
+        "recent_record": {"win_rate_pct": 43.9},
+        "throws_detected": 8,
+        "throw_metrics": {"throw_rate_of_losses_pct": 66.7, "real_throws": 8},
+        "median_tp_drop_pp": -45.5,
+        "games_with_stale_intel_90s": 8,
+        "avg_pre_fight_win_prob_pct": 33.9,
+        "top_combat_loss_reasons": {"COMP_MISMATCH": 20, "BAD_FIGHT_SELECTION": 21},
+        "top_missed_levers": {"HARASS": {"total_lift_pp": 402.6}},
+    }
+    txt = bc.format_leak_diff(prev, curr)
+    assert "iter56 -> iter67" in txt
+    assert "-10.6 pp" in txt
+    assert "4 -> 8 (+4)" in txt
+    assert "COMP_MISMATCH 10->20 (+10)" in txt
+    assert "HARASS 200->403pp" in txt
+
+
+
 
 
 
