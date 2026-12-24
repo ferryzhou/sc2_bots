@@ -19,7 +19,8 @@ DEFAULT_MD = Path(__file__).resolve().parent.parent / "docs" / "MODEL_ACCURACY_L
 _FAM_META = {
     "v5": ("v5 Value", "t-v5", "#38bdf8"),
     "fow": ("FoW Value", "t-fow", "#a78bfa"),
-    "combat": ("Combat", "t-cmb", "#4ade80"),
+    "combat": ("Combat (1,359-rep)", "t-cmb", "#4ade80"),
+    "combat_hd": ("Combat HD (30-rep)", "t-hd", "#22d3ee"),
     "policy": ("Policy", "t-pol", "#fbbf24"),
 }
 
@@ -135,6 +136,7 @@ def render_dashboard_html(history: dict[str, Any], out_html: str | Path) -> Path
   .t-v5 {{ background: rgba(56,189,248,0.16); color: #7dd3fc; }}
   .t-fow {{ background: rgba(167,139,250,0.18); color: #c4b5fd; }}
   .t-cmb {{ background: rgba(74,222,128,0.16); color: #86efac; }}
+  .t-hd {{ background: rgba(34,211,238,0.16); color: #67e8f9; }}
   .t-pol {{ background: rgba(251,191,36,0.16); color: #fde68a; }}
   .note {{ background: var(--panel2); border-left: 3px solid var(--blue); border-radius: 6px; padding: 10px 12px; font-size: 12px; color: #cbd5e1; line-height: 1.5; }}
 </style>
@@ -177,7 +179,7 @@ def render_dashboard_html(history: dict[str, Any], out_html: str | Path) -> Path
     <div style="overflow-x:auto;">
       <table>
         <thead>
-          <tr><th>PR</th><th>Track</th><th>Milestone</th><th>Primary Metric</th><th>Calibration / Aux</th><th>What Changed</th></tr>
+          <tr><th>Iter</th><th>PR</th><th>Track</th><th>Milestone</th><th>Primary Metric</th><th>Calibration / Aux</th><th>What Changed</th></tr>
         </thead>
         <tbody id="logBody"></tbody>
       </table>
@@ -188,53 +190,94 @@ def render_dashboard_html(history: dict[str, Any], out_html: str | Path) -> Path
 </div>
 <script>
 const HISTORY = {data_json};
-const ITERATIONS = HISTORY.iterations || [];
+const ITERATIONS = (HISTORY.iterations || []).slice().sort((a, b) => {{
+  const pa = parseInt(String(a.pr || "0").replace(/[^0-9]/g, ""), 10) || 0;
+  const pb = parseInt(String(b.pr || "0").replace(/[^0-9]/g, ""), 10) || 0;
+  return pa - pb;
+}}).map((r, idx) => ({{ ...r, iter_num: idx + 1 }}));
 const LIFTS = HISTORY.lifts || [];
-const FAM_META = {{ v5: ["v5 Value", "t-v5", "#38bdf8"], fow: ["FoW Value", "t-fow", "#a78bfa"], combat: ["Combat", "t-cmb", "#4ade80"], policy: ["Policy", "t-pol", "#fbbf24"] }};
+const FAM_META = {{ v5: ["v5 Value", "t-v5", "#38bdf8"], fow: ["FoW Value", "t-fow", "#a78bfa"], combat: ["Combat (1,359-rep)", "t-cmb", "#4ade80"], combat_hd: ["Combat HD (30-rep)", "t-hd", "#22d3ee"], policy: ["Policy", "t-pol", "#fbbf24"] }};
+
+function drawAxes(ctx, W, H, padL, padR, padT, padB, yLabel, xLabel) {{
+  ctx.strokeStyle = "#475569"; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT); ctx.lineTo(padL, H - padB); ctx.lineTo(W - padR, H - padB);
+  ctx.stroke();
+  ctx.save();
+  ctx.fillStyle = "#f8fafc"; ctx.font = "bold 11px system-ui"; ctx.textAlign = "center";
+  ctx.translate(14, padT + (H - padT - padB) / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText(yLabel, 0, 0);
+  ctx.restore();
+  ctx.fillStyle = "#f8fafc"; ctx.font = "bold 11px system-ui"; ctx.textAlign = "center";
+  ctx.fillText(xLabel, padL + (W - padL - padR) / 2, H - 6);
+  ctx.textAlign = "left";
+}}
 
 function drawTrend(fam) {{
   const cv = document.getElementById("trendChart");
   const ctx = cv.getContext("2d");
   const W = cv.width, H = cv.height;
   ctx.clearRect(0, 0, W, H);
-  const padL = 48, padR = 20, padT = 22, padB = 42;
+  const padL = 62, padR = 22, padT = 26, padB = 46;
   const cw = W - padL - padR, ch = H - padT - padB;
 
-  if (fam === "all") {{
-    document.getElementById("chartTitle").innerHTML = 'AUC Progression Across Predictive Tracks <span class="pill">5-Fold GroupKFold AUC</span>';
-    const tracks = ["v5", "fow", "combat"];
-    const allVals = ITERATIONS.filter(r => tracks.includes(r.family)).map(r => r.value);
-    const minY = Math.max(0.70, Math.min(...allVals) - 0.02);
+  if (fam === "all" || fam === "combat") {{
+    const rawTracks = fam === "all" ? ["v5", "fow", "combat", "combat_hd"] : ["combat", "combat_hd"];
+    const tracks = rawTracks.filter(f => ITERATIONS.some(r => r.family === f));
+    document.getElementById("chartTitle").innerHTML = fam === "all"
+      ? 'Accuracy (AUC) vs. Iteration # <span class="pill">Apples-to-Apples Series</span>'
+      : 'Combat Accuracy (AUC) vs. Iteration # <span class="pill">1,359-Replay Pool</span>';
+    const predRows = ITERATIONS.filter(r => tracks.includes(r.family));
+    const allVals = predRows.map(r => r.value);
+    const minY = Math.max(0.70, Math.min(...allVals) - 0.025);
     const maxY = Math.min(0.95, Math.max(...allVals) + 0.02);
+    const xList = fam === "all" ? ITERATIONS.map(r => r.iter_num) : predRows.map((_, i) => i + 1);
+    const maxX = Math.max(2, xList.length);
+    const sx = idx1 => padL + ((idx1 - 1) / (maxX - 1)) * cw;
     const sy = v => padT + ch - ((v - minY) / Math.max(0.001, maxY - minY)) * ch;
 
-    ctx.strokeStyle = "rgba(51,65,85,0.45)"; ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(51,65,85,0.4)"; ctx.lineWidth = 1;
     for (let k = 0; k <= 5; k++) {{
       const yv = minY + (maxY - minY) * (k / 5);
       const py = sy(yv);
       ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(W - padR, py); ctx.stroke();
-      ctx.fillStyle = "#94a3b8"; ctx.font = "10px ui-monospace"; ctx.fillText(yv.toFixed(2), 8, py + 3);
+      ctx.fillStyle = "#e2e8f0"; ctx.font = "10px ui-monospace"; ctx.textAlign = "right";
+      ctx.fillText(yv.toFixed(2), padL - 6, py + 3);
     }}
+    ctx.textAlign = "center";
+    for (let it = 1; it <= maxX; it++) {{
+      const px = sx(it);
+      ctx.strokeStyle = "rgba(51,65,85,0.22)";
+      ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, H - padB); ctx.stroke();
+      ctx.fillStyle = "#cbd5e1"; ctx.font = "10px ui-monospace";
+      const lbl = fam === "all" ? `#${{it}}` : `Iter ${{it}} (${{predRows[it - 1].pr}})`;
+      ctx.fillText(lbl, px, H - padB + 14);
+    }}
+    ctx.textAlign = "left";
+    drawAxes(ctx, W, H, padL, padR, padT, padB, "Accuracy (AUC)", "Iteration #");
 
+    const xOf = (r) => fam === "all" ? r.iter_num : (predRows.indexOf(r) + 1);
     tracks.forEach((f, si) => {{
       const pts = ITERATIONS.filter(r => r.family === f);
       const col = FAM_META[f][2];
-      ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+      ctx.strokeStyle = col; ctx.lineWidth = 2.6;
       ctx.beginPath();
       pts.forEach((r, i) => {{
-        const px = padL + (pts.length === 1 ? cw / 2 : (i / (pts.length - 1)) * cw);
-        const py = sy(r.value);
+        const px = sx(xOf(r)), py = sy(r.value);
         if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }});
       ctx.stroke();
-      pts.forEach((r, i) => {{
-        const px = padL + (pts.length === 1 ? cw / 2 : (i / (pts.length - 1)) * cw);
-        const py = sy(r.value);
-        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px, py, 4.2, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = "#f8fafc"; ctx.font = "bold 9.5px ui-monospace"; ctx.fillText(r.value.toFixed(3), px - 14, py - 8);
+      pts.forEach((r) => {{
+        const px = sx(xOf(r)), py = sy(r.value);
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#f8fafc"; ctx.font = "bold 9.5px ui-monospace"; ctx.textAlign = "center";
+        ctx.fillText(r.value.toFixed(4), px, py - 8);
       }});
-      ctx.fillStyle = col; ctx.fillRect(padL + si * 185, H - 18, 10, 10);
-      ctx.fillStyle = "#cbd5e1"; ctx.font = "11px system-ui"; ctx.fillText(FAM_META[f][0], padL + si * 185 + 14, H - 9);
+      ctx.textAlign = "left";
+      const stepW = fam === "all" ? 142 : 185;
+      ctx.fillStyle = col; ctx.fillRect(padL + si * stepW, 7, 10, 10);
+      ctx.fillStyle = "#f8fafc"; ctx.font = "10.5px system-ui"; ctx.fillText(FAM_META[f][0], padL + si * stepW + 14, 16);
     }});
     return;
   }}
@@ -242,37 +285,39 @@ function drawTrend(fam) {{
   const rows = ITERATIONS.filter(r => r.family === fam);
   const col = (FAM_META[fam] || ["", "", "#38bdf8"])[2];
   const isPol = fam === "policy";
-  document.getElementById("chartTitle").innerHTML = `${{(FAM_META[fam] || [fam])[0]}} Progression <span class="pill">${{isPol ? '+pp DR-ATE Lift' : 'AUC'}}</span>`;
+  document.getElementById("chartTitle").innerHTML = `${{(FAM_META[fam] || [fam])[0]}} — ${{isPol ? 'DR-ATE Lift' : 'Accuracy (AUC)'}} vs. Iteration # <span class="pill">${{isPol ? '+pp Lift' : 'AUC'}}</span>`;
   const vals = rows.map(r => r.value);
   const minY = isPol ? 0 : Math.max(0.70, Math.min(...vals) - 0.03);
   const maxY = isPol ? Math.max(...vals) * 1.2 : Math.min(0.95, Math.max(...vals) + 0.03);
+  const sx = i => padL + (rows.length === 1 ? cw / 2 : (i / (rows.length - 1)) * cw);
   const sy = v => padT + ch - ((v - minY) / Math.max(0.001, maxY - minY)) * ch;
 
-  ctx.strokeStyle = "rgba(51,65,85,0.45)"; ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(51,65,85,0.4)"; ctx.lineWidth = 1;
   for (let k = 0; k <= 4; k++) {{
     const yv = minY + (maxY - minY) * (k / 4);
     const py = sy(yv);
     ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(W - padR, py); ctx.stroke();
-    ctx.fillStyle = "#94a3b8"; ctx.font = "10px ui-monospace";
-    ctx.fillText(isPol ? `+${{yv.toFixed(1)}}` : yv.toFixed(3), 4, py + 3);
+    ctx.fillStyle = "#e2e8f0"; ctx.font = "10px ui-monospace"; ctx.textAlign = "right";
+    ctx.fillText(isPol ? `+${{yv.toFixed(1)}}` : yv.toFixed(3), padL - 6, py + 3);
   }}
+  drawAxes(ctx, W, H, padL, padR, padT, padB, isPol ? "DR-ATE Lift (+pp)" : "Accuracy (AUC)", "Iteration #");
+
   ctx.strokeStyle = col; ctx.lineWidth = 2.8;
   ctx.beginPath();
   rows.forEach((r, i) => {{
-    const px = padL + (rows.length === 1 ? cw / 2 : (i / (rows.length - 1)) * cw);
-    const py = sy(r.value);
+    const px = sx(i), py = sy(r.value);
     if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
   }});
   ctx.stroke();
   rows.forEach((r, i) => {{
-    const px = padL + (rows.length === 1 ? cw / 2 : (i / (rows.length - 1)) * cw);
-    const py = sy(r.value);
+    const px = sx(i), py = sy(r.value);
     ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#f8fafc"; ctx.font = "bold 10.5px ui-monospace";
-    ctx.fillText(isPol ? `+${{r.value.toFixed(2)}}pp` : r.value.toFixed(4), px - 18, py - 9);
-    ctx.fillStyle = "#94a3b8"; ctx.font = "10px system-ui";
-    (r.short || r.pr).split("\\n").forEach((ln, li) => ctx.fillText(ln, px - 18, H - 24 + li * 12));
+    ctx.fillStyle = "#f8fafc"; ctx.font = "bold 10.5px ui-monospace"; ctx.textAlign = "center";
+    ctx.fillText(isPol ? `+${{r.value.toFixed(2)}}pp` : r.value.toFixed(4), px, py - 9);
+    ctx.fillStyle = "#cbd5e1"; ctx.font = "10px ui-monospace";
+    ctx.fillText(`Iter ${{i + 1}} (${{r.pr}})`, px, H - padB + 14);
   }});
+  ctx.textAlign = "left";
 }}
 
 function drawLift() {{
@@ -299,12 +344,14 @@ function drawLift() {{
 }}
 
 function renderTable(fam) {{
-  const rows = fam === "all" ? ITERATIONS : ITERATIONS.filter(r => r.family === fam);
+  const rows = fam === "all" ? ITERATIONS : (fam === "combat" ? ITERATIONS.filter(r => r.family === "combat" || r.family === "combat_hd") : ITERATIONS.filter(r => r.family === fam));
   document.getElementById("rowCount").textContent = `${{rows.length}} milestones`;
-  document.getElementById("logBody").innerHTML = rows.slice().reverse().map(r => {{
+  document.getElementById("logBody").innerHTML = rows.slice().reverse().map((r, idx, arr) => {{
     const [flbl, fcls] = FAM_META[r.family] || [r.family, "t-v5"];
     const valStr = r.family === "policy" ? `+${{r.value.toFixed(2)}} pp` : r.value.toFixed(4);
+    const iterLabel = fam === "all" ? `#${{r.iter_num}}` : `#${{arr.length - idx}}`;
     return `<tr>
+      <td class="pr" style="color:#f8fafc;font-weight:700;">${{iterLabel}}</td>
       <td class="pr">${{r.pr}}</td>
       <td><span class="tag ${{fcls}}">${{flbl}}</span></td>
       <td style="font-weight:600;color:#f8fafc;">${{r.label}}</td>

@@ -256,9 +256,14 @@ def test_hd_combat_metrics_antisymmetry_and_diagnostics() -> None:
     import base64
     from analysis.hd_combat_metrics import (
         HD_PRE_FEATURE_KEYS,
+        _is_combat_unit,
         diagnose_hd_fight,
         extract_hd_prefight_features,
     )
+
+    assert _is_combat_unit([1, 0, 80.0, 80.0, 80, 80, 80, 80, "Stalker", 4])
+    assert not _is_combat_unit([1, 0, 80.0, 80.0, 500, 500, 500, 500, "WarpGate", 0])
+    assert not _is_combat_unit([1, 0, 80.0, 80.0, 200, 200, 200, 200, "Pylon", 0])
 
     # 20x20 terrain: left half (x<10) low ground (elev=2, pathable), right half high ground (elev=12, pathable),
     # x==10 ramp (bit 32), top/bottom borders unpathable cliffs.
