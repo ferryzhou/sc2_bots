@@ -223,10 +223,11 @@ function drawTrend(fam) {{
   const cw = W - padL - padR, ch = H - padT - padB;
 
   if (fam === "all" || fam === "combat") {{
-    const tracks = fam === "all" ? ["v5", "fow", "combat", "combat_hd"] : ["combat", "combat_hd"];
+    const rawTracks = fam === "all" ? ["v5", "fow", "combat", "combat_hd"] : ["combat", "combat_hd"];
+    const tracks = rawTracks.filter(f => ITERATIONS.some(r => r.family === f));
     document.getElementById("chartTitle").innerHTML = fam === "all"
       ? 'Accuracy (AUC) vs. Iteration # <span class="pill">Apples-to-Apples Series</span>'
-      : 'Combat Accuracy (AUC) vs. Iteration # <span class="pill">Full Pool vs. 30-Replay HD</span>';
+      : 'Combat Accuracy (AUC) vs. Iteration # <span class="pill">1,359-Replay Pool</span>';
     const predRows = ITERATIONS.filter(r => tracks.includes(r.family));
     const allVals = predRows.map(r => r.value);
     const minY = Math.max(0.70, Math.min(...allVals) - 0.025);

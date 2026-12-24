@@ -18,7 +18,20 @@ import math
 from typing import Any
 
 WORKER_SHAPES = {1}
-WORKER_NAMES = {"Probe", "SCV", "Drone", "MULE", "Larva", "Overlord", "Overseer", "Observer"}
+WORKER_NAMES = {"Probe", "SCV", "Drone", "MULE", "Larva", "Egg", "Cocoon", "Overlord", "Overseer", "Observer"}
+STRUCTURE_NAMES = {
+    "Nexus", "Pylon", "Assimilator", "AssimilatorRich", "Gateway", "WarpGate", "Forge",
+    "CyberneticsCore", "TwilightCouncil", "RoboticsFacility", "RoboticsBay", "Stargate",
+    "FleetBeacon", "TemplarArchive", "DarkShrine", "PhotonCannon", "ShieldBattery",
+    "CommandCenter", "OrbitalCommand", "PlanetaryFortress", "SupplyDepot", "SupplyDepotLowered",
+    "Refinery", "RefineryRich", "Barracks", "Factory", "Starport", "EngineeringBay", "Armory",
+    "GhostAcademy", "FusionCore", "Bunker", "MissileTurret", "SensorTower", "TechLab", "Reactor",
+    "BarracksTechLab", "BarracksReactor", "FactoryTechLab", "FactoryReactor", "StarportTechLab", "StarportReactor",
+    "Hatchery", "Lair", "Hive", "Extractor", "ExtractorRich", "SpawningPool", "EvolutionChamber",
+    "RoachWarren", "BanelingNest", "HydraliskDen", "LurkerDenMP", "Spire", "GreaterSpire",
+    "InfestationPit", "UltraliskCavern", "NydusNetwork", "NydusCanal", "SpineCrawler", "SporeCrawler",
+    "CreepTumor", "CreepTumorBurrowed", "CreepTumorQueen",
+}
 
 HD_PRE_FEATURE_KEYS: list[str] = [
     "hd_log_local_ehp_ratio",
@@ -90,7 +103,8 @@ def _is_combat_unit(u: list[Any]) -> bool:
         return False
     if int(u[1]) in WORKER_SHAPES:
         return False
-    if str(u[8]) in WORKER_NAMES:
+    uname = str(u[8])
+    if uname in WORKER_NAMES or uname in STRUCTURE_NAMES:
         return False
     return True
 

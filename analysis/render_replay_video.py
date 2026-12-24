@@ -672,13 +672,15 @@ async def export_combat_frames_direct(
         except Exception:
             terrain_payload = None
 
+        from s2clientprotocol import data_pb2
+
         dresp = (await server._execute(data=sc_pb.RequestData(unit_type_id=True))).data
         type_names: dict[int, str] = {}
         structure_ids: set[int] = set()
+        struct_attr = int(data_pb2.Structure)  # 8 (10 is Heroic!)
         for ut in dresp.units:
             type_names[int(ut.unit_id)] = ut.name
-            # data_pb2.Attribute.Structure == 10
-            if 10 in list(ut.attributes):
+            if struct_attr in list(ut.attributes):
                 structure_ids.add(int(ut.unit_id))
 
         frames: list[list[object]] = []
