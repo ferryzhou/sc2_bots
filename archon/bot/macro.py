@@ -232,21 +232,21 @@ class MacroExecutor:
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.TWILIGHTCOUNCIL))
 
             if (
-                plan.want_templar_archive
-                and not has_ta
-                and active_branches < 2
-                and bot.structures(UnitID.TWILIGHTCOUNCIL).ready
-            ):
-                macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.TEMPLARARCHIVE))
-                active_branches += 1
-
-            if (
                 plan.want_robo_bay
                 and not has_rb
                 and active_branches < 2
                 and bot.structures(UnitID.ROBOTICSFACILITY).ready
             ):
                 macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.ROBOTICSBAY))
+                active_branches += 1
+
+            if (
+                plan.want_templar_archive
+                and not has_ta
+                and active_branches < 2
+                and bot.structures(UnitID.TWILIGHTCOUNCIL).ready
+            ):
+                macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.TEMPLARARCHIVE))
                 active_branches += 1
 
         # L031 (VeTerran-revived): When floating >=350 gas and not in critical army shortage,

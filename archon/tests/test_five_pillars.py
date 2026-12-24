@@ -1289,6 +1289,220 @@ class FivePillarTests(unittest.TestCase):
         e_bat = estimate_battle(ours, {"marine": 16, "marauder": 4}, near_shield_batteries=2, our_upgrade_adv=2)
         self.assertGreater(e_bat.win_prob, e_base.win_prob)
 
+    def test_l103_sprint19_pvp_fast_colossus(self) -> None:
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.ids.upgrade_id import UpgradeId
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot
+
+        # 1. Standard 2-base PvP at t=260s unlocks RoboticsBay ahead of TemplarArchive & queues Range before Blink
+        snap_2b = MacroSnapshot(
+            time=260.0, minerals=300, vespene=200, supply_used=58, supply_cap=78, supply_left=20,
+            workers=34, bases=2, pending_bases=0, gateways=4, robos=1, stargates=0, forges=0,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=1100.0, army_supply=16.0, opening_complete=True,
+        )
+        p_pvp_2b = compute_plan(snap_2b, EnemyRead(race="Protoss", seen_bases=2))
+        self.assertTrue(p_pvp_2b.want_robo_bay)
+        self.assertFalse(p_pvp_2b.want_templar_archive)
+        self.assertLess(
+            p_pvp_2b.upgrades.index(UpgradeId.EXTENDEDTHERMALLANCE),
+            p_pvp_2b.upgrades.index(UpgradeId.BLINKTECH),
+        )
+
+        # 2. With RoboticsBay built on 3 bases (t=400s), TemplarArchive unlocks and RoboBay NEVER locks out (Osiris #2 fix)
+        snap_3b_rb = MacroSnapshot(
+            time=400.0, minerals=350, vespene=300, supply_used=95, supply_cap=120, supply_left=25,
+            workers=52, bases=3, pending_bases=0, gateways=6, robos=2, stargates=0, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=True,
+            army_value=2400.0, army_supply=40.0, opening_complete=True,
+        )
+        p_pvp_3b = compute_plan(snap_3b_rb, EnemyRead(race="Protoss", seen_bases=3, seen_splash=False))
+        self.assertTrue(p_pvp_3b.want_templar_archive)
+        self.assertTrue(p_pvp_3b.want_robo_bay)
+        self.assertGreaterEqual(p_pvp_3b.composition.get(UnitID.COLOSSUS, 0.0), 0.17)
+
+        # 3. Tempest still disables Colossus (L020 invariant preserved)
+        p_tempest = compute_plan(
+            snap_3b_rb,
+            EnemyRead(race="Protoss", seen_bases=3, seen_air_combat=True, seen_tempest=True),
+        )
+        self.assertFalse(p_tempest.want_robo_bay)
+        self.assertNotIn(UnitID.COLOSSUS, p_tempest.composition)
+
+        # 4. PvT and PvZ at t=260s, 2 bases, army_supply=16 stay 100% untouched (want_robo_bay=False)
+        p_pvt = compute_plan(snap_2b, EnemyRead(race="Terran", seen_bases=2))
+        p_pvz = compute_plan(snap_2b, EnemyRead(race="Zerg", seen_bases=2))
+        self.assertFalse(p_pvt.want_robo_bay)
+        self.assertFalse(p_pvz.want_robo_bay)
+
+        # 5. L103b: 2 enemy Phoenixes/Oracles (<900 air) must NOT hijack PvP RoboBay into panic Stargates
+        from bot.types import ThreatProfile
+        p_pvp_phx = compute_plan(
+            snap_2b,
+            EnemyRead(
+                race="Protoss", seen_bases=2, seen_air_combat=True,
+                enemy_air_value=500.0, enemy_army_value=1400.0,
+                threat=ThreatProfile(light_air=0.35, light_ground=0.35, armored_ground=0.30),
+            ),
+        )
+        self.assertEqual(p_pvp_phx.target_stargates, 0)
+        self.assertTrue(p_pvp_phx.want_robo_bay)
+
+        # 6. L103b: Real PvP armored air (VoidRay/Carrier) STILL triggers 2+ Stargates & drops RoboBay
+        p_pvp_air = compute_plan(
+            snap_2b,
+            EnemyRead(
+                race="Protoss", seen_bases=2, seen_air_combat=True,
+                enemy_air_value=500.0, enemy_army_value=1250.0,
+                threat=ThreatProfile(armored_air=0.40, armored_ground=0.60),
+            ),
+        )
+        self.assertGreaterEqual(p_pvp_air.target_stargates, 2)
+        self.assertFalse(p_pvp_air.want_robo_bay)
+
+        # 7. L103c: Fleeting Phoenixes out of vision (enemy_army_value==0, est_air_val=500) must NOT panic-Stargate
+        p_pvp_fow = compute_plan(
+            snap_2b,
+            EnemyRead(
+                race="Protoss", seen_bases=2, seen_air_combat=True,
+                enemy_air_value=500.0, enemy_army_value=0.0, remembered_army_value=1200.0,
+                threat=ThreatProfile(light_air=0.40, light_ground=0.30, armored_ground=0.30),
+            ),
+        )
+        self.assertEqual(p_pvp_fow.target_stargates, 0)
+        self.assertTrue(p_pvp_fow.want_robo_bay)
+
+        # 8. L103d: Exact v234c Magannatha/Pylon trigger — t=244s, robos=1, army_supply=12 (<14),
+        # fleeting/hallucinated Phoenix (la=0.19, aa=0.0) must NOT build a panic Stargate.
+        snap_2b_early = MacroSnapshot(
+            time=244.0, minerals=185, vespene=130, supply_used=52, supply_cap=62, supply_left=10,
+            workers=37, bases=2, pending_bases=0, gateways=4, robos=1, stargates=0, forges=0,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=950.0, army_supply=12.0, opening_complete=True,
+        )
+        p_pvp_halluc = compute_plan(
+            snap_2b_early,
+            EnemyRead(
+                race="Protoss", seen_bases=2, seen_air_combat=True,
+                enemy_air_value=0.0, enemy_army_value=1300.0, remembered_army_value=1300.0,
+                threat=ThreatProfile(light_air=0.19, light_ground=0.27, armored_ground=0.54),
+            ),
+        )
+        self.assertEqual(p_pvp_halluc.target_stargates, 0)
+
+    def test_l103e_fow_air_memory_no_hallucination(self) -> None:
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+        from bot.strategy import StrategyPlanner, compute_plan
+        from bot.types import MacroSnapshot
+
+        costs = {
+            UnitID.STALKER: (125, 50),
+            UnitID.PHOENIX: (150, 100),
+            UnitID.VOIDRAY: (250, 150),
+            UnitID.MARINE: (50, 0),
+            UnitID.BANSHEE: (150, 100),
+            UnitID.ROACH: (75, 25),
+            UnitID.MUTALISK: (100, 100),
+        }
+
+        class _FakeUnits(list):
+            def closest_distance_to(self, u):
+                return min((x.position.distance_to(u.position) for x in self), default=999.0)
+
+        def _u(utype, tag, pos=(80.0, 80.0)):
+            return SimpleNamespace(
+                type_id=utype, tag=tag, position=Point2(pos), is_cloaked=False, is_burrowed=False
+            )
+
+        def _bot(race, t, enemies):
+            th_type = {"Protoss": UnitID.NEXUS, "Terran": UnitID.COMMANDCENTER, "Zerg": UnitID.HATCHERY}[race]
+            return SimpleNamespace(
+                enemy_race=SimpleNamespace(name=race),
+                time=t,
+                enemy_units=enemies,
+                enemy_structures=[_u(th_type, 9001, (100.0, 100.0)), _u(th_type, 9002, (95.0, 95.0))],
+                townhalls=_FakeUnits([_u(UnitID.NEXUS, 8001, (10.0, 10.0))]),
+                state=SimpleNamespace(dead_units=()),
+                calculate_unit_value=lambda ut: SimpleNamespace(minerals=costs[ut][0], vespene=costs[ut][1]),
+            )
+
+        # (a) PvP: 10 Stalkers (1750) remembered in FoW + 1 lone Phoenix (250) visible for 15 ticks
+        # must NEVER spike light_air or lock ANTI_AIR_PHOENIX.
+        tr_pvp = IntelTracker()
+        planner_pvp = StrategyPlanner()
+        snap_pvp = MacroSnapshot(
+            time=280.0, minerals=300, vespene=250, supply_used=68, supply_cap=86, supply_left=18,
+            workers=42, bases=3, pending_bases=0, gateways=5, robos=1, stargates=0, forges=0,
+            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=False,
+            army_value=1400.0, army_supply=22.0, opening_complete=True,
+        )
+        stalkers = [_u(UnitID.STALKER, i) for i in range(1, 11)]
+        r0 = tr_pvp.update(_bot("Protoss", 280.0, stalkers))
+        p0 = planner_pvp.step(snap_pvp, r0)
+        self.assertEqual(p0.plan_id, "PVP_CIA_MACRO")
+        for step in range(15):
+            t_now = 300.0 + step * 2.0
+            r_now = tr_pvp.update(_bot("Protoss", t_now, [_u(UnitID.PHOENIX, 99)]))
+            snap_now = MacroSnapshot(
+                time=t_now, minerals=300, vespene=250, supply_used=68, supply_cap=86, supply_left=18,
+                workers=42, bases=3, pending_bases=0, gateways=5, robos=1, stargates=0, forges=0,
+                has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=False,
+                army_value=1400.0, army_supply=22.0, opening_complete=True,
+            )
+            p_now = planner_pvp.step(snap_now, r_now)
+            self.assertEqual(r_now.remembered_air_value, 250.0)
+            self.assertLess(r_now.threat.light_air, 0.25)
+            self.assertEqual(p_now.plan_id, "PVP_CIA_MACRO")
+            self.assertEqual(p_now.target_stargates, 0)
+            self.assertTrue(p_now.want_robo_bay)
+
+        # (b) PvT: 10 Marines (500) remembered + 1 lone Banshee (250) visible -> no mass-air panic
+        tr_pvt = IntelTracker()
+        tr_pvt.update(_bot("Terran", 280.0, [_u(UnitID.MARINE, i) for i in range(1, 11)]))
+        r_pvt = r_pvt_last = None
+        for step in range(15):
+            r_pvt_last = tr_pvt.update(_bot("Terran", 300.0 + step * 2.0, [_u(UnitID.BANSHEE, 99)]))
+        self.assertEqual(r_pvt_last.remembered_air_value, 250.0)
+        self.assertLess(r_pvt_last.threat.air_share, 0.35)
+        self.assertFalse(r_pvt_last.seen_mass_air)
+        snap_pvt = MacroSnapshot(
+            time=330.0, minerals=300, vespene=250, supply_used=68, supply_cap=86, supply_left=18,
+            workers=42, bases=3, pending_bases=0, gateways=5, robos=1, stargates=0, forges=0,
+            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=False,
+            army_value=1400.0, army_supply=22.0, opening_complete=True,
+        )
+        p_pvt = compute_plan(snap_pvt, r_pvt_last)
+        self.assertNotIn(p_pvt.plan_id, ("ANTI_AIR_PHOENIX", "ANTI_AIR_VOIDRAY"))
+
+        # (c) PvZ: 10 Roaches (1000) remembered + 6 Mutalisks (1200) visible -> MUST trigger ANTI_AIR_PHOENIX (>=2 SGs)
+        tr_pvz = IntelTracker()
+        tr_pvz.update(_bot("Zerg", 360.0, [_u(UnitID.ROACH, i) for i in range(1, 11)]))
+        mutas = [_u(UnitID.MUTALISK, 200 + i) for i in range(6)]
+        r_pvz = None
+        for step in range(15):
+            r_pvz = tr_pvz.update(_bot("Zerg", 380.0 + step * 2.0, mutas))
+        self.assertEqual(r_pvz.remembered_air_value, 1200.0)
+        self.assertGreaterEqual(r_pvz.threat.light_air, 0.35)
+        p_pvz = compute_plan(snap_pvt, r_pvz)
+        self.assertEqual(p_pvz.plan_id, "ANTI_AIR_PHOENIX")
+        self.assertGreaterEqual(p_pvz.target_stargates, 2)
+
+        # (d) Real PvP VoidRays: 10 Stalkers (1750) remembered + 3 VoidRays (1200) visible -> ANTI_AIR_VOIDRAY (>=2 SGs)
+        tr_vr = IntelTracker()
+        tr_vr.update(_bot("Protoss", 320.0, [_u(UnitID.STALKER, i) for i in range(1, 11)]))
+        vrs = [_u(UnitID.VOIDRAY, 300 + i) for i in range(3)]
+        r_vr = None
+        for step in range(15):
+            r_vr = tr_vr.update(_bot("Protoss", 340.0 + step * 2.0, vrs))
+        self.assertEqual(r_vr.remembered_air_value, 1200.0)
+        p_vr = compute_plan(snap_pvp, r_vr)
+        self.assertEqual(p_vr.plan_id, "ANTI_AIR_VOIDRAY")
+        self.assertGreaterEqual(p_vr.target_stargates, 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

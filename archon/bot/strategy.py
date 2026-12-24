@@ -100,10 +100,15 @@ def _classify_situation(snap: MacroSnapshot, intel: EnemyRead) -> _Situation:
         and intel.threat.armored_air < 0.20
         and intel.threat.light_air < 0.15
     )
-    est_air_val = max(intel.enemy_air_value, intel.remembered_army_value * intel.threat.air_share)
+    est_air_val = max(intel.enemy_air_value, intel.remembered_air_value)
+    min_air_val = 900.0 if (intel.race == "Protoss" and intel.threat.armored_air < 0.25) else 450.0
     air_threat_high = (
         intel.threat.air_share >= 0.30
-        and (est_air_val >= 450.0 or intel.seen_mass_air or intel.enemy_army_value == 0.0)
+        and (
+            est_air_val >= min_air_val
+            or intel.seen_mass_air
+            or (intel.enemy_army_value == 0.0 and intel.remembered_army_value == 0.0 and est_air_val == 0.0)
+        )
         and not terran_pure_bio_support_air
     )
     light_air_dominant = intel.threat.light_air >= 0.20 and intel.threat.light_air >= intel.threat.armored_air
@@ -247,7 +252,11 @@ def _plan_production_facilities(
     robos = 1 if (total_bases >= 2 or t >= robo_time or intel.seen_cloak_or_burrow) else 0
     if total_bases >= 3 and (want_robo_bay or snap.vespene >= 400 or intel.race == "Protoss" or intel.seen_siege_tanks):
         robos = 2
-    pvp_already_has_tech = intel.race == "Protoss" and (snap.has_templar or snap.has_robo_bay)
+    # L103d: While a PvP Robo is already up (waiting on t>=245s / army_supply>=14 for RoboBay),
+    # a single Phoenix/Oracle (or hallucination) must not trigger a panic Stargate before RoboBay.
+    pvp_already_has_tech = intel.race == "Protoss" and (
+        snap.has_templar or snap.has_robo_bay or want_robo_bay or snap.robos >= 1
+    )
     mass_siege_mech = (
         intel.race == "Terran"
         and intel.seen_siege_tanks
@@ -256,7 +265,18 @@ def _plan_production_facilities(
         and not snap.has_templar
     )
     cloaked_air_threat = intel.race == "Terran" and intel.seen_cloak_or_burrow and intel.seen_air_combat
-    heavy_light_air = intel.seen_air_combat and intel.threat.light_air >= 0.25 and total_bases >= 2
+    heavy_light_air = (
+        intel.seen_air_combat
+        and total_bases >= 2
+        and (
+            (intel.race != "Protoss" and intel.threat.light_air >= 0.25)
+            or (
+                intel.race == "Protoss"
+                and intel.threat.light_air >= 0.40
+                and max(intel.enemy_air_value, intel.remembered_air_value) >= 900.0
+            )
+        )
+    )
     if mass_siege_mech or (cloaked_air_threat and total_bases >= 2) or heavy_light_air:
         stargates = 2
     else:
@@ -297,6 +317,17 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
     # L056/L065: In PvT, commit to RoboticsBay + Stargate (Colossus/Immortal + Phoenix/Tempest) so
     # TemplarArchive never sneaks in ahead of RoboticsBay and triggers 3 tech branches.
     pvt_block_templar = intel.race == "Terran"
+    # L103: In PvP, unlock RoboticsBay (Colossus) first on 2 bases and defer TemplarArchive
+    # until RoboticsBay is built/pending on 3+ bases (t>=380s) or >=400g. Never let TemplarArchive
+    # disable an already-built RoboticsBay (fixes Osiris #2 0-Colossus lockout).
+    pvp_ready_for_templar = (
+        intel.race == "Protoss"
+        and (
+            snap.has_templar
+            or (snap.has_robo_bay and ((total_bases >= 3 and t >= 380.0) or snap.vespene >= 400))
+            or (snap.robos == 0 and t >= 330.0)
+        )
+    )
     want_templar_archive = (
         (not sit.one_base_defense)
         and (not sit.skytoss_needed)
@@ -305,24 +336,28 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
         and (snap.has_templar or active_branches < 2)
         and snap.has_twilight
         and total_bases >= 2
-        and (snap.vespene >= 400 or (intel.race == "Protoss" and t >= 330.0))
+        and (pvp_ready_for_templar if intel.race == "Protoss" else snap.vespene >= 400)
     )
 
     pvz_wants_robo_bay = intel.race == "Zerg" and (
         t >= 420.0 or intel.seen_splash or (sit.heavy_light_swarm and t >= 300.0)
     )
-    # L084: In PvP with TemplarArchive active, unlock RoboticsBay (Colossus) reactively on 3+ bases
-    # when enemy has splash (Colossus/Disruptor: Citadel/ElenaP/NexusPrime) or on 4+ bases & >=400g.
+    # L084/L103: In PvP with TemplarArchive active and no RoboticsBay yet, unlock RoboticsBay on
+    # 3+ bases with splash or 4+ bases & >=400g; never lock out an already-built RoboticsBay.
     pvp_templar_committed = (
         intel.race == "Protoss"
         and snap.has_templar
+        and not snap.has_robo_bay
         and not (intel.seen_splash and total_bases >= 3)
         and not (total_bases >= 4 and snap.vespene >= 400)
     )
     non_zerg_wants_robo_bay = (
         intel.race != "Zerg"
         and not pvp_templar_committed
-        and (t >= 340.0 or intel.seen_bio or intel.race == "Terran")
+        and (
+            (intel.race == "Protoss" and t >= 245.0)
+            or (intel.race != "Protoss" and (t >= 340.0 or intel.seen_bio or intel.race == "Terran"))
+        )
     )
     cloaked_air_needs_sg = intel.race == "Terran" and intel.seen_cloak_or_burrow and intel.seen_air_combat and snap.stargates < 2
     bio_with_sg_ready = (
@@ -340,7 +375,12 @@ def _plan_tech_and_production(snap: MacroSnapshot, intel: EnemyRead, sit: _Situa
         and (not sit.air_threat_high or bio_with_sg_ready)
         and (not cloaked_air_needs_sg)
         and (snap.has_robo_bay or active_branches < 2)
-        and (snap.has_robo_bay or snap.army_supply >= 22.0 or snap.vespene >= 400 or t >= 420.0)
+        and (
+            snap.has_robo_bay
+            or snap.army_supply >= (14.0 if intel.race == "Protoss" else 22.0)
+            or snap.vespene >= 400
+            or t >= (285.0 if intel.race == "Protoss" else 420.0)
+        )
         and (not (sit.mass_roach and not sit.heavy_light_swarm))
         and (not intel.seen_tempest)
         and intel.threat.armored_air < 0.30
@@ -418,11 +458,12 @@ def _plan_upgrades(
         if allow_forge:
             upgrades.extend(_GROUND_FORGE_UPGRADES)
     elif intel.race == "Protoss" and not intel.seen_tempest:
-        upgrades.extend([UpgradeId.CHARGE, UpgradeId.BLINKTECH])
-        if tech.want_templar_archive or snap.has_templar:
-            upgrades.append(UpgradeId.PSISTORMTECH)
+        upgrades.append(UpgradeId.CHARGE)
         if tech.want_robo_bay or snap.has_robo_bay:
             upgrades.append(UpgradeId.EXTENDEDTHERMALLANCE)
+        upgrades.append(UpgradeId.BLINKTECH)
+        if tech.want_templar_archive or snap.has_templar:
+            upgrades.append(UpgradeId.PSISTORMTECH)
         if allow_forge:
             upgrades.extend(_GROUND_FORGE_UPGRADES)
     elif intel.race == "Terran" and intel.seen_siege_tanks:
@@ -548,15 +589,15 @@ def _base_composition(
             if has_colossus
             else {UnitID.STALKER: 0.40, UnitID.ZEALOT: 0.28, UnitID.IMMORTAL: 0.32}
         )
-    # Protoss / Random — L019: PvP CIA (Charge Zealot + Immortal + Archon)
+    # Protoss / Random — L019/L103: PvP fast Colossus + CIA (Charge Zealot + Immortal + Archon)
     if snap.has_templar or snap.time >= 330.0:
         return (
-            {UnitID.IMMORTAL: 0.30, UnitID.ZEALOT: 0.28, UnitID.STALKER: 0.24, UnitID.COLOSSUS: 0.18}
+            {UnitID.IMMORTAL: 0.28, UnitID.ZEALOT: 0.26, UnitID.STALKER: 0.24, UnitID.COLOSSUS: 0.22}
             if has_colossus
             else {UnitID.IMMORTAL: 0.34, UnitID.ZEALOT: 0.34, UnitID.STALKER: 0.32}
         )
     return (
-        {UnitID.STALKER: 0.40, UnitID.IMMORTAL: 0.24, UnitID.COLOSSUS: 0.18, UnitID.ZEALOT: 0.18}
+        {UnitID.STALKER: 0.36, UnitID.IMMORTAL: 0.24, UnitID.COLOSSUS: 0.22, UnitID.ZEALOT: 0.18}
         if has_colossus
         else {UnitID.STALKER: 0.52, UnitID.IMMORTAL: 0.28, UnitID.ZEALOT: 0.20}
     )
