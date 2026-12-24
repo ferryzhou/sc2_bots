@@ -1133,6 +1133,32 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l100_sprint17a_battle_eval_calibration"
     status: codified
 
+  - id: L103
+    date: "2026-12-23"
+    source: "Live v2.32 5-Loss PvP Audit (38.5% PvP WR vs 86.4% PvT; ElenaP/Citadel/NexusPrime RoboticsBay @ 244-271s vs ours @ 369-407s; Osiris #2 built 0 Colossi despite owning RoboticsBay + ExtendedThermalLance)"
+    layer: strategy
+    symptom: "PvP suffered a 5:30-7:30 splash vacuum while waiting for TemplarArchive + PsiStorm, and building TemplarArchive disabled an already-built RoboticsBay."
+    root_cause: "pvp_templar_committed lacked `and not snap.has_robo_bay`, TemplarArchive unlocked at 330s ahead of RoboticsBay (340s), macro.py placed TemplarArchive before RoboticsBay, and EXTENDEDTHERMALLANCE queued behind BLINKTECH + PSISTORMTECH."
+    safeguards:
+      - "archon/bot/strategy.py (unlock PvP RoboticsBay at t>=245s/army>=14, defer TemplarArchive until has_robo_bay on 3+ bases/380s+ or 400g, fix pvp_templar_committed lockout, guard PvP air_threat_high/heavy_light_air against <900-res Phoenix/Oracle harass, include want_robo_bay or snap.robos>=1 in pvp_already_has_tech, queue EXTENDEDTHERMALLANCE right after CHARGE, boost PvP Colossus weight 0.18->0.22)"
+      - "archon/bot/macro.py (_add_secondary_tech places ROBOTICSBAY before TEMPLARARCHIVE)"
+      - "archon/tests/test_five_pillars.py::test_l103_sprint19_pvp_fast_colossus"
+    status: codified
+
+  - id: L103e
+    date: "2026-12-23"
+    source: "v234d Game 1 Telemetry (t=329.6s and t=625.0s: 1 lone Phoenix spiked ThreatProfile.light_air to 0.99-1.00 while ground army sat in FoW, locking ANTI_AIR_PHOENIX for 90s)"
+    layer: intel
+    symptom: "A lone flyer flying through vision while the enemy ground army was in FoW caused remembered_army_value * threat.air_share to hallucinate a mass-air army and hysteresis-lock ANTI_AIR_PHOENIX (tr=1, ts=2, want_robo_bay=False) for 90s across all matchups."
+    root_cause: "intel.py _update_threat_ema fed only visible tick_threat (erasing remembered ground army), and strategy.py approximated est_air_val as remembered_army_value * threat.air_share instead of tracking exact remembered_air_value."
+    safeguards:
+      - "archon/bot/types.py (EnemyRead.remembered_air_value)"
+      - "archon/bot/intel.py (_accumulate_threat, _update_fog_memory returns exact remembered_air_val and fog_threat, update feeds fog_threat into _update_threat_ema)"
+      - "archon/bot/strategy.py (est_air_val = max(enemy_air_value, remembered_air_value), tighten zero-value fallback with remembered_army_value == 0.0, use remembered_air_value in Protoss heavy_light_air)"
+      - "archon/bot/telemetry.py (log remembered_air_val)"
+      - "archon/tests/test_five_pillars.py::test_l103e_fow_air_memory_no_hallucination"
+    status: codified
+
 
 
 

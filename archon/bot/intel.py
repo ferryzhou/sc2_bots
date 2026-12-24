@@ -172,6 +172,20 @@ def unit_value(bot, u: Unit) -> float:
         return 100.0
 
 
+def _accumulate_threat(bucket: dict[str, float], ut: UnitID, val: float) -> None:
+    """Add a unit's resource value into the orthogonal ThreatProfile buckets."""
+    if ut in LIGHT_GROUND_TYPES:
+        bucket["light_ground"] += val
+    elif ut in ARMORED_GROUND_TYPES:
+        bucket["armored_ground"] += val
+    if ut in LIGHT_AIR_TYPES:
+        bucket["light_air"] += val
+    elif ut in ARMORED_AIR_TYPES:
+        bucket["armored_air"] += val
+    if ut in LONG_RANGE_SIEGE_TYPES:
+        bucket["long_range_siege"] += val
+
+
 # Air units that threaten ground armies and warrant a dedicated Stargate/anti-air switch
 # (explicitly excludes support/anti-colossus air like Medivac, Raven, Viking, WarpPrism).
 MASS_AIR_THREAT_TYPES = {
@@ -349,16 +363,7 @@ class IntelTracker:
 
             val = unit_value(bot, e)
             army_val += val
-            if ut in LIGHT_GROUND_TYPES:
-                tick_threat["light_ground"] += val
-            elif ut in ARMORED_GROUND_TYPES:
-                tick_threat["armored_ground"] += val
-            if ut in LIGHT_AIR_TYPES:
-                tick_threat["light_air"] += val
-            elif ut in ARMORED_AIR_TYPES:
-                tick_threat["armored_air"] += val
-            if ut in LONG_RANGE_SIEGE_TYPES:
-                tick_threat["long_range_siege"] += val
+            _accumulate_threat(tick_threat, ut, val)
 
             if ut in MASS_AIR_THREAT_TYPES:
                 self._seen_air_combat = True
@@ -378,8 +383,8 @@ class IntelTracker:
 
         return army_val, air_val, ground_val, home_threat, mass_air_now, roach_now, ling_now, tick_threat
 
-    def _update_fog_memory(self, bot, ttl_s: float = 90.0) -> float:
-        """Prune dead or stale (>ttl_s) enemy units from fog-of-war memory and return total value."""
+    def _update_fog_memory(self, bot, ttl_s: float = 90.0) -> tuple[float, float, dict[str, float]]:
+        """Prune dead or stale (>ttl_s) enemy units from fog-of-war memory and return (army_val, air_val, fog_threat)."""
         dead_tags = getattr(getattr(bot, "state", None), "dead_units", ())
         for tag in dead_tags:
             self._remembered_enemies.pop(tag, None)
@@ -387,7 +392,15 @@ class IntelTracker:
         stale = [tag for tag, (_, _, seen_t) in self._remembered_enemies.items() if seen_t < cutoff]
         for tag in stale:
             del self._remembered_enemies[tag]
-        return sum(val for _, val, _ in self._remembered_enemies.values())
+        remembered_army_val = 0.0
+        remembered_air_val = 0.0
+        fog_threat: dict[str, float] = {k: 0.0 for k in self._threat_ema}
+        for ut, val, _ in self._remembered_enemies.values():
+            remembered_army_val += val
+            if ut in MASS_AIR_THREAT_TYPES:
+                remembered_air_val += val
+            _accumulate_threat(fog_threat, ut, val)
+        return remembered_army_val, remembered_air_val, fog_threat
 
     def _update_threat_ema(self, tick_threat: dict[str, float]) -> ThreatProfile:
         """Update rolling EMA threat profile whenever combat units are observed."""
@@ -490,9 +503,10 @@ class IntelTracker:
         army_val, air_val, ground_val, unit_home_threat, mass_air_now, roach_now, ling_now, tick_threat = (
             self._scan_units(bot, bot.enemy_units, bot.townhalls)
         )
-        remembered_army_val = self._update_fog_memory(bot)
+        remembered_army_val, remembered_air_val, fog_threat = self._update_fog_memory(bot)
         home_threat_val = proxy_threat + unit_home_threat
-        threat_profile = self._update_threat_ema(tick_threat)
+        ema_input = fog_threat if (sum(tick_threat.values()) > 0.0 and sum(fog_threat.values()) > 0.0) else tick_threat
+        threat_profile = self._update_threat_ema(ema_input)
         seen_bases = max(1, len(self._seen_base_positions))
         lethal = self._update_latches(
             bot,
@@ -536,4 +550,5 @@ class IntelTracker:
             seen_capital_air=self._seen_capital_air,
             threat=threat_profile,
             remembered_army_value=remembered_army_val,
+            remembered_air_value=remembered_air_val,
         )
