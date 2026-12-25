@@ -77,6 +77,7 @@ class ZergCombatExecutor:
         if isinstance(posture, MacroAction):
             posture, _ = legacy_action_to_factorized(posture)
 
+        scout_tags = getattr(bot, "scout_unit_tags", ())
         army = bot.units.filter(
             lambda u: u.type_id not in {
                 UnitTypeId.DRONE,
@@ -86,6 +87,7 @@ class ZergCombatExecutor:
                 UnitTypeId.EGG,
                 UnitTypeId.QUEEN,
             }
+            and getattr(u, "tag", None) not in scout_tags
         )
 
         # Pull Queens (and workers when CombatEvaluator selects PULL_WORKERS) to defend home threats

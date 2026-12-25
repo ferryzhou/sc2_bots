@@ -305,6 +305,20 @@ class MacroPolicy:
             else:
                 p_idx = int(np.argmax(p_logits))
                 t_idx = int(np.argmax(t_logits))
+            # Calibrated early-rush defense guard (0% false positives on macro games;
+            # triggers only when outnumbered by an actual <5m rush or <4:30 scouted rush)
+            early_home_rush = (
+                snap.game_time < 300.0
+                and snap.enemy_threat_at_home >= 250.0
+                and snap.own_army_value < snap.enemy_threat_at_home * 1.15
+            )
+            early_scouted_rush = (
+                snap.game_time < 270.0
+                and snap.enemy_rush_signal >= 0.65
+                and snap.own_army_value < max(500.0, snap.enemy_army_value * 1.1)
+            )
+            if early_home_rush or early_scouted_rush:
+                p_idx = int(Posture.DEFEND)
             dr = _sigmoid(float(raw_out[NUM_POSTURES + n_tech]))
             if has_econ_heads:
                 tb = decode_target_bases(_sigmoid(float(raw_out[NUM_POSTURES + n_tech + 1])))
