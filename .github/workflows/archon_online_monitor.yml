@@ -1,0 +1,141 @@
+name: ArchonBot Online Monitor & Coach
+
+on:
+  schedule:
+    # Runs every other day at 16:00 UTC (08:00 PST / 09:00 PDT)
+    - cron: '0 16 */2 * *'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Number of recent ranked matches to inspect'
+        required: false
+        default: '60'
+      max_losses:
+        description: 'Max losses to run Game Coach on'
+        required: false
+        default: '12'
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BOT_ID: '1529'
+      BOT_NAME: 'ArchonBot'
+      AIARENA_API_TOKEN: ${{ secrets.AIARENA_API_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install analysis dependencies
+        run: |
+          pip install --quiet joblib numpy scikit-learn scipy sc2reader mpyq requests
+
+      - name: Verify AIARENA_API_TOKEN secret
+        run: |
+          if [ -z "$AIARENA_API_TOKEN" ]; then
+            echo "::error::Missing repository secret AIARENA_API_TOKEN. Add it in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Check ladder timeline & latest upload timestamp
+        id: timeline
+        run: |
+          LIMIT="${{ github.event.inputs.limit || '60' }}"
+          python scripts/ladder_timeline.py --bot archon --bot-id "$BOT_ID" --limit "$LIMIT" | tee /tmp/ladder_timeline.txt
+
+          SINCE=$(python - <<'PY'
+          import json, os, urllib.request
+          from pathlib import Path
+
+          ts = ""
+          up_path = Path("archon/results/uploads.jsonl")
+          if up_path.is_file():
+              lines = [ln.strip() for ln in up_path.read_text().splitlines() if ln.strip()]
+              if lines:
+                  ts = json.loads(lines[-1]).get("timestamp_utc", "")
+          if not ts:
+              req = urllib.request.Request(
+                  f"https://aiarena.net/api/bots/{os.environ['BOT_ID']}/",
+                  headers={"Authorization": f"Token {os.environ['AIARENA_API_TOKEN']}"},
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  data = json.loads(resp.read())
+              ts = data.get("bot_zip_updated") or ""
+          print(ts)
+          PY
+          )
+          echo "since=$SINCE" >> "$GITHUB_OUTPUT"
+          echo "Latest live upload timestamp: $SINCE"
+
+          LAST_LINE=$(tail -n 1 /tmp/ladder_timeline.txt)
+          if echo "$LAST_LINE" | grep -q "ROLLBACK ALERT"; then
+            echo "rollback_alert=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::ROLLBACK ALERT detected on latest ArchonBot version window: $LAST_LINE"
+          else
+            echo "rollback_alert=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Game Coach batch analysis on latest version losses
+        run: |
+          MAX_LOSSES="${{ github.event.inputs.max_losses || '12' }}"
+          SINCE="${{ steps.timeline.outputs.since }}"
+          LIMIT="${{ github.event.inputs.limit || '60' }}"
+          EXTRA_ARGS=""
+          if [ -n "$SINCE" ]; then
+            EXTRA_ARGS="--since $SINCE"
+          fi
+          python analysis/batch_coach.py \
+            --bot-id "$BOT_ID" \
+            --bot-name "$BOT_NAME" \
+            --limit "$LIMIT" \
+            --max-losses "$MAX_LOSSES" \
+            $EXTRA_ARGS \
+            --out-json /tmp/archon_coach_latest.json \
+            --out-html /tmp/archon_coach_latest.html | tee /tmp/archon_coach_report.txt
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "## ArchonBot Online Status & Coach Report"
+            echo ""
+            echo "- **Bot ID:** \`$BOT_ID\`"
+            echo "- **Since upload:** \`${{ steps.timeline.outputs.since || 'recent window' }}\`"
+            echo "- **Rollback Alert (latest window):** \`${{ steps.timeline.outputs.rollback_alert || 'unknown' }}\`"
+            echo ""
+            echo "### Ladder Timeline"
+            echo '```text'
+            cat /tmp/ladder_timeline.txt 2>/dev/null || echo "Timeline unavailable"
+            echo '```'
+            echo ""
+            echo "### Game Coach Systemic Leak Summary"
+            echo '```text'
+            cat /tmp/archon_coach_report.txt 2>/dev/null || echo "Coach report unavailable"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Coach HTML & JSON artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archon-coach-report-${{ github.run_id }}
+          path: |
+            /tmp/ladder_timeline.txt
+            /tmp/archon_coach_report.txt
+            /tmp/archon_coach_latest.json
+            /tmp/archon_coach_latest.html
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Fail job on active ROLLBACK ALERT
+        if: steps.timeline.outputs.rollback_alert == 'true'
+        run: |
+          echo "::error::ArchonBot latest upload triggered ROLLBACK ALERT (<35% WR or <=-20 Elo over >=10 games)."
+          exit 1
