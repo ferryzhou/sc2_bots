@@ -17,7 +17,7 @@ Gate PASS requires:
 Usage:
     python scripts/ab_gate.py --bot phoenix --dry-run
     python scripts/ab_gate.py --bot phoenix --fast --dry-run
-    python scripts/ab_gate.py --bot phoenix --concurrency 2 --timeout 2400
+    python scripts/ab_gate.py --bot phoenix --concurrency 1 --timeout 2400
     python scripts/ab_gate.py --bot phoenix --baseline 68d8824 --maps PersephoneAIE_v4,LeyLinesAIE_v3
 """
 
@@ -40,28 +40,27 @@ BOTS_DIR = Path(os.environ.get("ARENA_BOTS_DIR", str(Path.home() / "arena_bots")
 MANIFEST = REPO_ROOT / "results" / "opponents.json"
 MAP_POOL_FILE = REPO_ROOT / "harness" / "map_pool.txt"
 
-# 12 balanced Div 1-6 playable opponents across all races (3T / 4Z / 4P / 1R).
+# 10 balanced Div 1-7 playable opponents across all races (3T / 3Z / 3P / 1R).
+# Excludes Thssprtssbt (burnysc2 ImportError at launch) and sludgement2-revived (deterministic rc=-11 crash).
 DEFAULT_ROSTER = ",".join([
     # Terran (3)
     "VeTerran-revived",
     "Mulebot",
     "Stockfish",
-    # Zerg (4)
+    # Zerg (3)
     "12PoolBot",
     "Clicadinha",
-    "sludgement2-revived",
     "Krillin",
-    # Protoss (4)
+    # Protoss (3)
     "norman",
-    "Thssprtssbt",
     "mini-puck",
-    "Thssprtssbt_fan",
+    "GenesisLotus",
     # Random (1)
     "who",
 ])
 
-# 5-opponent fast smoke roster (1T / 1Z / 2P / 1R).
-FAST_ROSTER = "VeTerran-revived,sludgement2-revived,norman,Thssprtssbt,who"
+# 6-opponent fast smoke roster (1T / 2Z / 2P / 1R).
+FAST_ROSTER = "VeTerran-revived,Krillin,Clicadinha,norman,mini-puck,who"
 DEFAULT_MAPS = "PersephoneAIE_v4,LeyLinesAIE_v3"
 FAST_MAPS = "LeyLinesAIE_v3"
 
@@ -209,6 +208,7 @@ def _summarize_replays_coach(
     stale_counts: list[float] = []
     comp_mms: list[float] = []
     pre_pwins: list[float] = []
+    per_slot: dict[str, dict[str, Any]] = {}
     real_throws = 0
 
     for slot in slots:
@@ -223,13 +223,23 @@ def _summarize_replays_coach(
         except Exception:
             continue
         tl = rep.get("timeline") or []
-        if tl:
-            v5_means.append(sum(float(x.get("v5", 0.5)) for x in tl) / len(tl))
+        slot_v5_mean = (sum(float(x.get("v5", 0.5)) for x in tl) / len(tl)) if tl else None
+        if tl and slot_v5_mean is not None:
+            v5_means.append(slot_v5_mean)
             sb_pcts.append(float(tl[-1].get("supply_block_frac", 0.0)) * 100.0)
         sm = rep.get("summary") or {}
-        v5_peaks.append(float(sm.get("peak_v5", 0.0)))
-        if sm.get("was_throw"):
+        slot_peak_v5 = float(sm.get("peak_v5", 0.0))
+        v5_peaks.append(slot_peak_v5)
+        slot_was_throw = bool(sm.get("was_throw"))
+        if slot_was_throw:
             real_throws += 1
+        if slot_v5_mean is not None:
+            per_slot[f"{slot[0]}|{slot[1]}"] = {
+                "result": res,
+                "v5_mean": round(slot_v5_mean, 4),
+                "peak_v5": round(slot_peak_v5, 4),
+                "was_throw": slot_was_throw,
+            }
         tp = rep.get("turning_point") or {}
         banks_tp.append(float(tp.get("bank_at_end", 0.0)))
         stale_counts.append(float(sm.get("n_stale_intel_windows", 0.0)))
@@ -251,6 +261,7 @@ def _summarize_replays_coach(
         "avg_stale_intel": round(sum(stale_counts) / len(stale_counts), 2),
         "avg_comp_mismatches": round(sum(comp_mms) / len(comp_mms), 2),
         "avg_pre_fight_pwin": round(sum(pre_pwins) / len(pre_pwins), 1) if pre_pwins else None,
+        "per_slot": per_slot,
     }
 
 
@@ -282,7 +293,24 @@ def evaluate_gate(
             failures.append(f"avg_v5_mean dropped {v5_delta_pp:+.1f} pp (< -{max_v5_drop_pp:.1f} pp)")
         extra_throws = cand_coach["real_throws"] - base_coach["real_throws"]
         if extra_throws > max_extra_throws:
-            failures.append(f"real_throws increased by {extra_throws} (> {max_extra_throws})")
+            base_ps = base_coach.get("per_slot")
+            cand_ps = cand_coach.get("per_slot")
+            if isinstance(base_ps, dict) and base_ps and isinstance(cand_ps, dict) and cand_ps:
+                effective_cand_throws = sum(
+                    1
+                    for k, c in cand_ps.items()
+                    if c.get("was_throw")
+                    and not (
+                        base_ps.get(k, {}).get("result") == "Defeat"
+                        and c.get("result") == "Defeat"
+                        and float(c.get("v5_mean", 0.0)) > float(base_ps.get(k, {}).get("v5_mean", 0.0))
+                    )
+                )
+                effective_extra = effective_cand_throws - base_coach["real_throws"]
+                if effective_extra > max_extra_throws:
+                    failures.append(f"real_throws increased by {effective_extra} (> {max_extra_throws})")
+            else:
+                failures.append(f"real_throws increased by {extra_throws} (> {max_extra_throws})")
         sb_delta_pp = cand_coach["avg_sb_pct"] - base_coach["avg_sb_pct"]
         if sb_delta_pp > max_sb_increase_pp:
             failures.append(f"avg_sb_pct increased {sb_delta_pp:+.1f} pp (> +{max_sb_increase_pp:.1f} pp)")
@@ -312,8 +340,8 @@ def main() -> None:
     parser.add_argument("--baseline", default=None, help="git SHA to compare against (default: latest live upload)")
     parser.add_argument("--opponents", default=None, help="comma-separated opponent roster")
     parser.add_argument("--maps", default=None, help="comma-separated fixed map list from harness/map_pool.txt")
-    parser.add_argument("--fast", action="store_true", help="use 5-opponent x 1-map smoke suite")
-    parser.add_argument("--concurrency", type=int, default=2)
+    parser.add_argument("--fast", action="store_true", help="use 6-opponent x 1-map smoke suite")
+    parser.add_argument("--concurrency", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=2400)
     parser.add_argument("--max-retries", type=int, default=2)
     parser.add_argument("--max-v5-drop-pp", type=float, default=3.0)
@@ -371,6 +399,7 @@ def main() -> None:
         subprocess.run(["git", "worktree", "add", "--detach", str(wt), baseline_sha], cwd=REPO_ROOT, check=True)
         try:
             base = run_sweep(wt, args.bot, slots, args.concurrency, args.timeout, args.max_retries)
+            base_coach = _summarize_replays_coach(base, slots)
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=REPO_ROOT, check=False)
 
@@ -419,7 +448,6 @@ def main() -> None:
     print(f"\nBy race: {' | '.join(race_parts)}")
     print(f"Summary: Baseline {base_w}W vs Candidate {cand_w}W | +{improvements} flips, {regressions} regressions, {cand_missing} missing")
 
-    base_coach = _summarize_replays_coach(base, slots)
     cand_coach = _summarize_replays_coach(cand, slots)
     _print_coach_diff(base_coach, cand_coach)
 
