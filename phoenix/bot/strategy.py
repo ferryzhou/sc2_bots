@@ -278,16 +278,19 @@ class StrategyMixin:
             )
         ):
             return True
-        return (
+        if (
             self.enemy_race in (Race.Zerg, Race.Random)
             and self.time >= 310.0
             and len(self.townhalls) >= 3
-            and (
+        ):
+            if armored > light and armored >= 8.0:
+                return self._unit_total(UnitID.IMMORTAL) >= 3
+            return (
                 light >= 5.0
                 or armored >= 8.0
                 or (self.time >= 330.0 and self._enemy_air_supply() < 12.0)
             )
-        )
+        return False
 
     def _needs_capital_air_transition(
         self, enemy_dict: dict, capital_air: float, ground: float = 0.0
