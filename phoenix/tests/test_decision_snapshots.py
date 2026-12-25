@@ -129,3 +129,167 @@ def test_urgent_pvp_archon_threat_still_unlocks_templar_archive() -> None:
         plan, MIXED_ROBO_COMP, Point2((20.0, 20.0)), True, False, True, 28.0, 0, 0
     )
     assert UnitID.TEMPLARARCHIVE in _queued_structures(plan)
+
+
+def test_a1_immortal_first_vs_armored_dominance() -> None:
+    """A1 positive: Roach/Ling and Marauder-heavy Bio train Immortal before first Colossus."""
+    for race, armored_sup, light_sup in (
+        (Race.Zerg, 30.0, 12.0),
+        (Race.Terran, 24.0, 10.0),
+    ):
+        robo = make_unit(UnitID.ROBOTICSFACILITY, (25.0, 25.0))
+        bay = make_unit(UnitID.ROBOTICSBAY, (28.0, 25.0))
+        bot = make_bot(
+            time=420.0,
+            minerals=400,
+            vespene=300,
+            supply_used=90,
+            supply_cap=110,
+            structures=[robo, bay],
+            units=[make_unit(UnitID.IMMORTAL)]
+            + [make_unit(UnitID.STALKER) for _ in range(8)],
+            enemy_race=race,
+        )
+        bot._enemy_armored_light_supply = lambda a=armored_sup, l=light_sup: (a, l)
+        bot._enemy_air_supply = lambda: 0.0
+        bot.can_afford = lambda _uid: True
+        bot.calculate_supply_cost = lambda uid: 6 if uid == UnitID.COLOSSUS else 4
+
+        bot._train_robo_units(MIXED_ROBO_COMP)
+        robo.train.assert_called_once_with(UnitID.IMMORTAL)
+
+
+def test_a1_negative_light_heavy_stays_colossus_first() -> None:
+    """A1 negative: pure Marines / Zerglings (low armored) stay Colossus-first."""
+    for race in (Race.Zerg, Race.Terran):
+        robo = make_unit(UnitID.ROBOTICSFACILITY, (25.0, 25.0))
+        bay = make_unit(UnitID.ROBOTICSBAY, (28.0, 25.0))
+        bot = make_bot(
+            time=420.0,
+            minerals=400,
+            vespene=300,
+            supply_used=90,
+            supply_cap=110,
+            structures=[robo, bay],
+            units=[make_unit(UnitID.IMMORTAL)]
+            + [make_unit(UnitID.STALKER) for _ in range(8)],
+            enemy_race=race,
+        )
+        bot._enemy_armored_light_supply = lambda: (4.0, 20.0)
+        bot._enemy_air_supply = lambda: 0.0
+        bot.can_afford = lambda _uid: True
+        bot.calculate_supply_cost = lambda uid: 6 if uid == UnitID.COLOSSUS else 4
+
+        bot._train_robo_units(MIXED_ROBO_COMP)
+        robo.train.assert_called_once_with(UnitID.COLOSSUS)
+
+
+def test_a2_pvz_robobay_requires_three_immortals_vs_armored() -> None:
+    """A2 positive: armored-dominant PvZ gates proactive RoboBay on >=3 Immortals."""
+    th1 = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    th2 = make_unit(UnitID.NEXUS, (40.0, 20.0))
+    th3 = make_unit(UnitID.NEXUS, (60.0, 20.0))
+    robo = make_unit(UnitID.ROBOTICSFACILITY, (25.0, 25.0))
+
+    bot_two = make_bot(
+        time=320.0,
+        townhalls=[th1, th2, th3],
+        structures=[th1, th2, th3, robo],
+        units=[make_unit(UnitID.IMMORTAL) for _ in range(2)],
+        enemy_race=Race.Zerg,
+    )
+    bot_two._enemy_air_supply = lambda: 0.0
+    assert bot_two._proactive_colossus_timing(armored=16.0, light=6.0) is False
+
+    bot_three = make_bot(
+        time=320.0,
+        townhalls=[th1, th2, th3],
+        structures=[th1, th2, th3, robo],
+        units=[make_unit(UnitID.IMMORTAL) for _ in range(3)],
+        enemy_race=Race.Zerg,
+    )
+    bot_three._enemy_air_supply = lambda: 0.0
+    assert bot_three._proactive_colossus_timing(armored=16.0, light=6.0) is True
+
+
+def test_a2_negative_light_heavy_pvz_still_builds_robobay() -> None:
+    """A2 negative: light-dominant PvZ (Ling/Hydra) still triggers proactive RoboBay."""
+    th1 = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    th2 = make_unit(UnitID.NEXUS, (40.0, 20.0))
+    th3 = make_unit(UnitID.NEXUS, (60.0, 20.0))
+    robo = make_unit(UnitID.ROBOTICSFACILITY, (25.0, 25.0))
+    bot = make_bot(
+        time=320.0,
+        townhalls=[th1, th2, th3],
+        structures=[th1, th2, th3, robo],
+        units=[make_unit(UnitID.IMMORTAL)],
+        enemy_race=Race.Zerg,
+    )
+    bot._enemy_air_supply = lambda: 0.0
+    assert bot._proactive_colossus_timing(armored=4.0, light=12.0) is True
+
+
+def test_a3_sequential_templar_archive_waits_for_robobay_branch() -> None:
+    """A3 positive: active RoboBay with <2 Colossi and <450 gas defers TemplarArchive."""
+    th1 = make_unit(UnitID.NEXUS, (20.0, 20.0))
+    th2 = make_unit(UnitID.NEXUS, (40.0, 20.0))
+    th3 = make_unit(UnitID.NEXUS, (60.0, 20.0))
+    r1 = make_unit(UnitID.ROBOTICSFACILITY, (25.0, 25.0))
+    r2 = make_unit(UnitID.ROBOTICSFACILITY, (28.0, 25.0))
+    bay = make_unit(UnitID.ROBOTICSBAY, (32.0, 25.0))
+    tc = make_unit(UnitID.TWILIGHTCOUNCIL, (30.0, 25.0))
+    bot = make_bot(
+        time=420.0,
+        minerals=400,
+        vespene=300,
+        townhalls=[th1, th2, th3],
+        structures=[th1, th2, th3, r1, r2, bay, tc],
+        units=[make_unit(UnitID.COLOSSUS)]
+        + [make_unit(UnitID.STALKER) for _ in range(12)],
+        enemy_race=Race.Zerg,
+    )
+    bot._enemy_air_supply = lambda: 0.0
+    plan = MacroPlan()
+    bot._plan_scaling_and_late_tech(
+        plan, MIXED_ROBO_COMP, Point2((20.0, 20.0)), True, False, True, 28.0, 0, 0
+    )
+    assert UnitID.TEMPLARARCHIVE not in _queued_structures(plan)
+
+
+def test_a3_negative_colossi_gas_and_urgent_unlock_templar_archive() -> None:
+    """A3 negative: 2 Colossi, >=450 gas, or urgent Muta threat still unlocks TemplarArchive."""
+    def _run(colossi: int, vespene: int, mutas: int) -> list[UnitID]:
+        th1 = make_unit(UnitID.NEXUS, (20.0, 20.0))
+        th2 = make_unit(UnitID.NEXUS, (40.0, 20.0))
+        th3 = make_unit(UnitID.NEXUS, (60.0, 20.0))
+        r1 = make_unit(UnitID.ROBOTICSFACILITY, (25.0, 25.0))
+        r2 = make_unit(UnitID.ROBOTICSFACILITY, (28.0, 25.0))
+        bay = make_unit(UnitID.ROBOTICSBAY, (32.0, 25.0))
+        tc = make_unit(UnitID.TWILIGHTCOUNCIL, (30.0, 25.0))
+        enemy_dict = (
+            {UnitID.MUTALISK: [make_unit(UnitID.MUTALISK) for _ in range(mutas)]}
+            if mutas
+            else {}
+        )
+        bot = make_bot(
+            time=420.0,
+            minerals=400,
+            vespene=vespene,
+            townhalls=[th1, th2, th3],
+            structures=[th1, th2, th3, r1, r2, bay, tc],
+            units=[make_unit(UnitID.COLOSSUS) for _ in range(colossi)]
+            + [make_unit(UnitID.STALKER) for _ in range(12)],
+            enemy_army_dict=enemy_dict,
+            enemy_race=Race.Zerg,
+        )
+        bot._enemy_air_supply = lambda: float(mutas * 2)
+        plan = MacroPlan()
+        bot._plan_scaling_and_late_tech(
+            plan, MIXED_ROBO_COMP, Point2((20.0, 20.0)), True, False, True, 28.0, 0, 0
+        )
+        return _queued_structures(plan)
+
+    assert UnitID.TEMPLARARCHIVE in _run(colossi=2, vespene=300, mutas=0)
+    assert UnitID.TEMPLARARCHIVE in _run(colossi=1, vespene=460, mutas=0)
+    assert UnitID.TEMPLARARCHIVE in _run(colossi=0, vespene=200, mutas=5)
+
