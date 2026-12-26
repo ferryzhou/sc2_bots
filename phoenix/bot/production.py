@@ -275,13 +275,13 @@ class ProductionMixin:
 
         target_unit: Optional[UnitID] = None
         if need_col and need_imm:
-            if (
+            if light_sup >= LIGHT_TRIGGER and colossi < 2:
+                target_unit = UnitID.COLOSSUS
+            elif (
                 armored_sup >= 1.5 * max(light_sup, 1.0)
                 and immortals < colossi + 2
             ):
                 target_unit = UnitID.IMMORTAL
-            elif light_sup >= LIGHT_TRIGGER and colossi < 2:
-                target_unit = UnitID.COLOSSUS
             else:
                 col_def = comp[UnitID.COLOSSUS]["proportion"] - colossi / total
                 imm_def = comp[UnitID.IMMORTAL]["proportion"] - immortals / total

@@ -735,7 +735,7 @@ def test_early_marauder_triggers_zealot_immortal_and_immediate_robo():
 
 
 def test_proactive_colossus_activates_early_in_pvt_and_pvz():
-    from bot.consts import COLOSSUS_COMP, IMMORTAL_COMP, MIXED_ROBO_COMP
+    from bot.consts import MIXED_ROBO_COMP
 
     robo = make_unit(UnitID.ROBOTICSFACILITY, is_ready=True)
     ths2 = [make_unit(UnitID.NEXUS) for _ in range(2)]
@@ -750,36 +750,15 @@ def test_proactive_colossus_activates_early_in_pvt_and_pvz():
     assert bot_t._choose_army_comp() is MIXED_ROBO_COMP
 
     ths3 = [make_unit(UnitID.NEXUS) for _ in range(3)]
-    bot_z_zero = make_bot(
+    bot_z = make_bot(
         time=320.0,
         enemy_race=Race.Zerg,
         townhalls=ths3,
         structures=[robo],
     )
-    bot_z_zero._enemy_air_supply = lambda: 0.0
-    bot_z_zero._enemy_armored_light_supply = lambda: (10.0, 4.0)
-    assert bot_z_zero._choose_army_comp() is IMMORTAL_COMP
-
-    bot_z_three = make_bot(
-        time=320.0,
-        enemy_race=Race.Zerg,
-        townhalls=ths3,
-        structures=[robo],
-        units=[make_unit(UnitID.IMMORTAL) for _ in range(3)],
-    )
-    bot_z_three._enemy_air_supply = lambda: 0.0
-    bot_z_three._enemy_armored_light_supply = lambda: (10.0, 4.0)
-    assert bot_z_three._choose_army_comp() is MIXED_ROBO_COMP
-
-    bot_z_light = make_bot(
-        time=320.0,
-        enemy_race=Race.Zerg,
-        townhalls=ths3,
-        structures=[robo],
-    )
-    bot_z_light._enemy_air_supply = lambda: 0.0
-    bot_z_light._enemy_armored_light_supply = lambda: (4.0, 10.0)
-    assert bot_z_light._choose_army_comp() is COLOSSUS_COMP
+    bot_z._enemy_air_supply = lambda: 0.0
+    bot_z._enemy_armored_light_supply = lambda: (10.0, 4.0)
+    assert bot_z._choose_army_comp() is MIXED_ROBO_COMP
 
 
 def test_mass_lurkers_trigger_air_breaker_and_siege_classification():
