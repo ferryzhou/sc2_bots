@@ -1234,7 +1234,7 @@ def main() -> None:
     ap.add_argument("--replay-dir", type=str, default="", help="Directory of .SC2Replay files")
     ap.add_argument("--limit", type=int, default=5, help="Max replays when using --replay-dir")
     ap.add_argument("--player-name", type=str, default=None)
-    ap.add_argument("--frames-json", type=str, default="", help="Optional SC2-engine per-frame combat JSON (from render_replay_video.py --export-combat-frames)")
+    ap.add_argument("--frames-json", type=str, default="", help="Optional SC2-engine per-frame combat JSON or .json.gz (from render_replay_video.py --export-combat-frames)")
     ap.add_argument("--out-html", type=str, required=True)
     args = ap.parse_args()
 
@@ -1245,7 +1245,14 @@ def main() -> None:
     reports: list[dict[str, Any]] = []
     for rp in paths:
         try:
-            fj = args.frames_json or (rp.with_suffix(".frames.json") if rp.with_suffix(".frames.json").exists() else None)
+            if args.frames_json:
+                fj: Path | str | None = args.frames_json
+            elif rp.with_suffix(".frames.json.gz").exists():
+                fj = rp.with_suffix(".frames.json.gz")
+            elif rp.with_suffix(".frames.json").exists():
+                fj = rp.with_suffix(".frames.json")
+            else:
+                fj = None
             rep = gc.coach_replay(rp, player_name=args.player_name, frames_json=fj)
             reports.append(rep)
         except Exception:

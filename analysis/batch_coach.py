@@ -18,6 +18,7 @@ Usage (local replay folder):
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import sys
@@ -278,15 +279,22 @@ def maybe_attach_hd_frames(
     import sys
 
     target_pid = int((rep.get("coached_player") or {}).get("pid") or 1)
-    frames_path = replay_path.with_suffix(".frames.json")
-    needs_export = not frames_path.exists()
+    gz_path = replay_path.with_suffix(".frames.json.gz")
+    raw_path = replay_path.with_suffix(".frames.json")
+    existing_path = gz_path if gz_path.exists() else (raw_path if raw_path.exists() else None)
+    frames_path = existing_path or gz_path
+    needs_export = existing_path is None
     if not needs_export and _sc2_headless_available():
         try:
-            hdr = json.loads(frames_path.read_text(encoding="utf-8"))
+            raw_bytes = frames_path.read_bytes()
+            text = (gzip.decompress(raw_bytes) if raw_bytes[:2] == b"\x1f\x8b" else raw_bytes).decode("utf-8")
+            hdr = json.loads(text)
             if abs(float(hdr.get("loops_per_sec") or 0.0) - 16.0) > 1e-3:
                 needs_export = True
+                frames_path = gz_path
         except Exception:
             needs_export = True
+            frames_path = gz_path
     if needs_export:
         if not _sc2_headless_available():
             return False
