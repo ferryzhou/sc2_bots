@@ -1,6 +1,6 @@
 {
   "version": "accuracy_history_v1",
-  "updated": "2026-12-23",
+  "updated": "2026-12-28",
   "design_note": "All win-probability and combat models train with Binary Cross-Entropy (Log-Loss) on exact 50/50 P1<->P2 symmetrized online-only data rather than pairwise AUC loss, preserving probability calibration (ECE 0.0055-0.0161) needed for throw thresholds, DR-OPE percentage-point lift, and combat execution_residual.",
   "kpis": [
     {
@@ -99,6 +99,17 @@
       "metric": "AA AUC (97 feats)",
       "aux": "0.0 ULP swap · 20/20 fault recall",
       "change": "Added cloak_uncontested & static_def_val to eliminate stealth/cannon-rush blind-spots."
+    },
+    {
+      "pr": "next",
+      "date": "2026-12-28",
+      "family": "v5",
+      "label": "v5-bot Calibrated + Coach Fix",
+      "short": "v5-bot\n(cal)",
+      "value": 0.8796,
+      "metric": "AA 5-fold OOF AUC (all 3-18m)",
+      "aux": "ECE 0.0325->0.0256 · early 0.0419->0.0365 · mid AUC 0.8996",
+      "change": "Trained dedicated bot-only AI Arena v5-bot (800 replays, 8,716 balanced trajectory snapshots, phase temperatures early=0.8764 mid=0.8226 late=0.9382, pre75 AUC 0.9967). Added sustained-peak throw gating, behind-in-eco blindspot, MACRO_DEFICIT takeaway, and OUTMACROED classification fix."
     },
     {
       "pr": "#289",

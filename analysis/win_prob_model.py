@@ -38,9 +38,13 @@ from loss_analysis import TH_NAMES, WORKERS, alive_army, deaths_in, mmss
 
 WEIGHTS_PATH = Path(__file__).resolve().parent / "win_prob_weights.json"
 GBDT_PATH = Path(__file__).resolve().parent / "win_prob_gbdt.joblib"
+BOT_WEIGHTS_PATH = Path(__file__).resolve().parent / "win_prob_bot_weights.json"
+BOT_GBDT_PATH = Path(__file__).resolve().parent / "win_prob_bot_gbdt.joblib"
 ACTION_GBDT_PATH = Path(__file__).resolve().parent / "win_prob_actions_gbdt.joblib"
 _CACHED_WEIGHTS: dict[str, Any] | None = None
 _CACHED_GBDT: Any = "__UNLOADED__"
+_CACHED_BOT_WEIGHTS: dict[str, Any] | None = None
+_CACHED_BOT_GBDT: Any = "__UNLOADED__"
 _CACHED_ACTION_GBDT: Any = "__UNLOADED__"
 
 # Exact mutually-exclusive mapping of every feature in FEATURE_KEYS -> causal SC2 pillar.
@@ -320,7 +324,11 @@ def analyze_engagement_window(
 
 
 def explain_game_reasons(
-    path: str | Path, our_pid: int = 1, step: int = 60, include_actions: bool = False
+    path: str | Path,
+    our_pid: int = 1,
+    step: int = 60,
+    include_actions: bool = False,
+    domain: str = "mixed",
 ) -> dict[str, Any] | None:
     """Universal causal win/loss reason decomposer (race-, bot-, and outcome-agnostic).
 
@@ -333,7 +341,8 @@ def explain_game_reasons(
         return None
     length = parsed["length"]
     enemy_pid = 2 if our_pid == 1 else 1
-    w = load_weights()
+    resolved_domain = detect_replay_domain(path, parsed) if domain == "auto" else domain
+    w, _ = _resolve_domain_models(resolved_domain, None, None)
 
     timeline: list[dict[str, Any]] = []
     prev_p = 0.5
@@ -356,6 +365,7 @@ def explain_game_reasons(
             context=pair["context"],
             action_diff=pair["action_diff"],
             use_actions=include_actions,
+            domain=resolved_domain,
         )
         dp = p - prev_p
         dpz = {k: pz[k] - prev_pz[k] for k in CAUSAL_PILLARS}
@@ -415,6 +425,7 @@ def explain_game_reasons(
         context=p75_pair["context"],
         action_diff=p75_pair["action_diff"],
         use_actions=include_actions,
+        domain=resolved_domain,
     )
     own_s = p75_pair["p1"] if our_pid == 1 else p75_pair["p2"]
     en_s = p75_pair["p2"] if our_pid == 1 else p75_pair["p1"]
@@ -609,6 +620,37 @@ def load_gbdt(path: Path = GBDT_PATH) -> dict[str, Any] | None:
     return bundle
 
 
+def load_bot_weights(path: Path = BOT_WEIGHTS_PATH) -> dict[str, Any] | None:
+    global _CACHED_BOT_WEIGHTS
+    if _CACHED_BOT_WEIGHTS is not None and path == BOT_WEIGHTS_PATH:
+        return _CACHED_BOT_WEIGHTS
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text())
+    if path == BOT_WEIGHTS_PATH:
+        _CACHED_BOT_WEIGHTS = data
+    return data
+
+
+def load_bot_gbdt(path: Path = BOT_GBDT_PATH) -> dict[str, Any] | None:
+    global _CACHED_BOT_GBDT
+    if _CACHED_BOT_GBDT != "__UNLOADED__" and path == BOT_GBDT_PATH:
+        return _CACHED_BOT_GBDT
+    if not path.is_file():
+        if path == BOT_GBDT_PATH:
+            _CACHED_BOT_GBDT = None
+        return None
+    try:
+        import joblib
+
+        bundle = joblib.load(path)
+    except Exception:
+        bundle = None
+    if path == BOT_GBDT_PATH:
+        _CACHED_BOT_GBDT = bundle
+    return bundle
+
+
 def load_action_gbdt(path: Path = ACTION_GBDT_PATH) -> dict[str, Any] | None:
     global _CACHED_ACTION_GBDT
     if _CACHED_ACTION_GBDT != "__UNLOADED__" and path == ACTION_GBDT_PATH:
@@ -628,6 +670,89 @@ def load_action_gbdt(path: Path = ACTION_GBDT_PATH) -> dict[str, Any] | None:
     return bundle
 
 
+def detect_replay_domain(replay_path: str | Path, parsed: dict[str, Any] | None = None) -> str:
+    """Detect whether a replay is a bot game ('bot') or human/mixed ('mixed')."""
+    fname = Path(replay_path).name
+    if fname.startswith("aa_") or "_vs_" in fname:
+        return "bot"
+    if parsed is not None:
+        map_name = str(parsed.get("map_name") or "")
+        if "AIE" in map_name:
+            return "bot"
+        players = parsed.get("players") or {}
+        names = [str((players.get(pid) or {}).get("name") or "") for pid in (1, 2)]
+        if set(names) == {"P1", "P2"}:
+            return "bot"
+        if not parsed.get("has_actions") and any(n in ("P1", "P2") for n in names):
+            return "bot"
+    return "mixed"
+
+
+def _resolve_domain_models(
+    domain: str,
+    weights: dict[str, Any] | None,
+    gbdt_bundle: dict[str, Any] | None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Resolve (weights, gbdt_bundle) for `domain` ('mixed' or 'bot'), with safe fallback."""
+    if domain == "bot":
+        w = weights if weights is not None else (load_bot_weights() or load_weights())
+        gb = gbdt_bundle if gbdt_bundle is not None else (load_bot_gbdt() or load_gbdt())
+        return w, gb
+    w = weights if weights is not None else load_weights()
+    gb = gbdt_bundle if gbdt_bundle is not None else load_gbdt()
+    return w, gb
+
+
+def _phase_temperature_for_time(
+    game_time_sec: float | None, temp_cal: dict[str, float] | None
+) -> float:
+    """Return phase-specific calibration temperature keyed solely on swap-invariant game time."""
+    if not temp_cal or game_time_sec is None:
+        return 1.0
+    t = float(game_time_sec)
+    if t < 420.0:
+        return float(temp_cal.get("early", 1.0))
+    if t < 720.0:
+        return float(temp_cal.get("mid", 1.0))
+    return float(temp_cal.get("late", 1.0))
+
+
+def _apply_phase_temperature(
+    p: float, game_time_sec: float | None, temp_cal: dict[str, float] | None
+) -> float:
+    """Exact-antisymmetric temperature scaling on probability `p`."""
+    if not temp_cal:
+        return p
+    temp = _phase_temperature_for_time(game_time_sec, temp_cal)
+    if temp <= 0.0 or abs(temp - 1.0) < 1e-9:
+        return p
+    p_c = max(1e-6, min(1.0 - 1e-6, float(p)))
+    logit = math.log(p_c / (1.0 - p_c))
+    z = max(-20.0, min(20.0, logit / temp))
+    return 1.0 / (1.0 + math.exp(-z))
+
+
+def _apply_phase_temperature_vec(
+    probs: Any, game_times: Any, temp_cal: dict[str, float] | None
+) -> Any:
+    """Vectorized exact-antisymmetric temperature scaling."""
+    import numpy as np
+
+    arr = np.asarray(probs, dtype=np.float64)
+    if not temp_cal:
+        return arr
+    ts = np.asarray(game_times, dtype=np.float64)
+    t_early = float(temp_cal.get("early", 1.0))
+    t_mid = float(temp_cal.get("mid", 1.0))
+    t_late = float(temp_cal.get("late", 1.0))
+    temps = np.where(ts < 420.0, t_early, np.where(ts < 720.0, t_mid, t_late))
+    temps = np.where(temps > 0.0, temps, 1.0)
+    p_c = np.clip(arr, 1e-6, 1.0 - 1e-6)
+    logits = np.log(p_c / (1.0 - p_c))
+    z = np.clip(logits / temps, -20.0, 20.0)
+    return 1.0 / (1.0 + np.exp(-z))
+
+
 def predict_win_prob(
     pair_diff: dict[str, float],
     our_pid: int = 1,
@@ -636,14 +761,22 @@ def predict_win_prob(
     gbdt_bundle: dict[str, Any] | None = None,
     action_diff: dict[str, float] | None = None,
     use_actions: bool = False,
+    domain: str = "mixed",
 ) -> float:
     """Return P(our_pid wins) in [0, 1] using exact-antisymmetric Logistic+GBDT ensemble.
 
+    When `domain="bot"`, uses the AI Arena bot-only calibrated model
+    (`win_prob_bot_weights.json` + `win_prob_bot_gbdt.joblib`) if present.
     When `use_actions=True` and `action_diff` has non-zero action features (both
     players recorded `load_level=4` action streams), automatically uses the
     action-aware Human Pro GBDT bundle (`win_prob_actions_gbdt.joblib`) if present.
     """
-    w = weights or load_weights()
+    has_act = bool(use_actions and action_diff and any(abs(v) > 1e-12 for v in action_diff.values()))
+    if has_act:
+        w = weights or load_weights()
+        gb = gbdt_bundle if gbdt_bundle is not None else (load_action_gbdt() or load_gbdt())
+    else:
+        w, gb = _resolve_domain_models(domain, weights, gbdt_bundle)
     sign = 1.0 if our_pid == 1 else -1.0
 
     p_log = 0.5
@@ -656,12 +789,11 @@ def predict_win_prob(
         z = max(-20.0, min(20.0, z))
         p_log = 1.0 / (1.0 + math.exp(-z))
 
-    has_act = bool(use_actions and action_diff and any(abs(v) > 1e-12 for v in action_diff.values()))
-    gb = gbdt_bundle
-    if gb is None:
-        gb = load_action_gbdt() if has_act else None
-        if gb is None:
-            gb = load_gbdt()
+    p_out = p_log
+    temp_cal = (gb.get("phase_temperatures") if isinstance(gb, dict) else None) or (
+        w.get("phase_temperatures") if isinstance(w, dict) else None
+    )
+    game_time_sec = context.get("game_time_sec") if context is not None else None
 
     if gb is not None and context is not None:
         try:
@@ -682,10 +814,12 @@ def predict_win_prob(
             p_pos = float(model.predict_proba(x_pos)[0, 1])
             p_neg = float(model.predict_proba(x_neg)[0, 1])
             p_gbdt = 0.5 * (p_pos + (1.0 - p_neg))
-            return 0.30 * p_log + 0.70 * p_gbdt
+            gbdt_w = float(gb.get("gbdt_weight", 0.70))
+            p_out = (1.0 - gbdt_w) * p_log + gbdt_w * p_gbdt
         except Exception:
-            pass
-    return p_log
+            p_out = p_log
+
+    return _apply_phase_temperature(p_out, game_time_sec, temp_cal)
 
 
 def predict_win_prob_batch(
@@ -694,6 +828,7 @@ def predict_win_prob_batch(
     contexts: list[dict[str, float]],
     weights: dict[str, Any] | None = None,
     gbdt_bundle: dict[str, Any] | None = None,
+    domain: str = "mixed",
 ) -> list[float]:
     """Vectorized exact-antisymmetric v5 win-probability scorer (100x faster for batch jobs)."""
     import numpy as np
@@ -701,7 +836,7 @@ def predict_win_prob_batch(
     n = len(pair_diffs)
     if n == 0:
         return []
-    w = weights or load_weights()
+    w, gb = _resolve_domain_models(domain, weights, gbdt_bundle)
     signs = np.asarray([1.0 if p == 1 else -1.0 for p in our_pids], dtype=np.float64)
 
     if w is not None:
@@ -716,7 +851,10 @@ def predict_win_prob_batch(
     else:
         p_log = np.full(n, 0.5, dtype=np.float64)
 
-    gb = gbdt_bundle if gbdt_bundle is not None else load_gbdt()
+    p_out = p_log
+    temp_cal = (gb.get("phase_temperatures") if isinstance(gb, dict) else None) or (
+        w.get("phase_temperatures") if isinstance(w, dict) else None
+    )
     if gb is not None:
         feats = gb["features"]
         ctxs = gb["context_keys"]
@@ -728,19 +866,29 @@ def predict_win_prob_batch(
         p_pos = model.predict_proba(X_pos)[:, 1]
         p_neg = model.predict_proba(X_neg)[:, 1]
         p_gbdt = 0.5 * (p_pos + (1.0 - p_neg))
-        return (0.30 * p_log + 0.70 * p_gbdt).tolist()
-    return p_log.tolist()
+        gbdt_w = float(gb.get("gbdt_weight", 0.70))
+        p_out = (1.0 - gbdt_w) * p_log + gbdt_w * p_gbdt
+
+    if temp_cal:
+        game_times = [float(c.get("game_time_sec", 600.0)) for c in contexts]
+        p_out = _apply_phase_temperature_vec(p_out, game_times, temp_cal)
+    return p_out.tolist()
 
 
 def analyze_replay_trajectory(
-    path: str | Path, our_pid: int = 1, step: int = 60, include_actions: bool = False
+    path: str | Path,
+    our_pid: int = 1,
+    step: int = 60,
+    include_actions: bool = False,
+    domain: str = "mixed",
 ) -> dict[str, Any] | None:
     """Compute minute-by-minute win probability, turning points, and v5 flags (works on wins & losses)."""
     parsed = load_replay_events(path, include_actions=include_actions)
     if parsed is None:
         return None
     length = parsed["length"]
-    w = load_weights()
+    resolved_domain = detect_replay_domain(path, parsed) if domain == "auto" else domain
+    w, _ = _resolve_domain_models(resolved_domain, None, None)
 
     timeline: list[dict[str, Any]] = []
     prev_p = 0.5
@@ -759,6 +907,7 @@ def analyze_replay_trajectory(
             context=pair["context"],
             action_diff=pair["action_diff"],
             use_actions=include_actions,
+            domain=resolved_domain,
         )
         flags = pair["f1"] if our_pid == 1 else pair["f2"]
         active_flags = [k for k in FLAG_KEYS if flags.get(k)]
@@ -784,6 +933,7 @@ def analyze_replay_trajectory(
         context=p75_pair["context"],
         action_diff=p75_pair["action_diff"],
         use_actions=include_actions,
+        domain=resolved_domain,
     )
     p75_flags = [k for k in FLAG_KEYS if (p75_pair["f1"] if our_pid == 1 else p75_pair["f2"]).get(k)]
     own_snap = p75_pair["p1"] if our_pid == 1 else p75_pair["p2"]
@@ -792,6 +942,7 @@ def analyze_replay_trajectory(
         "filename": parsed["filename"],
         "length": length,
         "our_pid": our_pid,
+        "domain": resolved_domain,
         "pre75_t": pre75,
         "pre75_win_prob": p75_prob,
         "pre75_flags": p75_flags,
@@ -813,9 +964,9 @@ def analyze_replay_trajectory(
 
 
 def _train_worker(
-    args: tuple[str, dict[str, dict], bool]
-) -> list[tuple[list[float], list[float], int]] | None:
-    path_str, aa_meta, with_actions = args
+    args: tuple[str, dict[str, dict], bool, bool]
+) -> tuple[list[tuple[list[float], list[float], int, int, bool]], str] | None:
+    path_str, aa_meta, with_actions, bot_only = args
     parsed = load_replay_events(path_str, include_actions=with_actions)
     if parsed is None:
         return None
@@ -827,7 +978,7 @@ def _train_worker(
     winner_pid = parsed["winner_pid"]
     fname = parsed["filename"]
     if winner_pid is None and fname.startswith("aa_"):
-        parts = fname.split("_")
+        parts = Path(fname).stem.split("_")
         if len(parts) >= 2 and parts[1] in aa_meta:
             mt = aa_meta[parts[1]].get("type")
             winner_pid = 1 if mt == "Player1Win" else (2 if mt == "Player2Win" else None)
@@ -836,10 +987,22 @@ def _train_worker(
 
     length = parsed["length"]
     y = 1 if winner_pid == 1 else 0
-    cutoffs = sorted({
-        t for t in [240, 360, 480, 600, max(120, min(int(length * 0.75), length - 60)), max(120, length - 60)]
-        if 120 <= t <= length - 45
-    })
+    pre75 = max(180 if bot_only else 120, min(int(length * 0.75), length - 60))
+    if bot_only:
+        # Balanced trajectory cutoffs (dropping final length-60 near-GG collapse snapshot)
+        raw_cutoffs = [180, 240, 300, 360, 420, 480, 540, 600, 720, 840, 960, 1080, pre75]
+        cutoffs = sorted({t for t in raw_cutoffs if 180 <= t <= length - 60})
+    else:
+        cutoffs = sorted({
+            t for t in [240, 360, 480, 600, pre75, max(120, length - 60)]
+            if 120 <= t <= length - 45
+        })
+    r1 = (parsed["players"].get(1) or {}).get("race", "?")
+    r2 = (parsed["players"].get(2) or {}).get("race", "?")
+    order = {"P": 0, "T": 1, "Z": 2, "R": 3}
+    a, b = sorted([r1, r2], key=lambda ch: order.get(ch, 9))
+    matchup = f"{a}v{b}"
+
     rows = []
     for c in cutoffs:
         pair = extract_pair_at(parsed, c)
@@ -849,121 +1012,355 @@ def _train_worker(
         if with_actions:
             x = x + [float(pair["action_diff"][k]) for k in ACTION_FEATURE_KEYS]
         ctx = [float(pair["context"][k]) for k in CONTEXT_KEYS]
-        rows.append((x, ctx, y))
-    return rows or None
+        rows.append((x, ctx, y, int(c), bool(c == pre75)))
+    if not rows:
+        return None
+    return rows, matchup
+
+
+def _compute_ece(y_true: Any, probs: Any, n_bins: int = 10) -> float:
+    import numpy as np
+
+    yt = np.asarray(y_true, dtype=np.float64)
+    pr = np.clip(np.asarray(probs, dtype=np.float64), 0.0, 1.0)
+    if len(yt) == 0:
+        return 0.0
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    n = float(len(yt))
+    for i in range(n_bins):
+        lo, hi = edges[i], edges[i + 1]
+        mask = (pr >= lo) & (pr <= hi if i == n_bins - 1 else pr < hi)
+        if not np.any(mask):
+            continue
+        ece += (float(np.sum(mask)) / n) * abs(float(np.mean(yt[mask])) - float(np.mean(pr[mask])))
+    return float(ece)
+
+
+def _bucket_metrics(y_true: Any, probs: Any) -> dict[str, float]:
+    import numpy as np
+    from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
+
+    yt = np.asarray(y_true, dtype=int)
+    pr = np.clip(np.asarray(probs, dtype=np.float64), 1e-6, 1.0 - 1e-6)
+    auc = float(roc_auc_score(yt, pr)) if len(np.unique(yt)) == 2 else 0.5
+    return {
+        "n": float(len(yt)),
+        "auc": auc,
+        "brier": float(brier_score_loss(yt, pr)),
+        "logloss": float(log_loss(yt, pr, labels=[0, 1])),
+        "ece": _compute_ece(yt, pr),
+    }
+
+
+def _fit_temperature(y_true: Any, probs: Any) -> float:
+    import numpy as np
+    from scipy.optimize import minimize_scalar
+
+    yt = np.asarray(y_true, dtype=np.float64)
+    pr = np.clip(np.asarray(probs, dtype=np.float64), 1e-6, 1.0 - 1e-6)
+    if len(yt) < 30 or len(np.unique(yt)) < 2:
+        return 1.0
+    logits = np.log(pr / (1.0 - pr))
+
+    def _obj(temp: float) -> float:
+        z = np.clip(logits / temp, -20.0, 20.0)
+        p_t = np.clip(1.0 / (1.0 + np.exp(-z)), 1e-7, 1.0 - 1e-7)
+        return float(-np.mean(yt * np.log(p_t) + (1.0 - yt) * np.log(1.0 - p_t)))
+
+    res = minimize_scalar(_obj, bounds=(0.5, 4.0), method="bounded")
+    return round(float(res.x), 4)
 
 
 def train_and_save(
     pool_dirs: list[Path],
-    out_path: Path = WEIGHTS_PATH,
-    gbdt_path: Path = GBDT_PATH,
+    out_path: Path | None = None,
+    gbdt_path: Path | None = None,
     workers: int = 6,
     with_actions: bool = False,
+    bot_only: bool = False,
 ) -> None:
     import joblib
     import numpy as np
+    from collections import Counter
     from sklearn.ensemble import HistGradientBoostingClassifier
     from sklearn.linear_model import LogisticRegression
-    from sklearn.metrics import roc_auc_score
+    from sklearn.metrics import log_loss, roc_auc_score
+    from sklearn.model_selection import GroupKFold
+
+    if bot_only:
+        out_path = out_path or BOT_WEIGHTS_PATH
+        gbdt_path = gbdt_path or BOT_GBDT_PATH
+    else:
+        out_path = out_path or WEIGHTS_PATH
+        gbdt_path = gbdt_path or GBDT_PATH
 
     aa_meta: dict[str, dict] = {}
-    tasks: list[tuple[str, dict[str, dict], bool]] = []
+    tasks: list[tuple[str, dict[str, dict], bool, bool]] = []
     for d in pool_dirs:
         mf = d / "aa_meta.json"
         if mf.is_file():
             aa_meta.update(json.loads(mf.read_text()))
     for d in pool_dirs:
         for rp in sorted(d.glob("*.SC2Replay")):
-            tasks.append((str(rp), aa_meta, with_actions))
+            tasks.append((str(rp), aa_meta, with_actions, bot_only))
 
-    X_list: list[list[float]] = []
-    X_gb_list: list[list[float]] = []
-    y_list: list[int] = []
+    raw_X: list[list[float]] = []
+    raw_ctx: list[list[float]] = []
+    raw_y: list[int] = []
+    raw_groups: list[int] = []
+    raw_times: list[int] = []
+    raw_pre75: list[bool] = []
+    mu_counts: Counter[str] = Counter()
     used_replays = 0
+
     with ProcessPoolExecutor(max_workers=workers) as ex:
         for res in ex.map(_train_worker, tasks):
-            if res:
-                used_replays += 1
-                for x, ctx, y in res:
-                    # Exact antisymmetric augmentation: (x, ctx, y) and (-x, ctx, 1-y)
-                    X_list.append(x)
-                    X_gb_list.append(x + ctx)
-                    y_list.append(y)
-                    neg_x = [-v for v in x]
-                    X_list.append(neg_x)
-                    X_gb_list.append(neg_x + ctx)
-                    y_list.append(1 - y)
+            if not res:
+                continue
+            rows, matchup = res
+            gid = used_replays
+            used_replays += 1
+            mu_counts[matchup] += 1
+            for x, ctx, y, c_sec, is_p75 in rows:
+                raw_X.append(x)
+                raw_ctx.append(ctx)
+                raw_y.append(y)
+                raw_groups.append(gid)
+                raw_times.append(c_sec)
+                raw_pre75.append(is_p75)
 
-    X = np.array(X_list, dtype=float)
-    X_gb = np.array(X_gb_list, dtype=float)
-    y = np.array(y_list, dtype=int)
+    if used_replays == 0:
+        raise RuntimeError("No valid replays found for training.")
+
+    X_raw = np.asarray(raw_X, dtype=np.float64)
+    C_raw = np.asarray(raw_ctx, dtype=np.float64)
+    y_raw = np.asarray(raw_y, dtype=int)
+    groups = np.asarray(raw_groups, dtype=int)
+    times = np.asarray(raw_times, dtype=np.float64)
+    is_pre75 = np.asarray(raw_pre75, dtype=bool)
     active_feats = FEATURE_KEYS + (ACTION_FEATURE_KEYS if with_actions else [])
 
-    gb = HistGradientBoostingClassifier(
-        max_depth=3,
-        learning_rate=0.03,
-        max_iter=250,
-        min_samples_leaf=20,
-        l2_regularization=4.0,
-        random_state=42,
-    )
-    gb.fit(X_gb, y)
-    p_gb = gb.predict_proba(X_gb)[:, 1]
-    gb_auc = float(roc_auc_score(y, p_gb))
+    # Exact antisymmetric augmentation: (x, ctx, y) and (-x, ctx, 1-y)
+    X_aug = np.vstack([X_raw, -X_raw])
+    C_aug = np.vstack([C_raw, C_raw])
+    X_gb_aug = np.hstack([X_aug, C_aug])
+    y_aug = np.concatenate([y_raw, 1 - y_raw])
 
-    if with_actions:
-        target_gb = ACTION_GBDT_PATH if gbdt_path == GBDT_PATH else gbdt_path
+    if not bot_only:
+        gb = HistGradientBoostingClassifier(
+            max_depth=3,
+            learning_rate=0.03,
+            max_iter=250,
+            min_samples_leaf=20,
+            l2_regularization=4.0,
+            random_state=42,
+        )
+        gb.fit(X_gb_aug, y_aug)
+        p_gb = gb.predict_proba(X_gb_aug)[:, 1]
+        gb_auc = float(roc_auc_score(y_aug, p_gb))
+
+        if with_actions:
+            target_gb = ACTION_GBDT_PATH if gbdt_path == GBDT_PATH else gbdt_path
+            joblib.dump(
+                {"version": "v5-actions", "features": active_feats, "context_keys": CONTEXT_KEYS, "model": gb},
+                target_gb,
+                compress=3,
+            )
+            print(
+                f"Trained action-aware GBDT on {used_replays} clean replays ({len(X_raw)} snapshots): "
+                f"GBDT AUC={gb_auc:.3f}\n  saved {target_gb} ({target_gb.stat().st_size // 1024} KB)"
+            )
+            return
+
+        scales = np.std(X_aug, axis=0)
+        scales = np.where(scales < 1e-9, 1.0, scales)
+        X_scaled = X_aug / scales
+        clf = LogisticRegression(C=0.03, fit_intercept=False, max_iter=1000)
+        clf.fit(X_scaled, y_aug)
+        p_log = clf.predict_proba(X_scaled)[:, 1]
+        log_auc = float(roc_auc_score(y_aug, p_log))
+        ens_auc = float(roc_auc_score(y_aug, 0.30 * p_log + 0.70 * p_gb))
+
+        payload = {
+            "version": "v5",
+            "n_replays": used_replays,
+            "n_snapshots": len(X_raw),
+            "train_auc": round(log_auc, 4),
+            "gbdt_train_auc": round(gb_auc, 4),
+            "ensemble_train_auc": round(ens_auc, 4),
+            "features": FEATURE_KEYS,
+            "scales": [round(float(s), 6) for s in scales],
+            "coefs": [round(float(c), 6) for c in clf.coef_[0]],
+        }
+        out_path.write_text(json.dumps(payload, indent=2) + "\n")
         joblib.dump(
-            {"version": "v5-actions", "features": active_feats, "context_keys": CONTEXT_KEYS, "model": gb},
-            target_gb,
+            {"version": "v5", "features": FEATURE_KEYS, "context_keys": CONTEXT_KEYS, "model": gb},
+            gbdt_path,
             compress=3,
         )
         print(
-            f"Trained action-aware GBDT on {used_replays} clean replays ({len(X_list)//2} snapshots): "
-            f"GBDT AUC={gb_auc:.3f}\n  saved {target_gb} ({target_gb.stat().st_size // 1024} KB)"
+            f"Trained on {used_replays} clean replays ({len(X_raw)} snapshots): "
+            f"Log AUC={log_auc:.3f} | GBDT AUC={gb_auc:.3f} | Ens AUC={ens_auc:.3f}\n"
+            f"  saved {out_path} & {gbdt_path} ({gbdt_path.stat().st_size // 1024} KB)"
         )
         return
 
-    scales = np.std(X, axis=0)
+    # --- Bot-only 5-fold GroupKFold OOF evaluation + exact-antisymmetric phase temperature calibration ---
+    print(f"Bot-only pool: {used_replays} clean replays, {len(X_raw)} snapshots, matchups={dict(sorted(mu_counts.items()))}")
+    gkf = GroupKFold(n_splits=5)
+    oof_log = np.zeros(len(X_raw), dtype=np.float64)
+    oof_gb = np.zeros(len(X_raw), dtype=np.float64)
+
+    for tr_idx, va_idx in gkf.split(X_raw, y_raw, groups):
+        X_tr = np.vstack([X_raw[tr_idx], -X_raw[tr_idx]])
+        C_tr = np.vstack([C_raw[tr_idx], C_raw[tr_idx]])
+        y_tr = np.concatenate([y_raw[tr_idx], 1 - y_raw[tr_idx]])
+        X_tr_gb = np.hstack([X_tr, C_tr])
+
+        sc_f = np.std(X_tr, axis=0)
+        sc_f = np.where(sc_f < 1e-9, 1.0, sc_f)
+        clf_f = LogisticRegression(C=0.01, fit_intercept=False, max_iter=1000)
+        clf_f.fit(X_tr / sc_f, y_tr)
+        oof_log[va_idx] = clf_f.predict_proba(X_raw[va_idx] / sc_f)[:, 1]
+
+        gb_f = HistGradientBoostingClassifier(
+            max_depth=3,
+            learning_rate=0.03,
+            max_iter=250,
+            min_samples_leaf=30,
+            l2_regularization=6.0,
+            random_state=42,
+        )
+        gb_f.fit(X_tr_gb, y_tr)
+        Xv_pos = np.hstack([X_raw[va_idx], C_raw[va_idx]])
+        Xv_neg = np.hstack([-X_raw[va_idx], C_raw[va_idx]])
+        oof_gb[va_idx] = 0.5 * (gb_f.predict_proba(Xv_pos)[:, 1] + (1.0 - gb_f.predict_proba(Xv_neg)[:, 1]))
+
+    # Tune blend weight on OOF log-loss
+    best_w = 0.70
+    best_ll = 1e9
+    for cand_w in (0.70, 0.80, 0.85, 0.90, 1.00):
+        blend = np.clip((1.0 - cand_w) * oof_log + cand_w * oof_gb, 1e-6, 1.0 - 1e-6)
+        ll = float(log_loss(y_raw, blend, labels=[0, 1]))
+        print(f"  OOF blend gbdt_weight={cand_w:.2f}: logloss={ll:.4f}, auc={roc_auc_score(y_raw, blend):.4f}, ece={_compute_ece(y_raw, blend):.4f}")
+        if ll < best_ll:
+            best_ll = ll
+            best_w = cand_w
+
+    oof_uncal = np.clip((1.0 - best_w) * oof_log + best_w * oof_gb, 1e-6, 1.0 - 1e-6)
+    early_mask = times < 420.0
+    mid_mask = (times >= 420.0) & (times < 720.0)
+    late_mask = times >= 720.0
+
+    # Fit exact-antisymmetric phase temperatures on OOF predictions
+    phase_temps = {
+        "early": _fit_temperature(y_raw[early_mask], oof_uncal[early_mask]),
+        "mid": _fit_temperature(y_raw[mid_mask], oof_uncal[mid_mask]),
+        "late": _fit_temperature(y_raw[late_mask], oof_uncal[late_mask]),
+    }
+    oof_cal = _apply_phase_temperature_vec(oof_uncal, times, phase_temps)
+
+    # Evaluate existing pooled v5 on the exact same snapshots for comparison
+    diff_dicts = [{k: float(row[j]) for j, k in enumerate(FEATURE_KEYS)} for row in X_raw]
+    ctx_dicts = [{k: float(row[j]) for j, k in enumerate(CONTEXT_KEYS)} for row in C_raw]
+    pooled_probs = np.asarray(
+        predict_win_prob_batch(diff_dicts, [1] * len(diff_dicts), ctx_dicts, domain="mixed"),
+        dtype=np.float64,
+    )
+
+    print(f"\nSelected gbdt_weight={best_w:.2f}, phase_temperatures={phase_temps}")
+    print(f"{'Model':22s} | {'Slice':8s} | {'N':>5s} | {'AUC':>6s} | {'Brier':>6s} | {'LogLoss':>7s} | {'ECE':>6s}")
+    print("-" * 74)
+    slices = [
+        ("all", np.ones(len(y_raw), dtype=bool)),
+        ("early", early_mask),
+        ("mid", mid_mask),
+        ("late", late_mask),
+        ("pre75", is_pre75),
+    ]
+    all_metrics: dict[str, dict[str, dict[str, float]]] = {}
+    for mlabel, mprobs in (
+        ("pooled_v5", pooled_probs),
+        ("bot_uncalibrated", oof_uncal),
+        ("bot_phase_calibrated", oof_cal),
+    ):
+        all_metrics[mlabel] = {}
+        for slabel, smask in slices:
+            if not np.any(smask):
+                continue
+            bm = _bucket_metrics(y_raw[smask], mprobs[smask])
+            all_metrics[mlabel][slabel] = {k: round(v, 4) for k, v in bm.items()}
+            print(
+                f"{mlabel:22s} | {slabel:8s} | {int(bm['n']):5d} | {bm['auc']:6.4f} | "
+                f"{bm['brier']:6.4f} | {bm['logloss']:7.4f} | {bm['ece']:6.4f}"
+            )
+
+    # Fit final model on 100% of clean bot replays (augmented symmetrically)
+    scales = np.std(X_aug, axis=0)
     scales = np.where(scales < 1e-9, 1.0, scales)
-    X_scaled = X / scales
+    clf_full = LogisticRegression(C=0.01, fit_intercept=False, max_iter=1000)
+    clf_full.fit(X_aug / scales, y_aug)
+    gb_full = HistGradientBoostingClassifier(
+        max_depth=3,
+        learning_rate=0.03,
+        max_iter=250,
+        min_samples_leaf=30,
+        l2_regularization=6.0,
+        random_state=42,
+    )
+    gb_full.fit(X_gb_aug, y_aug)
 
-    clf = LogisticRegression(C=0.03, fit_intercept=False, max_iter=1000)
-    clf.fit(X_scaled, y)
-    p_log = clf.predict_proba(X_scaled)[:, 1]
-    log_auc = float(roc_auc_score(y, p_log))
-    ens_auc = float(roc_auc_score(y, 0.30 * p_log + 0.70 * p_gb))
-
+    cal_m = all_metrics["bot_phase_calibrated"]
     payload = {
-        "version": "v5",
+        "version": "v5-bot",
         "n_replays": used_replays,
-        "n_snapshots": len(X_list) // 2,
-        "train_auc": round(log_auc, 4),
-        "gbdt_train_auc": round(gb_auc, 4),
-        "ensemble_train_auc": round(ens_auc, 4),
+        "n_snapshots": len(X_raw),
+        "matchups": dict(sorted(mu_counts.items())),
+        "gbdt_weight": round(float(best_w), 4),
+        "phase_temperatures": phase_temps,
+        "oof_auc": cal_m["all"]["auc"],
+        "oof_ece": cal_m["all"]["ece"],
+        "oof_brier": cal_m["all"]["brier"],
+        "oof_logloss": cal_m["all"]["logloss"],
+        "early_oof_ece": cal_m["early"]["ece"],
+        "mid_oof_ece": cal_m["mid"]["ece"],
+        "late_oof_ece": cal_m["late"]["ece"],
+        "pre75_oof_auc": cal_m["pre75"]["auc"],
+        "pre75_oof_ece": cal_m["pre75"]["ece"],
+        "pooled_v5_all_ece": all_metrics["pooled_v5"]["all"]["ece"],
+        "pooled_v5_early_ece": all_metrics["pooled_v5"]["early"]["ece"],
         "features": FEATURE_KEYS,
         "scales": [round(float(s), 6) for s in scales],
-        "coefs": [round(float(c), 6) for c in clf.coef_[0]],
+        "coefs": [round(float(c), 6) for c in clf_full.coef_[0]],
     }
     out_path.write_text(json.dumps(payload, indent=2) + "\n")
     joblib.dump(
-        {"version": "v5", "features": FEATURE_KEYS, "context_keys": CONTEXT_KEYS, "model": gb},
+        {
+            "version": "v5-bot",
+            "features": FEATURE_KEYS,
+            "context_keys": CONTEXT_KEYS,
+            "gbdt_weight": round(float(best_w), 4),
+            "phase_temperatures": phase_temps,
+            "model": gb_full,
+            "metrics": all_metrics,
+        },
         gbdt_path,
         compress=3,
     )
-    print(
-        f"Trained on {used_replays} clean replays ({len(X_list)//2} snapshots): "
-        f"Log AUC={log_auc:.3f} | GBDT AUC={gb_auc:.3f} | Ens AUC={ens_auc:.3f}\n"
-        f"  saved {out_path} & {gbdt_path} ({gbdt_path.stat().st_size // 1024} KB)"
-    )
+    print(f"\nSaved {out_path} & {gbdt_path} ({gbdt_path.stat().st_size // 1024} KB)")
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--train", action="store_true", help="Train and save win_prob_weights.json")
+    p.add_argument("--train", action="store_true", help="Train and save win_prob weights & GBDT")
+    p.add_argument("--bot-only", action="store_true", help="Train calibrated AI Arena bot-only model (v5-bot)")
+    p.add_argument("--out-weights", type=str, default=None, help="Override weights JSON output path")
+    p.add_argument("--out-gbdt", type=str, default=None, help="Override GBDT joblib output path")
     p.add_argument("--pool", action="append", default=[], help="Replay dir (or label:dir)")
     p.add_argument("--workers", type=int, default=6)
     p.add_argument("--with-actions", action="store_true", help="Enable load_level=4 APM/EPM/camera action features")
+    p.add_argument("--domain", choices=["mixed", "bot", "auto"], default="mixed")
     p.add_argument("--replay", type=str, default=None, help="Score a single replay")
     p.add_argument("--explain", type=str, default=None, help="Print full causal win/loss explanation for a replay")
     p.add_argument("--pid", type=int, default=1)
@@ -971,17 +1368,28 @@ def main() -> None:
 
     if args.train:
         dirs = [Path(s.split(":", 1)[1] if ":" in s else s).expanduser() for s in args.pool]
-        train_and_save(dirs, workers=args.workers, with_actions=args.with_actions)
+        train_and_save(
+            dirs,
+            out_path=Path(args.out_weights) if args.out_weights else None,
+            gbdt_path=Path(args.out_gbdt) if args.out_gbdt else None,
+            workers=args.workers,
+            with_actions=args.with_actions,
+            bot_only=args.bot_only,
+        )
     elif args.explain:
-        exp = explain_game_reasons(args.explain, our_pid=args.pid, include_actions=args.with_actions)
+        exp = explain_game_reasons(
+            args.explain, our_pid=args.pid, include_actions=args.with_actions, domain=args.domain
+        )
         if not exp:
             sys.exit("Could not parse replay.")
         print(format_causal_report(exp))
     elif args.replay:
-        res = analyze_replay_trajectory(args.replay, our_pid=args.pid, include_actions=args.with_actions)
+        res = analyze_replay_trajectory(
+            args.replay, our_pid=args.pid, include_actions=args.with_actions, domain=args.domain
+        )
         if not res:
             sys.exit("Could not parse replay.")
-        print(f"Replay: {res['filename']} (pid={res['our_pid']}, len={res['length']}s)")
+        print(f"Replay: {res['filename']} (pid={res['our_pid']}, domain={res['domain']}, len={res['length']}s)")
         print(f"  pre-75% ({res['pre75_t']}s): win_prob={res['pre75_win_prob']:.1%} | flags={res['pre75_flags']}")
         wd = res["worst_drop"]
         print(f"  biggest drop: {wd['from_p']:.1%} -> {wd['to_p']:.1%} ({wd['delta']:+.1%}) at {wd['t']}s")

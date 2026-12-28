@@ -101,16 +101,17 @@ is_throw = (not our_won) and (peak_p >= 0.60)
 - **Unified Post-Game SC2 Replay Coach, Combat Win Predictor v2, Throw Metrics & Batch Ladder Audit (`analysis/game_coach.py`, `analysis/combat_model.py`, `analysis/coach_viewer.py`, `analysis/batch_coach.py`):**
   - **2D Mini SC2 Replay Player (client-side browser playback):** `https://ferryzhou.github.io/web-apps/sc2-replay-player/` — linked directly in every `coach_viewer.py` game header alongside the AI Arena match URL and `.SC2Replay` download link.
   - **Replay Combat Win Predictor v2 (`analysis/combat_model.py` + `combat_win_model.joblib`):** Omniscient (`0.8625` AI Arena AUC, `0.0161` ECE, exact `<1e-9` antisymmetry) + Fog-of-War (`0.8443` AI Arena AUC = `97.9%` of oracle). Plots the amber `Combat P(win)` trajectory curve alongside `v5` & `FoW`, separates `MICRO_THROW` vs `BAD_FIGHT_SELECTION` vs `MICRO_OUTPLAY`, and flags `BLINDSIDED_UNSCOUTED` traps.
-  - **Throw Metrics & 8-Reason Breakdown (`classify_throw()`):** Separates `REAL_THROW` (`MICRO_OR_DIVE`, `WORKER_RAID`, `MACRO_FLOAT_OR_SB`, `BAD_ENGAGEMENT`, `SLOW_BLEED`) vs `MODEL_BLINDSPOT` (`COMP_COUNTER` / Paper-Tiger leads, `ECO_VS_ALLIN`, `NOISE_OR_MACRO_DRIFT`).
+  - **Domain-Routed `v5-bot` Win Probability (`--domain auto|bot|mixed`):** Bot replays (`aa_*`, `*_vs_*`, `AIE` maps) auto-route to the dedicated AI Arena calibrated `v5-bot` model (`win_prob_bot_weights.json` + `win_prob_bot_gbdt.joblib`, 800 replays / 8,716 balanced trajectory snapshots, exact-antisymmetric per-phase temperature calibration; `all` OOF AUC `0.8796` vs pooled `0.8619`, ECE `0.0256` vs `0.0325`, `pre75` AUC `0.9967`), while Human Pro/mixed replays keep using pooled `v5` (`win_prob_weights.json` + `win_prob_gbdt.joblib`).
+  - **Throw Metrics & Loss Categories (`classify_throw()`):** Requires a **sustained lead** (`>=70%` over 2 consecutive 30s windows at `>=8:00`, `>=78%` sustained with `>=1,200` army, or `>=85%` peak at `>=8:00` with `>=2,000` army) before flagging a throw candidate. Separates `REAL_THROW` (`MICRO_OR_DIVE`, `WORKER_RAID`, `MACRO_FLOAT_OR_SB`, `BAD_ENGAGEMENT`) vs `MODEL_BLINDSPOT` (`COMP_COUNTER` / Paper-Tiger, `ECO_VS_ALLIN`, `BEHIND_IN_ECO`, `NOISE_OR_MACRO_DRIFT`) vs `OUTMACROED` (`OUTMACROED_ECO_DEFICIT`, `SLOW_BLEED_OR_OUTMACROED` — never counted as `REAL_THROW`). Also surfaces `MACRO_DEFICIT` coaching takeaways and `macro_summary`.
   - Single replay (text + PNG scorecard + fight-by-fight combat breakdown):
     ```bash
-    $PYTHON analysis/game_coach.py <path/to/replay.SC2Replay> --player-name ArchonBot --out-png /tmp/coach_card.png
+    $PYTHON analysis/game_coach.py <path/to/replay.SC2Replay> --player-name ArchonBot --domain auto --out-png /tmp/coach_card.png
     ```
   - Interactive multi-game HTML viewer (synchronized win-prob + Combat `P(win)` curve, macro telemetry, clickable fight breakdown, 2D Mini Replay Player & AI Arena links):
     ```bash
     $PYTHON analysis/coach_viewer.py --replay-dir /tmp/my_losses --limit 6 --out-html /tmp/coach_viewer.html
     ```
-  - 1-command AI Arena live batch audit + Throw Breakdown + Combat Model Audit + HTML viewer (reads `AIARENA_RAW_TOKEN` or `AIARENA_API_TOKEN`):
+  - 1-command AI Arena live batch audit + Throw/Outmacroed Breakdown + Combat Model Audit + HTML viewer (reads `AIARENA_RAW_TOKEN` or `AIARENA_API_TOKEN`; defaults to `--domain bot`):
     ```bash
     # ArchonBot (bot-id 1529)
     $PYTHON analysis/batch_coach.py --bot-id 1529 --bot-name ArchonBot --limit 30 --max-losses 12 --out-html /tmp/archon_coach.html --out-json /tmp/archon_leaks.json

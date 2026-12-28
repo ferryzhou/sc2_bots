@@ -109,7 +109,7 @@ def _process_one_replay(args: tuple[str, str, dict[str, dict], bool]) -> dict[st
 
     # Resolve winner & names from aa_meta if available (e.g. aa_<match_id>_...)
     if fname.startswith("aa_"):
-        parts = fname.split("_")
+        parts = Path(fname).stem.split("_")
         if len(parts) >= 2 and parts[1] in aa_meta:
             meta = aa_meta[parts[1]]
             if meta.get("b1"):

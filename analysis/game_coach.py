@@ -313,6 +313,77 @@ def summarize_combat_insights(engagements: list[dict[str, Any]]) -> list[str]:
     return insights
 
 
+def _compute_macro_summary(timeline: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize full-game macro/economy comparison from timeline snapshots."""
+    if not timeline:
+        return {
+            "peak_workers": 0,
+            "opp_peak_workers": 0,
+            "peak_income": 0.0,
+            "opp_peak_income": 0.0,
+            "peak_bases": 0,
+            "opp_peak_bases": 0,
+            "avg_worker_diff": 0.0,
+            "avg_income_diff": 0.0,
+            "avg_base_diff": 0.0,
+            "avg_army_diff": 0.0,
+            "outmacroed": False,
+        }
+    pw = max(int(r.get("workers", 0)) for r in timeline)
+    opw = max(int(r.get("opp_workers", 0)) for r in timeline)
+    pi = max(float(r.get("income", 0.0)) for r in timeline)
+    opi = max(float(r.get("opp_income", 0.0)) for r in timeline)
+    pb = max(int(r.get("bases", 0)) for r in timeline)
+    opb = max(int(r.get("opp_bases", 0)) for r in timeline)
+    n = float(len(timeline))
+    avg_w = sum(float(r.get("workers", 0)) - float(r.get("opp_workers", 0)) for r in timeline) / n
+    avg_i = sum(float(r.get("income", 0.0)) - float(r.get("opp_income", 0.0)) for r in timeline) / n
+    avg_b = sum(float(r.get("bases", 0)) - float(r.get("opp_bases", 0)) for r in timeline) / n
+    avg_a = sum(float(r.get("army_val", 0.0)) - float(r.get("opp_army_val", 0.0)) for r in timeline) / n
+    outmacroed = bool(
+        opi >= pi * 1.15
+        and (avg_i <= -250.0 or avg_b <= -0.5 or opw >= pw + 8)
+    )
+    return {
+        "peak_workers": pw,
+        "opp_peak_workers": opw,
+        "peak_income": round(pi, 0),
+        "opp_peak_income": round(opi, 0),
+        "peak_bases": pb,
+        "opp_peak_bases": opb,
+        "avg_worker_diff": round(avg_w, 1),
+        "avg_income_diff": round(avg_i, 0),
+        "avg_base_diff": round(avg_b, 2),
+        "avg_army_diff": round(avg_a, 0),
+        "outmacroed": outmacroed,
+    }
+
+
+def _compute_sustained_peak(
+    timeline: list[dict[str, Any]],
+    fallback_peak_v5: float,
+    fallback_peak_t: int,
+) -> tuple[float, int, int, int, float]:
+    """Return (sustained_peak_v5, sustained_peak_t, n_ge_65, n_ge_70, peak_after_8m)."""
+    if not timeline:
+        return fallback_peak_v5, fallback_peak_t, 0, 0, 0.0
+    n_ge_65 = sum(1 for r in timeline if float(r.get("v5", 0.0)) >= 0.65)
+    n_ge_70 = sum(1 for r in timeline if float(r.get("v5", 0.0)) >= 0.70)
+    after_8m = [float(r.get("v5", 0.0)) for r in timeline if int(r.get("t", 0)) >= 480]
+    peak_after_8m = max(after_8m) if after_8m else 0.0
+    if len(timeline) < 2:
+        return fallback_peak_v5, fallback_peak_t, n_ge_65, n_ge_70, peak_after_8m
+    best_v = -1.0
+    best_t = int(timeline[0]["t"])
+    for i in range(len(timeline) - 1):
+        sv = min(float(timeline[i]["v5"]), float(timeline[i + 1]["v5"]))
+        st = int(timeline[i]["t"])
+        if sv > best_v or (abs(sv - best_v) < 1e-12 and st > best_t):
+            best_v = sv
+            best_t = st
+    return best_v, best_t, n_ge_65, n_ge_70, peak_after_8m
+
+
 def classify_throw(
     ev: dict[str, Any],
     target_pid: int,
@@ -323,11 +394,16 @@ def classify_throw(
     won: bool | None,
     turning_point: dict[str, Any],
     engagements: list[dict[str, Any]],
+    timeline: list[dict[str, Any]] | None = None,
+    macro_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Classify a loss with peak >= 65% into Real Throw vs. Model Blind-Spot with exact root-cause reason."""
-    opp_pid = 3 - target_pid
-    is_throw = bool(won is False and peak_v5 >= 0.65)
+    """Classify a loss into REAL_THROW vs MODEL_BLINDSPOT vs OUTMACROED vs NOT_A_THROW.
 
+    Requires a sustained winning position (or decisive >=85% mid/late army lead) before
+    a loss counts as a throw candidate, and never labels SLOW_BLEED_OR_OUTMACROED or
+    already-out-macro'd outnumbered fights as REAL_THROW.
+    """
+    opp_pid = 3 - target_pid
     s_pk = pairs[peak_t][f"p{target_pid}"]
     o_pk = pairs[peak_t][f"p{opp_pid}"]
     b_own_pk = cm_mod.extract_role_buckets(ev, target_pid, peak_t)
@@ -338,13 +414,46 @@ def classify_throw(
     p_fight_pk = float(cm_pk["p_win_fight"]) if cm_pk else 0.5
     paper_tiger = bool(peak_v5 >= 0.65 and p_fight_pk < 0.45)
 
-    if not is_throw:
+    if timeline is not None:
+        sust_peak_v5, sust_peak_t, _, _, _ = _compute_sustained_peak(timeline, peak_v5, peak_t)
+    else:
+        sust_peak_v5, sust_peak_t = peak_v5, peak_t
+
+    is_throw_candidate = bool(
+        won is False
+        and (
+            (sust_peak_v5 >= 0.70 and sust_peak_t >= 480)
+            or (sust_peak_v5 >= 0.78 and float(s_pk.get("army_val", 0.0)) >= 1200.0)
+            or (peak_v5 >= 0.85 and peak_t >= 480 and float(s_pk.get("army_val", 0.0)) >= 2000.0)
+        )
+    )
+
+    if not is_throw_candidate:
+        if won is False and macro_summary and macro_summary.get("outmacroed"):
+            expl = (
+                f"Out-macro'd (no sustained lead): peaked {macro_summary['peak_workers']} vs "
+                f"{macro_summary['opp_peak_workers']} workers, {macro_summary['peak_income']:.0f} vs "
+                f"{macro_summary['opp_peak_income']:.0f} income, {macro_summary['peak_bases']} vs "
+                f"{macro_summary['opp_peak_bases']} bases (avg income {macro_summary['avg_income_diff']:+.0f}/min)."
+            )
+            return {
+                "is_throw": False,
+                "throw_type": "OUTMACROED",
+                "throw_reason": "OUTMACROED_ECO_DEFICIT",
+                "p_fight_at_peak": round(p_fight_pk, 3),
+                "paper_tiger_lead": paper_tiger,
+                "sustained_peak_v5": round(sust_peak_v5, 4),
+                "sustained_peak_time": _fmt_time(sust_peak_t),
+                "explanation": expl,
+            }
         return {
             "is_throw": False,
             "throw_type": "NOT_A_THROW",
             "throw_reason": "NONE",
             "p_fight_at_peak": round(p_fight_pk, 3),
             "paper_tiger_lead": paper_tiger,
+            "sustained_peak_v5": round(sust_peak_v5, 4),
+            "sustained_peak_time": _fmt_time(sust_peak_t),
             "explanation": (
                 f"Paper-tiger warning at {_fmt_time(peak_t)}: v5={peak_v5*100:.0f}% eco lead, "
                 f"but combat P(win) was only {p_fight_pk*100:.0f}%."
@@ -380,12 +489,29 @@ def classify_throw(
         and s_pk["army_val"] <= o_pk["army_val"] * 1.05
     )
     comp_blindspot = (not eco_greed_allin) and (p_fight_pk < 0.45) and (s_pk["army_val"] >= o_pk["army_val"] * 0.85)
+    behind_in_eco = (
+        (s_pk["bases"] < o_pk["bases"] and s_pk["army_val"] <= o_pk["army_val"] * 1.25)
+        or (s_pk["income"] < o_pk["income"] * 0.90 and s_pk["army_val"] < o_pk["army_val"])
+    )
     real_micro_throw = has_big_fight and (net_trade <= -450.0) and (p_fight_tp >= 0.55) and (exec_resid <= -0.45)
-    real_worker_raid = (our_w_lost >= 8) and (zone == "HOME")
+    real_worker_raid = (
+        (our_w_lost >= 8)
+        and (zone == "HOME")
+        and (s_ts["army_val"] >= o_ts["army_val"] * 0.65 or s_ts["workers"] >= o_ts["workers"])
+    )
     real_macro_throw = (
         (s_ts["bank"] >= 1500 and s_ts["bank"] > o_ts["bank"] + 500)
         or (tp_s_t <= 600 and s_ts["supply_block_frac"] >= 0.18)
         or (s_pk["army_val"] > o_pk["army_val"] + 500 and s_ts["army_val"] < o_ts["army_val"] - 300)
+    )
+    real_bad_engage = (
+        has_big_fight
+        and net_trade <= -400
+        and (
+            s_ts["army_val"] >= o_ts["army_val"] * 0.78
+            or s_ts["income"] >= o_ts["income"] * 0.92
+            or p_fight_tp >= 0.45
+        )
     )
     no_fight_cliff = (not has_big_fight) and (worst_drop <= -0.25)
 
@@ -400,6 +526,13 @@ def classify_throw(
         expl = (
             f"Paper-tiger / comp hard-counter at {_fmt_time(peak_t)}: v5={peak_v5*100:.0f}% on eco/army value, "
             f"but Combat Predictor already warned only {p_fight_pk*100:.0f}% fight win prob."
+        )
+    elif behind_in_eco:
+        reason = "MODEL_BLINDSPOT_BEHIND_IN_ECO"
+        expl = (
+            f"Illusory lead at {_fmt_time(peak_t)} (v5={peak_v5*100:.0f}%): actually behind in bases/income "
+            f"({int(s_pk['bases'])} vs {int(o_pk['bases'])} bases, {int(s_pk['income'])} vs {int(o_pk['income'])} inc, "
+            f"{int(s_pk['army_val'])} vs {int(o_pk['army_val'])} army)."
         )
     elif no_fight_cliff:
         reason = "MODEL_NOISE_OR_MACRO_DRIFT"
@@ -425,7 +558,7 @@ def classify_throw(
             f"Real macro collapse after {_fmt_time(peak_t)} peak ({peak_v5*100:.0f}%): "
             f"bank {int(s_ts['bank'])}, supply block {s_ts['supply_block_frac']*100:.0f}%."
         )
-    elif has_big_fight and net_trade <= -400:
+    elif real_bad_engage:
         reason = "REAL_THROW_BAD_ENGAGEMENT"
         expl = (
             f"Real throw via bad {zone} engagement at {turning_point['window_str']}: "
@@ -434,17 +567,28 @@ def classify_throw(
     else:
         reason = "SLOW_BLEED_OR_OUTMACROED"
         expl = (
-            f"Slow bleed after peaking {peak_v5*100:.0f}% at {_fmt_time(peak_t)}: "
-            f"gradually out-macro'd without a single decisive blunder."
+            f"Slow bleed / out-macro'd after peaking {peak_v5*100:.0f}% at {_fmt_time(peak_t)}: "
+            f"gradually out-scaled without throwing an even/ahead battle."
         )
 
-    throw_type = "MODEL_BLINDSPOT" if reason.startswith("MODEL_") else "REAL_THROW"
+    if reason.startswith("MODEL_"):
+        throw_type = "MODEL_BLINDSPOT"
+        is_real_throw = True
+    elif reason == "SLOW_BLEED_OR_OUTMACROED":
+        throw_type = "OUTMACROED"
+        is_real_throw = False
+    else:
+        throw_type = "REAL_THROW"
+        is_real_throw = True
+
     return {
-        "is_throw": True,
+        "is_throw": is_real_throw,
         "throw_type": throw_type,
         "throw_reason": reason,
         "p_fight_at_peak": round(p_fight_pk, 3),
         "paper_tiger_lead": paper_tiger,
+        "sustained_peak_v5": round(sust_peak_v5, 4),
+        "sustained_peak_time": _fmt_time(sust_peak_t),
         "explanation": expl,
     }
 
@@ -829,6 +973,7 @@ def coach_replay(
     min_comp_gap_pp: float = 1.5,
     min_lever_lift_pp: float = 1.2,
     frames_json: str | Path | None = None,
+    win_prob_domain: str = "auto",
 ) -> dict[str, Any]:
     """Generate a unified coaching report for one SC2 replay."""
     rp = Path(replay_path)
@@ -862,11 +1007,15 @@ def coach_replay(
     cutoffs = list(range(180, min(dur, 1500) + 1, 30))
     pairs = {t: rf.extract_pair_at(ev, t) for t in cutoffs}
 
-    # 1. Batch v5 omniscient win probability + live FoW win probability
+    # 1. Batch v5 omniscient win probability (bot-calibrated or mixed) + live FoW win probability
+    resolved_domain = (
+        wpm.detect_replay_domain(rp, ev) if win_prob_domain == "auto" else win_prob_domain
+    )
     v5_list = wpm.predict_win_prob_batch(
         [pairs[t]["diff"] for t in cutoffs],
         [target_pid for _ in cutoffs],
         [pairs[t]["context"] for t in cutoffs],
+        domain=resolved_domain,
     )
     style_bundle = ase.load_army_style_bundle()
     ml_bundle = mlm.load_multilabel_bundle()
@@ -1005,7 +1154,10 @@ def coach_replay(
     peak_t = int(timeline[peak_i]["t"])
     final_v5 = float(v5_arr[-1])
     won = (winner == target_pid) if winner in (1, 2) else None
-    was_throw = bool(won is False and peak_v5 >= 0.65)
+    macro_summary = _compute_macro_summary(timeline)
+    sust_peak_v5, sust_peak_t, n_win_65, n_win_70, peak_after_8m = _compute_sustained_peak(
+        timeline, peak_v5, peak_t
+    )
 
     worst_drop = 0.0
     tp_start_i = 0
@@ -1129,7 +1281,39 @@ def coach_replay(
         won=won,
         turning_point=turning_point,
         engagements=engagements,
+        timeline=timeline,
+        macro_summary=macro_summary,
     )
+    was_throw = bool(throw_analysis["is_throw"])
+    if won is False and macro_summary["outmacroed"]:
+        pw = macro_summary["peak_workers"]
+        opw = macro_summary["opp_peak_workers"]
+        pi = macro_summary["peak_income"]
+        opi = macro_summary["opp_peak_income"]
+        pb = macro_summary["peak_bases"]
+        opb = macro_summary["opp_peak_bases"]
+        avg_inc = macro_summary["avg_income_diff"]
+        m_prio = round(
+            min(
+                92.0,
+                25.0
+                + max(0.0, -avg_inc) / 30.0
+                + max(0.0, opw - pw) * 1.2
+                + max(0.0, opb - pb) * 8.0,
+            ),
+            1,
+        )
+        takeaways.append(
+            {
+                "priority_score": m_prio,
+                "category": "MACRO_DEFICIT",
+                "headline": (
+                    f"Macro/economy deficit: peaked {pw} vs {opw} workers, "
+                    f"{pi:.0f} vs {opi:.0f} income, {pb} vs {opb} bases "
+                    f"(avg income {avg_inc:+.0f}/min)."
+                ),
+            }
+        )
     disasters = [e for e in engagements if e["verdict"] == "DISASTER"]
     if disasters:
         worst_f = min(disasters, key=lambda e: e["net_trade"])
@@ -1182,6 +1366,12 @@ def coach_replay(
         "summary": {
             "peak_v5": round(peak_v5, 4),
             "peak_time": _fmt_time(peak_t),
+            "sustained_peak_v5": round(sust_peak_v5, 4),
+            "sustained_peak_time": _fmt_time(sust_peak_t),
+            "n_windows_ge_65": n_win_65,
+            "n_windows_ge_70": n_win_70,
+            "peak_v5_after_8m": round(peak_after_8m, 4),
+            "win_prob_domain": resolved_domain,
             "final_v5": round(final_v5, 4),
             "was_throw": was_throw,
             "throw_type": throw_analysis["throw_type"],
@@ -1194,6 +1384,7 @@ def coach_replay(
             "n_engagements": len(engagements),
             "n_disaster_fights": len(disasters),
         },
+        "macro_summary": macro_summary,
         "turning_point": turning_point,
         "throw_analysis": throw_analysis,
         "top_takeaways": top3,
@@ -1397,6 +1588,7 @@ def main() -> None:
     ap.add_argument("--pid", type=int, choices=[1, 2], default=None)
     ap.add_argument("--player-name", type=str, default=None)
     ap.add_argument("--winner", type=int, choices=[1, 2], default=None)
+    ap.add_argument("--domain", choices=["auto", "bot", "mixed"], default="auto")
     ap.add_argument("--out-json", type=str, default="")
     ap.add_argument("--out-png", type=str, default="")
     args = ap.parse_args()
@@ -1406,6 +1598,7 @@ def main() -> None:
         pid=args.pid,
         player_name=args.player_name,
         winner_override=args.winner,
+        win_prob_domain=args.domain,
     )
     if args.out_json:
         Path(args.out_json).write_text(json.dumps(rep, indent=2))
