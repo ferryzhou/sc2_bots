@@ -546,6 +546,118 @@ def test_replay_player_gz_deeplinks(tmp_path: Path) -> None:
     assert "aa_12345.frames.json.gz" in html_txt
 
 
+def test_classify_throw_distinguishes_outmacroed_and_single_tick_spikes() -> None:
+    from analysis.batch_coach import aggregate_systemic_leaks, format_systemic_report
+    from analysis.game_coach import _compute_macro_summary, classify_throw
+
+    def _snap(workers: float, bases: float, income: float, army: float, bank: float = 200.0, sb: float = 0.02) -> dict[str, float]:
+        return {
+            "workers": workers, "bases": bases, "income": income, "army_val": army,
+            "active_army": army, "army_supply": max(0.0, army / 65.0), "army_share": 0.5,
+            "in_prog_army": 200.0, "combat_upgrades": 1.0, "upgrades": 2.0, "tech_val": 900.0,
+            "splash_val": 300.0, "siege_zone_val": 0.0, "air_army_val": 0.0, "air_uncontested": 0.0,
+            "anti_air_val": 600.0, "cloak_uncontested": 0.0, "anti_armored_edge": 0.0, "anti_light_edge": 0.0,
+            "static_def_val": 150.0, "bank": bank, "supply_block_frac": sb, "recent_trade_60s": 0.0,
+            "is_protoss": 1.0, "is_terran": 0.0, "is_zerg": 0.0,
+        }
+
+    ev = {"units": {}, "players": {1: {"race": "P"}, 2: {"race": "P"}}}
+
+    # 1. Single 30s tick 68% spike while down in income/bases -> NOT a throw, classified OUTMACROED
+    tl_spike = [
+        {"t": 450, "v5": 0.52, "workers": 45, "opp_workers": 52, "income": 2000, "opp_income": 2600, "bases": 2, "opp_bases": 3, "army_val": 1500, "opp_army_val": 1800},
+        {"t": 480, "v5": 0.68, "workers": 48, "opp_workers": 55, "income": 2100, "opp_income": 2700, "bases": 2, "opp_bases": 3, "army_val": 1800, "opp_army_val": 1900},
+        {"t": 510, "v5": 0.44, "workers": 48, "opp_workers": 60, "income": 2000, "opp_income": 3200, "bases": 2, "opp_bases": 4, "army_val": 1600, "opp_army_val": 2600},
+    ]
+    ms_spike = _compute_macro_summary(tl_spike)
+    assert ms_spike["outmacroed"] is True
+    pairs_spike = {
+        450: {"p1": _snap(45, 2, 2000, 1500), "p2": _snap(52, 3, 2600, 1800)},
+        480: {"p1": _snap(48, 2, 2100, 1800), "p2": _snap(55, 3, 2700, 1900)},
+        510: {"p1": _snap(48, 2, 2000, 1600), "p2": _snap(60, 4, 3200, 2600)},
+    }
+    ta_spike = classify_throw(
+        ev, 1, pairs=pairs_spike, peak_t=480, peak_v5=0.68, won=False,
+        turning_point={"t_start": 480, "t_end": 510, "window_str": "8:00 -> 8:30", "delta_v5_pp": -24.0},
+        engagements=[], timeline=tl_spike, macro_summary=ms_spike,
+    )
+    assert ta_spike["is_throw"] is False
+    assert ta_spike["throw_type"] == "OUTMACROED"
+    assert ta_spike["throw_reason"] == "OUTMACROED_ECO_DEFICIT"
+
+    # 2. SLOW_BLEED_OR_OUTMACROED on sustained lead without decisive blunder -> is_throw=False, OUTMACROED (never REAL_THROW)
+    tl_bleed = [
+        {"t": 540, "v5": 0.74, "workers": 60, "opp_workers": 58, "income": 3000, "opp_income": 2900, "bases": 3, "opp_bases": 3, "army_val": 2600, "opp_army_val": 2500},
+        {"t": 570, "v5": 0.72, "workers": 60, "opp_workers": 60, "income": 2900, "opp_income": 3000, "bases": 3, "opp_bases": 3, "army_val": 2500, "opp_army_val": 2600},
+        {"t": 600, "v5": 0.56, "workers": 60, "opp_workers": 68, "income": 2800, "opp_income": 3600, "bases": 3, "opp_bases": 4, "army_val": 2500, "opp_army_val": 3100},
+    ]
+    pairs_bleed = {
+        540: {"p1": _snap(60, 3, 3000, 2600), "p2": _snap(58, 3, 2900, 2500)},
+        570: {"p1": _snap(60, 3, 2900, 2500), "p2": _snap(60, 3, 3000, 2600)},
+        600: {"p1": _snap(60, 3, 2800, 2500), "p2": _snap(68, 4, 3600, 3100)},
+    }
+    ta_bleed = classify_throw(
+        ev, 1, pairs=pairs_bleed, peak_t=540, peak_v5=0.74, won=False,
+        turning_point={"t_start": 540, "t_end": 600, "window_str": "9:00 -> 10:00", "delta_v5_pp": -18.0},
+        engagements=[], timeline=tl_bleed, macro_summary=_compute_macro_summary(tl_bleed),
+    )
+    assert ta_bleed["throw_reason"] == "SLOW_BLEED_OR_OUTMACROED"
+    assert ta_bleed["throw_type"] == "OUTMACROED"
+    assert ta_bleed["is_throw"] is False
+
+    # 3. Sustained mid/late lead (>=75% across multiple windows at >=8:00, ahead in army/eco) lost in bad fight -> REAL_THROW
+    tl_throw = [
+        {"t": 810, "v5": 0.88, "workers": 74, "opp_workers": 68, "income": 4200, "opp_income": 3000, "bases": 4, "opp_bases": 3, "army_val": 6200, "opp_army_val": 3800},
+        {"t": 840, "v5": 0.92, "workers": 76, "opp_workers": 68, "income": 4500, "opp_income": 2900, "bases": 4, "opp_bases": 3, "army_val": 7000, "opp_army_val": 3600},
+        {"t": 900, "v5": 0.18, "workers": 70, "opp_workers": 70, "income": 3200, "opp_income": 3600, "bases": 4, "opp_bases": 4, "army_val": 1800, "opp_army_val": 5000},
+    ]
+    pairs_throw = {
+        810: {"p1": _snap(74, 4, 4200, 6200), "p2": _snap(68, 3, 3000, 3800)},
+        840: {"p1": _snap(76, 4, 4500, 7000), "p2": _snap(68, 3, 2900, 3600)},
+        900: {"p1": _snap(70, 4, 3200, 1800), "p2": _snap(70, 4, 3600, 5000)},
+    }
+    ta_real = classify_throw(
+        ev, 1, pairs=pairs_throw, peak_t=840, peak_v5=0.92, won=False,
+        turning_point={"t_start": 840, "t_end": 900, "window_str": "14:00 -> 15:00", "delta_v5_pp": -74.0},
+        engagements=[{
+            "t_start": 850, "t_end": 885, "our_lost": 5200.0, "opp_lost": 1200.0,
+            "net_trade": -4000.0, "our_workers_lost": 0, "zone": "ENEMY",
+            "p_win_fight": 0.72, "execution_residual": -0.95,
+        }],
+        timeline=tl_throw, macro_summary=_compute_macro_summary(tl_throw),
+    )
+    assert ta_real["is_throw"] is True
+    assert ta_real["throw_type"] == "REAL_THROW"
+    assert ta_real["throw_reason"] == "REAL_THROW_MICRO_OR_DIVE"
+
+    # 4. aggregate_systemic_leaks reports outmacroed_losses & loss_categories
+    fake_out = {
+        "replay": "out.SC2Replay", "matchup": "PvZ", "duration_str": "12:00",
+        "summary": {"was_throw": False, "peak_v5": 0.68, "sustained_peak_v5": 0.52, "n_stale_intel_windows": 0, "throw_type": "OUTMACROED", "throw_reason": "OUTMACROED_ECO_DEFICIT"},
+        "macro_summary": ms_spike,
+        "turning_point": {"window_str": "8:00 -> 8:30", "delta_v5_pp": -24.0, "bank_at_end": 200.0},
+        "missed_lever_summary": {}, "comp_mismatches": [], "unforced_errors": [],
+        "engagements": [], "combat_insights": [], "throw_analysis": ta_spike, "top_takeaways": [],
+    }
+    fake_real = {
+        "replay": "real.SC2Replay", "matchup": "PvT", "duration_str": "18:00",
+        "summary": {"was_throw": True, "peak_v5": 0.92, "sustained_peak_v5": 0.88, "n_stale_intel_windows": 0, "throw_type": "REAL_THROW", "throw_reason": "REAL_THROW_MICRO_OR_DIVE"},
+        "macro_summary": _compute_macro_summary(tl_throw),
+        "turning_point": {"window_str": "14:00 -> 15:00", "delta_v5_pp": -74.0, "bank_at_end": 400.0},
+        "missed_lever_summary": {}, "comp_mismatches": [], "unforced_errors": [],
+        "engagements": [], "combat_insights": [], "throw_analysis": ta_real, "top_takeaways": [],
+    }
+    agg = aggregate_systemic_leaks("ArchonBot", [fake_out, fake_real])
+    assert agg["throws_detected"] == 1
+    assert agg["outmacroed_losses"] == 1
+    assert agg["throw_metrics"]["outmacroed_losses"] == 1
+    assert agg["loss_categories"] == {"REAL_THROW": 1, "OUTMACROED": 1}
+    txt = format_systemic_report(agg)
+    assert "Out-macro'd: 1" in txt
+    assert "Loss Categories" in txt
+
+
+
 
 
 

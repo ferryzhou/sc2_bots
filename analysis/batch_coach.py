@@ -135,26 +135,39 @@ def aggregate_systemic_leaks(
 
     throw_types: Counter[str] = Counter()
     throw_reasons: Counter[str] = Counter()
+    loss_categories: Counter[str] = Counter()
+    outmacroed_losses = 0
     paper_tiger_games = 0
     throw_peaks: list[float] = []
     throw_drops: list[float] = []
     for r in ordered:
         ta = r.get("throw_analysis") or {}
+        ms = r.get("macro_summary") or {}
         if ta.get("paper_tiger_lead") or r["summary"].get("paper_tiger_lead"):
             paper_tiger_games += 1
+        tt_raw = ta.get("throw_type") or r["summary"].get("throw_type") or ""
+        if tt_raw == "OUTMACROED" or ms.get("outmacroed"):
+            outmacroed_losses += 1
         if r["summary"]["was_throw"]:
-            tt = ta.get("throw_type") or r["summary"].get("throw_type") or "REAL_THROW"
+            tt = tt_raw or "REAL_THROW"
             tr = ta.get("throw_reason") or r["summary"].get("throw_reason") or "UNCLASSIFIED"
             throw_types[tt] += 1
             throw_reasons[tr] += 1
+            loss_categories[tt] += 1
             throw_peaks.append(float(r["summary"]["peak_v5"]) * 100.0)
             throw_drops.append(float(r["turning_point"]["delta_v5_pp"]))
+        elif tt_raw == "OUTMACROED" or ms.get("outmacroed"):
+            loss_categories["OUTMACROED"] += 1
+        else:
+            loss_categories["OTHER_LOSS"] += 1
 
     n_th = len(throws)
     throw_metrics = {
         "throw_rate_of_losses_pct": round(100.0 * n_th / max(len(ordered), 1), 1),
         "real_throws": throw_types.get("REAL_THROW", 0),
         "model_blindspots": throw_types.get("MODEL_BLINDSPOT", 0),
+        "outmacroed_losses": outmacroed_losses,
+        "loss_categories": dict(loss_categories),
         "real_throw_share_pct": round(100.0 * throw_types.get("REAL_THROW", 0) / max(n_th, 1), 1) if n_th else 0.0,
         "paper_tiger_games": paper_tiger_games,
         "avg_peak_v5_on_throws_pct": round(sum(throw_peaks) / n_th, 1) if n_th else 0.0,
@@ -168,6 +181,8 @@ def aggregate_systemic_leaks(
         "recent_record": record,
         "coached_losses": len(ordered),
         "throws_detected": len(throws),
+        "outmacroed_losses": outmacroed_losses,
+        "loss_categories": dict(loss_categories),
         "throw_metrics": throw_metrics,
         "losses_by_matchup": dict(mu_losses),
         "median_tp_drop_pp": round(sorted(tp_drops)[len(tp_drops) // 2], 1) if tp_drops else 0.0,
@@ -218,10 +233,16 @@ def aggregate_systemic_leaks(
                 "matchup": r["matchup"],
                 "duration": r["duration_str"],
                 "peak_v5": round(r["summary"]["peak_v5"] * 100.0, 1),
+                "sustained_peak_v5": round(float(r["summary"].get("sustained_peak_v5", r["summary"]["peak_v5"])) * 100.0, 1),
                 "turning_point": r["turning_point"]["window_str"],
                 "tp_drop_pp": r["turning_point"]["delta_v5_pp"],
                 "was_throw": bool(r["summary"]["was_throw"]),
-                "throw_reason": (r.get("throw_analysis") or {}).get("throw_reason") if r["summary"]["was_throw"] else "",
+                "throw_type": (r.get("throw_analysis") or {}).get("throw_type", ""),
+                "throw_reason": (r.get("throw_analysis") or {}).get("throw_reason") if r["summary"]["was_throw"] else (
+                    (r.get("throw_analysis") or {}).get("throw_reason", "")
+                    if (r.get("throw_analysis") or {}).get("throw_type") == "OUTMACROED"
+                    else ""
+                ),
                 "match_url": r.get("match_url"),
                 "replay_url": r.get("replay_url"),
                 "frames_gz_url": r.get("frames_gz_url"),
@@ -450,6 +471,7 @@ def batch_coach_aiarena(
     hd_sample_hz: float = 2.0,
     hd_max_fights: int = 3,
     frames_url_base: str | None = None,
+    domain: str = "bot",
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Download recent AI Arena ranked losses for `bot_id` and batch-coach them."""
     token = _get_aiarena_token()
@@ -489,7 +511,12 @@ def batch_coach_aiarena(
         replay_file_url = res_list[0]["replay_file"]
         try:
             _download_replay(replay_file_url, rp_path)
-            rep = gc.coach_replay(rp_path, pid=our_pid, winner_override=winner_pid)
+            rep = gc.coach_replay(
+                rp_path,
+                pid=our_pid,
+                winner_override=winner_pid,
+                win_prob_domain=domain,
+            )
             if mu_filter and (rep.get("matchup") or "").upper() != mu_filter:
                 continue
             rep["coached_player"]["name"] = f"{bot_name} #{mid}"
@@ -526,12 +553,13 @@ def batch_coach_directory(
     hd_sample_hz: float = 2.0,
     hd_max_fights: int = 3,
     frames_url_base: str | None = None,
+    domain: str = "auto",
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Batch-coach replays from a local directory."""
     reports: list[dict[str, Any]] = []
     for rp in sorted(replay_dir.glob("*.SC2Replay")):
         try:
-            rep = gc.coach_replay(rp, player_name=player_name)
+            rep = gc.coach_replay(rp, player_name=player_name, win_prob_domain=domain)
             attach_frames_gz_links(rep, rp, frames_url_base)
             if hd_frames:
                 maybe_attach_hd_frames(rep, rp, sample_hz=hd_sample_hz, max_fights=hd_max_fights)
@@ -554,15 +582,19 @@ def format_systemic_report(summary: dict[str, Any]) -> str:
             f"Recent Record: {rec['wins']}W-{rec['losses']}L-{rec['ties']}T ({rec['win_rate_pct']}% WR)"
         )
     lines.append(
-        f"Coached Losses: {summary['coached_losses']} | Throws (peak>=65%): {summary['throws_detected']} | "
+        f"Coached Losses: {summary['coached_losses']} | Throws: {summary['throws_detected']} | "
+        f"Out-macro'd: {summary.get('outmacroed_losses', 0)} | "
         f"Median TP Drop: {summary['median_tp_drop_pp']:+.1f} pp | Median Bank @ TP: {int(summary['median_bank_at_tp'])}"
     )
     tm = summary.get("throw_metrics") or {}
+    if summary.get("loss_categories"):
+        lines.append(f"Loss Categories        : {summary['loss_categories']}")
     if summary["throws_detected"] > 0 and tm:
         lines.append(
             f"Throw Breakdown        : {tm.get('throw_rate_of_losses_pct', 0):.1f}% of losses | "
             f"Real Throws {tm.get('real_throws', 0)} ({tm.get('real_throw_share_pct', 0):.0f}%) vs "
             f"Model Blind-Spots {tm.get('model_blindspots', 0)} | "
+            f"Out-macro'd: {tm.get('outmacroed_losses', 0)} | "
             f"Paper-Tiger Leads: {tm.get('paper_tiger_games', 0)} | "
             f"Reasons: {tm.get('throws_by_reason', {})}"
         )
@@ -665,6 +697,7 @@ def main() -> None:
     ap.add_argument("--since", type=str, default=None, help="ISO UTC lower bound for match start time (AI Arena mode)")
     ap.add_argument("--until", type=str, default=None, help="ISO UTC upper bound (exclusive) for match start time")
     ap.add_argument("--matchup", type=str, default=None, help="Filter coached losses to one matchup (e.g. PvP, PvT, PvZ)")
+    ap.add_argument("--domain", choices=["auto", "bot", "mixed"], default="auto", help="Win-probability model domain")
     ap.add_argument("--diff-json", type=str, default="", help="Compare systemic summary against a previous --out-json file")
     ap.add_argument("--out-json", type=str, default="")
     ap.add_argument("--out-html", type=str, default="")
@@ -693,6 +726,7 @@ def main() -> None:
             hd_sample_hz=args.hd_sample_hz,
             hd_max_fights=args.hd_max_fights,
             frames_url_base=frames_url_base,
+            domain="bot" if args.domain == "auto" else args.domain,
         )
     elif args.replay_dir:
         target_player = args.player_name or (args.bot_name if args.bot_name != "Bot" else None)
@@ -705,6 +739,7 @@ def main() -> None:
             hd_sample_hz=args.hd_sample_hz,
             hd_max_fights=args.hd_max_fights,
             frames_url_base=frames_url_base,
+            domain=args.domain,
         )
     else:
         raise SystemExit("Provide either --bot-id <ID> or --replay-dir <DIR>.")

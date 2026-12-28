@@ -299,3 +299,33 @@ def test_action_aware_gbdt_antisymmetry() -> None:
     )
     assert abs((p1 + p2) - 1.0) < 1e-9
     assert abs((p1 + p1_rev) - 1.0) < 1e-9
+
+
+def test_bot_model_exact_antisymmetry_and_phase_calibration() -> None:
+    bot_w = wpm.load_bot_weights()
+    bot_gb = wpm.load_bot_gbdt()
+    assert bot_w is not None and bot_gb is not None, "win_prob_bot model artifacts must exist"
+    assert bot_w.get("version") == "v5-bot"
+    assert bot_gb.get("version") == "v5-bot"
+    temps = bot_gb.get("phase_temperatures") or {}
+    assert set(temps.keys()) == {"early", "mid", "late"}
+    for phase, val in temps.items():
+        assert 0.5 <= float(val) <= 4.0, f"Unexpected {phase} temperature: {val}"
+
+    parsed = _make_synthetic_parsed()
+    for t_sec in (300, 540, 900):
+        pair = rf.extract_pair_at(parsed, min(t_sec, parsed["length"]))
+        ctx = dict(pair["context"])
+        ctx["game_time_sec"] = float(t_sec)
+        neg_diff = {k: -v for k, v in pair["diff"].items()}
+
+        p1 = wpm.predict_win_prob(pair["diff"], our_pid=1, context=ctx, domain="bot")
+        p2 = wpm.predict_win_prob(pair["diff"], our_pid=2, context=ctx, domain="bot")
+        p1_rev = wpm.predict_win_prob(neg_diff, our_pid=1, context=ctx, domain="bot")
+        assert abs((p1 + p2) - 1.0) < 1e-9, f"Swap antisymmetry violated at t={t_sec}s"
+        assert abs((p1 + p1_rev) - 1.0) < 1e-9, f"Sign antisymmetry violated at t={t_sec}s"
+
+        pb = wpm.predict_win_prob_batch([pair["diff"], pair["diff"]], [1, 2], [ctx, ctx], domain="bot")
+        assert abs(pb[0] - p1) < 1e-9
+        assert abs(pb[1] - p2) < 1e-9
+

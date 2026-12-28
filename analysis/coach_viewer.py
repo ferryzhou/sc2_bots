@@ -53,6 +53,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .tab.active { background: #1d4ed8; border-color: #60a5fa; color: #fff; font-weight: 600; }
   .badge { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; font-weight: 700; }
   .badge.throw { background: rgba(248,113,113,0.22); color: #fca5a5; border: 1px solid rgba(248,113,113,0.5); }
+  .badge.outmacro { background: rgba(251,191,36,0.20); color: #fde68a; border: 1px solid rgba(251,191,36,0.5); }
   .badge.win { background: rgba(52,211,153,0.2); color: #6ee7b7; }
   .badge.loss { background: rgba(148,163,184,0.2); color: #cbd5e1; }
   main { padding: 18px 24px 32px; max-width: 1380px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
@@ -283,7 +284,10 @@ function renderTabs() {
     btn.className = "tab" + (i === curGameIdx ? " active" : "");
     const cp = rep.coached_player;
     const res = fmtRes(cp.won);
-    const throwBadge = rep.summary.was_throw ? `<span class="badge throw">THROW</span>` : "";
+    const taBadge = rep.throw_analysis || {};
+    const throwBadge = rep.summary.was_throw
+      ? `<span class="badge throw">THROW</span>`
+      : (taBadge.throw_type === "OUTMACROED" ? `<span class="badge outmacro">OUTMACRO'D</span>` : "");
     const resBadge = `<span class="badge ${cp.won === true ? 'win' : 'loss'}">${res}</span>`;
     btn.innerHTML = `<span>${cp.name} (${rep.matchup}) · ${rep.duration_str}</span>${resBadge}${throwBadge}`;
     btn.onclick = () => {
@@ -322,11 +326,22 @@ function renderKPIs(rep) {
     actBox.innerHTML = btns;
   }
   const ta = rep.throw_analysis || {};
+  const peakLbl = sm.win_prob_domain === "bot" ? "Peak Win Prob (v5-bot)" : "Peak Win Prob (v5)";
+  const sustTxt = (typeof sm.sustained_peak_v5 === "number")
+    ? ` (sust ${(sm.sustained_peak_v5 * 100).toFixed(0)}%)`
+    : "";
   const throwHint = ta.is_throw
-    ? `${ta.throw_type === "MODEL_BLINDSPOT" ? "Blind-Spot" : "Real Throw"}: ${ta.throw_reason}`
-    : (ta.paper_tiger_lead ? `Paper-Tiger: combat P(win) ${Math.round((ta.p_fight_at_peak || 0) * 100)}%` : `at ${sm.peak_time} -> final ${(sm.final_v5 * 100).toFixed(1)}%`);
+    ? `${ta.throw_type === "MODEL_BLINDSPOT" ? "Blind-Spot" : "Real Throw"}: ${ta.throw_reason}${sustTxt}`
+    : (ta.throw_type === "OUTMACROED"
+      ? `Out-macro'd: ${ta.throw_reason}${sustTxt}`
+      : (ta.paper_tiger_lead
+        ? `Paper-Tiger: combat P(win) ${Math.round((ta.p_fight_at_peak || 0) * 100)}%${sustTxt}`
+        : `at ${sm.peak_time}${sustTxt} -> final ${(sm.final_v5 * 100).toFixed(1)}%`));
+  const peakColor = sm.was_throw
+    ? (ta.throw_type === "MODEL_BLINDSPOT" ? "var(--amber)" : "var(--red)")
+    : (ta.throw_type === "OUTMACROED" ? "var(--amber)" : "var(--accent)");
   const items = [
-    { lbl: "Peak Win Prob (v5)", val: `${(sm.peak_v5 * 100).toFixed(1)}%`, hint: throwHint, color: sm.was_throw ? (ta.throw_type === "MODEL_BLINDSPOT" ? "var(--amber)" : "var(--red)") : "var(--accent)" },
+    { lbl: peakLbl, val: `${(sm.peak_v5 * 100).toFixed(1)}%`, hint: throwHint, color: peakColor },
     { lbl: "Turning Point Swing", val: `${tp.delta_v5_pp > 0 ? '+' : ''}${tp.delta_v5_pp.toFixed(1)} pp`, hint: `${tp.window_str} (bank ${Math.round(tp.bank_at_end)})`, color: tp.delta_v5_pp <= -15 ? "var(--red)" : "var(--text)" },
     { lbl: "Comp Mismatches", val: sm.n_comp_mismatches, hint: "Layer 1 style transition alerts", color: sm.n_comp_mismatches > 0 ? "var(--amber)" : "var(--green)" },
     { lbl: "Missed High-EV Levers", val: sm.n_missed_levers, hint: "Layer 2 positive-lift windows", color: sm.n_missed_levers > 0 ? "var(--orange)" : "var(--green)" },

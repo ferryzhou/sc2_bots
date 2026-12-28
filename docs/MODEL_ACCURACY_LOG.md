@@ -1,6 +1,6 @@
 # SC2 Analysis — Model Accuracy & Iteration Log
 
-> Auto-generated from [`analysis/accuracy_history.json`](../analysis/accuracy_history.json) via `python3 analysis/render_accuracy_dashboard.py` (Updated: `2026-12-23`).
+> Auto-generated from [`analysis/accuracy_history.json`](../analysis/accuracy_history.json) via `python3 analysis/render_accuracy_dashboard.py` (Updated: `2026-12-28`).
 
 ## Current Best Metrics
 
@@ -24,6 +24,7 @@
 | `#305` | 2026-12-16 | FoW Value | **FoW v3 Timing Spikes** | `0.8880` AA AUC (zero-scout) | 0.0082 ECE · <1 ms | Added power-spike timing & upgrade-completion momentum features (+1.7 pp). |
 | `#294` | 2026-12-15 | FoW Value | **FoW v2 Ensemble** | `0.8710` AA AUC (zero-scout) | Custom-mod filter | Upgraded GBDT ensemble features & filtered custom-mod replays (+2.9 pp). |
 | `#289` | 2026-12-14 | FoW Value | **FoW v1 Baseline** | `0.8420` AA AUC (zero-scout) | First FoW-legal model | Built strictly Fog-of-War-legal value estimator (own state + elapsed time only). |
+| `next` | 2026-12-28 | v5 Value | **v5-bot Calibrated + Coach Fix** | `0.8796` AA 5-fold OOF AUC (all 3-18m) | ECE 0.0325->0.0256 · early 0.0419->0.0365 · mid AUC 0.8996 | Trained dedicated bot-only AI Arena v5-bot (800 replays, 8,716 balanced trajectory snapshots, phase temperatures early=0.8764 mid=0.8226 late=0.9382, pre75 AUC 0.9967). Added sustained-peak throw gating, behind-in-eco blindspot, MACRO_DEFICIT takeaway, and OUTMACROED classification fix. |
 | `#321` | 2026-12-17 | v5 Value | **v5 + Cloak/StaticDef** | `0.9041` AA AUC (97 feats) | 0.0 ULP swap · 20/20 fault recall | Added cloak_uncontested & static_def_val to eliminate stealth/cannon-rush blind-spots. |
 | `#306` | 2026-12-16 | v5 Value | **v5 Comp Counters** | `0.9041` AA AUC (Human 0.860) | 1,403 replays · 95 features | Added air/splash/anti-armored/anti-light hard-counter features & retrained on 1,403 online replays. |
 | `#281` | 2026-12-14 | v5 Value | **v5 + Actions GBDT** | `0.8760` Human pre-75% AUC | pytest invariants · 0.0 ULP | Added --with-actions Human Pro GBDT & automated invariant test suite. |
