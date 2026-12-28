@@ -251,6 +251,81 @@ def test_load_combat_frames_and_hd_viewer(tmp_path: Path) -> None:
     assert "HD ENGINE + TERRAIN" in txt and "combat_frames" in txt and "_terrainCanvas" in txt
 
 
+def test_load_combat_frames_gzip_and_metadata(tmp_path: Path) -> None:
+    """Verify .frames.json.gz round-trip loading, legacy 22.4 lps rescaling, and rich metadata tolerance."""
+    import base64
+    import gzip
+    import json
+    from analysis.coach_viewer import render_interactive_html
+    from analysis.game_coach import load_combat_frames
+
+    payload_16 = {
+        "version": "combat_frames_v1",
+        "replay": "sample.SC2Replay",
+        "loops_per_sec": 16.0,
+        "sample_hz": 2.0,
+        "bounds": [0.0, 160.0, 0.0, 160.0],
+        "meta": {
+            "map_name": "Magannatha AIE",
+            "players": [
+                {"player_id": 1, "name": "BotA", "race": "Protoss", "result": "Win", "team": 0, "color": "#b4141e", "is_human": False},
+                {"player_id": 2, "name": "ArchonBot", "race": "Protoss", "result": "Loss", "team": 1, "color": "#0042ff", "is_human": False},
+            ],
+            "game_loops": 15651,
+            "duration_seconds": 978.19,
+        },
+        "stats": {"1": [{"t": 20.0, "supply_used": 14, "supply_made": 15, "army_value": 0, "workers": 13, "income_min": 780, "income_gas": 0, "unspent_min": 90, "unspent_gas": 0}]},
+        "buildings": [[1, "Nexus", 40.0, 40.0, 0.0, -1, 0.0]],
+        "features": [["m", 33.0, 40.0], ["g", 36.0, 46.0]],
+        "terrain": {"x0": 10, "y0": 10, "w": 2, "h": 2, "grid": base64.b64encode(bytes([16, 20, 48, 56])).decode("ascii")},
+        "frames": [[300.0, [[1, 0, 70.0, 70.0, 60, 80, 30, 80, "Stalker", 5], [2, 0, 75.0, 71.0, 100, 100, 50, 50, "Zealot", 0]]]],
+    }
+    gz_16 = tmp_path / "sample.frames.json.gz"
+    with gzip.open(gz_16, "wt", encoding="utf-8") as fh:
+        json.dump(payload_16, fh)
+    cf_16 = load_combat_frames(gz_16, target_pid=2)
+    assert cf_16 is not None
+    assert cf_16["loops_per_sec"] == 16.0
+    assert cf_16["frames"][0][0] == 300.0
+    assert cf_16["frames"][0][1][0][0] == 0
+    assert cf_16["frames"][0][1][1][0] == 1
+    assert cf_16["frames"][0][1][0][9] == 5
+
+    # Legacy gzipped file omitting loops_per_sec -> auto-rescaled by 22.4 / 16.0 = 1.4x
+    payload_legacy = {k: v for k, v in payload_16.items() if k != "loops_per_sec"}
+    payload_legacy["frames"] = [[100.0, [[1, 0, 70.0, 70.0, 80, 80, 80, 80, "Stalker"]]]]
+    gz_legacy = tmp_path / "legacy.frames.json.gz"
+    with gzip.open(gz_legacy, "wt", encoding="utf-8") as fh:
+        json.dump(payload_legacy, fh)
+    cf_legacy = load_combat_frames(gz_legacy, target_pid=1)
+    assert cf_legacy is not None
+    assert abs(cf_legacy["frames"][0][0] - 140.0) < 1e-6
+    assert cf_legacy["frames"][0][1][0][0] == 1
+
+    fake_rep = {
+        "replay": "gz_test.SC2Replay",
+        "duration_sec": 600,
+        "duration_str": "10:00",
+        "coached_player": {"pid": 2, "name": "ArchonBot", "race": "P", "won": False},
+        "opponent": {"pid": 1, "name": "BotA", "race": "P"},
+        "matchup": "PvP",
+        "summary": {"peak_v5": 0.5, "peak_time": "5:00", "final_v5": 0.2, "was_throw": False, "n_comp_mismatches": 0, "n_missed_levers": 0, "n_unforced_errors": 0, "n_stale_intel_windows": 0},
+        "turning_point": {"t_start": 280, "t_end": 320, "window_str": "4:40 -> 5:20", "delta_v5_pp": -25.0, "bank_at_end": 100},
+        "top_takeaways": [],
+        "engagements": [],
+        "combat_insights": [],
+        "comp_mismatches": [],
+        "missed_lever_summary": {},
+        "missed_levers": [],
+        "unforced_errors": [],
+        "timeline": [],
+        "minimap": {"bounds": [0, 160, 0, 160], "mains": [[20, 20], [140, 140]], "structs": [], "deaths": [], "pos_snaps": []},
+        "combat_frames": cf_16,
+    }
+    out_html = render_interactive_html([fake_rep], tmp_path / "gz_coach.html")
+    assert "HD ENGINE + TERRAIN" in out_html.read_text(encoding="utf-8")
+
+
 def test_hd_combat_metrics_antisymmetry_and_diagnostics() -> None:
     """Verify exact player-swap antisymmetry (<1e-9) of HD pre-fight features and micro root-cause tags."""
     import base64

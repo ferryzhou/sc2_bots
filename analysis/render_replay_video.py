@@ -576,6 +576,125 @@ class CombatFrameExporter(BotAI):
         print(f"Exported {len(self.frames)} HD combat frames ({self.sample_hz} Hz) -> {out_p}")
 
 
+def _feature_kind_code(uname: str) -> str | None:
+    low = uname.lower()
+    if "richmineral" in low or "labmineral" in low:
+        return "rm"
+    if "mineralfield" in low or "mineral" in low:
+        return "m"
+    if "vespenegeyser" in low or "platformgeyser" in low or "geyser" in low:
+        return "g"
+    if "xelnaga" in low:
+        return "t"
+    if low.startswith(("destructible", "collapsible", "unbuildable")):
+        return "r"
+    return None
+
+
+def _extract_replay_meta_and_stats(
+    replay_path: str, lps: float
+) -> tuple[dict[str, object], dict[str, list[dict[str, object]]]]:
+    """Extract replay metadata and PlayerStatsEvent series via sc2reader (with AI Arena shim)."""
+    meta: dict[str, object] = {}
+    stats: dict[str, list[dict[str, object]]] = {}
+    try:
+        analysis_dir = str(Path(__file__).resolve().parent)
+        if analysis_dir not in sys.path:
+            sys.path.insert(0, analysis_dir)
+        import principle_analyzer  # noqa: F401  (installs sc2reader arena shim)
+        import sc2reader
+
+        r = sc2reader.load_replay(str(replay_path), load_level=3)
+        frames_cnt = int(getattr(r, "frames", 0) or 0)
+        played_dt = getattr(r, "date", None)
+        meta = {
+            "map_name": str(getattr(r, "map_name", "") or ""),
+            "played_at_utc": played_dt.isoformat() if played_dt is not None else None,
+            "game_version": str(getattr(r, "release_string", "") or ""),
+            "base_build": int(getattr(r, "base_build", 0) or 0),
+            "game_speed": "Faster",
+            "game_loops": frames_cnt,
+            "duration_seconds": round(frames_cnt / lps, 2) if frames_cnt > 0 else 0.0,
+        }
+        default_colors = {1: "#3b82f6", 2: "#ef4444"}
+        res_map = {1: "Win", 2: "Loss"}
+        players_out: list[dict[str, object]] = []
+        r_players = list(getattr(r, "players", []) or [])
+        if r_players:
+            for idx, p in enumerate(r_players[:2], start=1):
+                col = getattr(p, "color", None)
+                if isinstance(col, dict):
+                    hex_c = f"#{int(col.get('r', 0)) & 255:02x}{int(col.get('g', 0)) & 255:02x}{int(col.get('b', 0)) & 255:02x}"
+                elif col is not None and hasattr(col, "r"):
+                    hex_c = f"#{int(col.r) & 255:02x}{int(col.g) & 255:02x}{int(col.b) & 255:02x}"
+                else:
+                    hex_c = default_colors.get(idx, "#3b82f6")
+                res_raw = getattr(p, "result", None)
+                res_lbl = res_raw if res_raw in ("Win", "Loss") else res_map.get(res_raw, "Unknown")
+                players_out.append(
+                    {
+                        "player_id": int(getattr(p, "pid", idx) or idx),
+                        "name": str(getattr(p, "name", f"Player {idx}") or f"Player {idx}"),
+                        "race": str(getattr(p, "play_race", None) or getattr(p, "pick_race", "Unknown") or "Unknown"),
+                        "result": res_lbl,
+                        "team": int(getattr(p, "team_id", idx - 1) if getattr(p, "team_id", None) is not None else idx - 1),
+                        "color": hex_c,
+                        "is_human": bool(getattr(p, "is_human", False)),
+                    }
+                )
+        else:
+            raw_players = (getattr(r, "raw_data", {}) or {}).get("replay.details", {}).get("players", []) or []
+            for idx, rp in enumerate(raw_players[:2], start=1):
+                col = rp.get("color") or {}
+                hex_c = (
+                    f"#{int(col.get('r', 0)) & 255:02x}{int(col.get('g', 0)) & 255:02x}{int(col.get('b', 0)) & 255:02x}"
+                    if isinstance(col, dict) and "r" in col
+                    else default_colors.get(idx, "#3b82f6")
+                )
+                players_out.append(
+                    {
+                        "player_id": idx,
+                        "name": str(rp.get("name") or f"Player {idx}"),
+                        "race": str(rp.get("race") or "Unknown"),
+                        "result": res_map.get(rp.get("result"), "Unknown"),
+                        "team": int(rp.get("team", idx - 1)),
+                        "color": hex_c,
+                        "is_human": bool(rp.get("control") == 1),
+                    }
+                )
+        if players_out:
+            meta["players"] = players_out
+
+        for ev in getattr(r, "tracker_events", []) or []:
+            if type(ev).__name__ != "PlayerStatsEvent":
+                continue
+            pid = int(getattr(ev, "pid", 0) or 0)
+            if pid not in (1, 2):
+                continue
+            key = str(pid)
+            stats.setdefault(key, []).append(
+                {
+                    "t": round(float(getattr(ev, "frame", 0) or 0) / lps, 1),
+                    "supply_used": round(float(getattr(ev, "food_used", 0.0) or 0.0), 1),
+                    "supply_made": round(float(getattr(ev, "food_made", 0.0) or 0.0), 1),
+                    "army_value": int(
+                        round(
+                            float(getattr(ev, "minerals_used_active_forces", 0.0) or 0.0)
+                            + float(getattr(ev, "vespene_used_active_forces", 0.0) or 0.0)
+                        )
+                    ),
+                    "workers": int(round(float(getattr(ev, "workers_active_count", 0.0) or 0.0))),
+                    "income_min": int(round(float(getattr(ev, "minerals_collection_rate", 0.0) or 0.0))),
+                    "income_gas": int(round(float(getattr(ev, "vespene_collection_rate", 0.0) or 0.0))),
+                    "unspent_min": int(round(float(getattr(ev, "minerals_current", 0.0) or 0.0))),
+                    "unspent_gas": int(round(float(getattr(ev, "vespene_current", 0.0) or 0.0))),
+                }
+            )
+    except Exception:
+        pass
+    return meta, stats
+
+
 async def export_combat_frames_direct(
     replay_path: str,
     out_json: str,
@@ -591,7 +710,9 @@ async def export_combat_frames_direct(
     Uses `loops_per_sec=16.0` by default to match `sc2reader` (`e.second = game_loop / 16.0`),
     keeping `--windows` and exported timestamps 1:1 aligned with `replay_features.py` and
     `game_coach.py` (eliminating the 1.4x Faster-speed clock offset).
+    Writes gzip-compressed JSON automatically when `out_json` ends with `.gz`.
     """
+    import gzip
     import json
     from sc2.sc2process import SC2Process
 
@@ -608,7 +729,56 @@ async def export_combat_frames_direct(
     sorted_wins = sorted(windows) if windows else None
     max_win_hi = max(hi for _, hi in sorted_wins) if sorted_wins else None
 
+    replay_bytes = Path(replay_path).read_bytes()
+    meta, stats = _extract_replay_meta_and_stats(replay_path, lps)
+
+    features: list[list[object]] = []
+    blds_by_tag: dict[int, list[object]] = {}
+    last_t = 0.0
+
     async with SC2Process() as server:
+        # Query RequestReplayInfo as a fallback/supplement for standalone web playback metadata.
+        try:
+            ri_res = await server._execute(
+                replay_info=sc_pb.RequestReplayInfo(replay_data=replay_bytes, download_data=False)
+            )
+            if ri_res.status in (1, 2, 3, 4) and ri_res.HasField("replay_info"):
+                ri = ri_res.replay_info
+                if not meta.get("map_name") and ri.map_name:
+                    meta["map_name"] = str(ri.map_name)
+                if not meta.get("game_loops") and ri.game_duration_loops:
+                    meta["game_loops"] = int(ri.game_duration_loops)
+                    meta["duration_seconds"] = round(float(ri.game_duration_loops) / lps, 2)
+                if not meta.get("game_version") and ri.game_version:
+                    meta["game_version"] = str(ri.game_version)
+                if not meta.get("base_build") and ri.base_build:
+                    meta["base_build"] = int(ri.base_build)
+                meta.setdefault("game_speed", "Faster")
+                if not meta.get("players") and ri.player_info:
+                    race_map = {1: "Terran", 2: "Zerg", 3: "Protoss", 4: "Random"}
+                    res_map = {1: "Win", 2: "Loss"}
+                    default_colors = {1: "#3b82f6", 2: "#ef4444"}
+                    pl: list[dict[str, object]] = []
+                    for idx, pi in enumerate(ri.player_info[:2], start=1):
+                        pinfo = pi.player_info
+                        pr = pi.player_result
+                        pid = int(pinfo.player_id or idx)
+                        pl.append(
+                            {
+                                "player_id": pid,
+                                "name": str(getattr(pinfo, "player_name", "") or f"Player {pid}"),
+                                "race": race_map.get(int(pinfo.race_actual or pinfo.race_requested or 0), "Unknown"),
+                                "result": res_map.get(int(pr.result or 0), "Unknown"),
+                                "team": idx - 1,
+                                "color": default_colors.get(pid, "#3b82f6"),
+                                "is_human": False,
+                            }
+                        )
+                    if pl:
+                        meta["players"] = pl
+        except Exception:
+            pass
+
         ifopts = sc_pb.InterfaceOptions(
             raw=True,
             score=False,
@@ -619,7 +789,7 @@ async def export_combat_frames_direct(
             raw_crop_to_playable_area=False,
         )
         req = sc_pb.RequestStartReplay(
-            replay_data=Path(replay_path).read_bytes(),
+            replay_data=replay_bytes,
             observed_player_id=int(observed_id),
             realtime=False,
             options=ifopts,
@@ -683,6 +853,7 @@ async def export_combat_frames_direct(
             if struct_attr in list(ut.attributes):
                 structure_ids.add(int(ut.unit_id))
 
+        features_captured = False
         frames: list[list[object]] = []
         while True:
             obs_res = await server._execute(observation=sc_pb.RequestObservation())
@@ -690,8 +861,45 @@ async def export_combat_frames_direct(
                 break
             obs = obs_res.observation.observation
             t = round(obs.game_loop / lps, 2)
+            last_t = max(last_t, t)
             if max_win_hi is not None and t > max_win_hi + 2.0:
                 break
+
+            if not features_captured:
+                for u in obs.raw_data.units:
+                    if u.owner in (1, 2):
+                        continue
+                    uname = type_names.get(int(u.unit_type), "")
+                    fc = _feature_kind_code(uname)
+                    if fc is not None:
+                        features.append([fc, round(float(u.pos.x), 1), round(float(u.pos.y), 1)])
+                features_captured = True
+
+            # Track player building lifecycles on every visited tick (even outside --windows)
+            for u in obs.raw_data.units:
+                if u.owner not in (1, 2):
+                    continue
+                uid = int(u.unit_type)
+                if uid not in structure_ids:
+                    continue
+                tag = int(u.tag)
+                bp = float(getattr(u, "build_progress", 1.0))
+                rec = blds_by_tag.get(tag)
+                if rec is None:
+                    t_done = t if bp >= 0.999 else -1.0
+                    blds_by_tag[tag] = [
+                        int(u.owner),
+                        type_names.get(uid, str(uid)),
+                        round(float(u.pos.x), 1),
+                        round(float(u.pos.y), 1),
+                        t,
+                        t,
+                        t_done,
+                    ]
+                else:
+                    rec[5] = t
+                    if float(rec[6]) < 0 and bp >= 0.999:
+                        rec[6] = t
 
             in_win = (not sorted_wins) or any(lo <= t <= hi for lo, hi in sorted_wins)
             if in_win:
@@ -731,6 +939,12 @@ async def export_combat_frames_direct(
             if step_res.status != 4:
                 break
 
+    survive_cutoff = last_t - max(2.0, 2.0 / sample_hz)
+    buildings: list[list[object]] = [
+        [rec[0], rec[1], rec[2], rec[3], rec[4], (-1 if float(rec[5]) >= survive_cutoff else rec[5]), rec[6]]
+        for rec in blds_by_tag.values()
+    ]
+
     payload: dict[str, object] = {
         "version": "combat_frames_v1",
         "replay": Path(replay_path).name,
@@ -741,10 +955,25 @@ async def export_combat_frames_direct(
     }
     if terrain_payload is not None:
         payload["terrain"] = terrain_payload
+    if meta:
+        payload["meta"] = meta
+    if stats:
+        payload["stats"] = stats
+    if buildings:
+        payload["buildings"] = buildings
+    if features:
+        payload["features"] = features
+
     out_p = Path(out_json)
     out_p.parent.mkdir(parents=True, exist_ok=True)
-    out_p.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-    print(f"Exported {len(frames)} HD combat frames ({sample_hz} Hz, {lps} lps) -> {out_p}")
+    serialized = json.dumps(payload, separators=(",", ":"))
+    if out_p.suffix == ".gz":
+        with gzip.open(out_p, "wt", encoding="utf-8", compresslevel=6) as gz:
+            gz.write(serialized)
+    else:
+        out_p.write_text(serialized, encoding="utf-8")
+    size_kb = out_p.stat().st_size / 1024.0
+    print(f"Exported {len(frames)} HD combat frames ({sample_hz} Hz, {lps} lps, {size_kb:.1f} KB) -> {out_p}")
     return len(frames)
 
 
@@ -768,7 +997,8 @@ def main() -> None:
     parser.add_argument("--speed", type=float, default=8.0, help="Game speed multiplier (default: 8.0)")
     parser.add_argument("--size", type=int, default=960, help="Map render size in pixels (default: 960)")
     parser.add_argument("--fog", action="store_true", help="Show Player 1 fog of war instead of full observer vision")
-    parser.add_argument("--export-combat-frames", type=str, default="", help="Export per-frame unit positions & HP/shields JSON for coach_viewer.py instead of MP4")
+    parser.add_argument("--export-combat-frames", type=str, default="", help="Export per-frame unit positions & HP/shields JSON (auto-gzips if suffix is .gz)")
+    parser.add_argument("--gzip", action="store_true", help="Compress exported combat frames with gzip (.json.gz)")
     parser.add_argument("--sample-hz", type=float, default=2.0, help="Sampling rate (Hz) for --export-combat-frames (default: 2.0)")
     parser.add_argument("--windows", type=str, default="", help="Optional comma-separated time windows in sec, e.g. '440-495,715-770'")
     parser.add_argument("--loops-per-sec", type=float, default=16.0, help="Loops per second for timestamps/--windows (default: 16.0 to match sc2reader; use 22.4 for Faster real-time)")
@@ -782,10 +1012,13 @@ def main() -> None:
     if args.export_combat_frames:
         import asyncio
 
+        out_path = str(Path(args.export_combat_frames).resolve())
+        if args.gzip and not out_path.endswith(".gz"):
+            out_path += ".gz"
         asyncio.run(
             export_combat_frames_direct(
                 replay_path=replay_path,
-                out_json=str(Path(args.export_combat_frames).resolve()),
+                out_json=out_path,
                 sample_hz=args.sample_hz,
                 windows=_parse_windows(args.windows),
                 disable_fog=(not args.fog),

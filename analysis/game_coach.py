@@ -17,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import math
 import sys
@@ -789,7 +790,9 @@ def load_combat_frames(frames_json: str | Path, target_pid: int) -> dict[str, An
     p = Path(frames_json)
     if not p.exists():
         return None
-    raw = json.loads(p.read_text(encoding="utf-8"))
+    raw_bytes = p.read_bytes()
+    text = (gzip.decompress(raw_bytes) if raw_bytes[:2] == b"\x1f\x8b" else raw_bytes).decode("utf-8")
+    raw = json.loads(text)
     lps = float(raw.get("loops_per_sec") or 22.4)
     time_scale = lps / 16.0
     norm_frames: list[list[Any]] = []
