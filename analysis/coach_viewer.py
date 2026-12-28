@@ -306,7 +306,13 @@ function renderKPIs(rep) {
   const actBox = document.getElementById("headerActions");
   if (actBox) {
     const playerUrl = rep.replay_player_url || "https://ferryzhou.github.io/web-apps/sc2-replay-player/";
-    let btns = `<a class="hdr-btn primary" href="${playerUrl}" target="_blank" rel="noopener">2D Mini Replay Player ↗</a>`;
+    const gzPlayerUrl = rep.replay_player_gz_url || (rep.frames_gz_url ? `${playerUrl}?gz=${encodeURIComponent(rep.frames_gz_url)}` : null);
+    let btns = gzPlayerUrl
+      ? `<a class="hdr-btn primary" href="${gzPlayerUrl}" target="_blank" rel="noopener">⚡ Watch HD Replay ↗</a>`
+      : `<a class="hdr-btn primary" href="${playerUrl}" target="_blank" rel="noopener">2D Mini Replay Player ↗</a>`;
+    if (rep.frames_gz_url) {
+      btns += `<a class="hdr-btn" href="${rep.frames_gz_url}" target="_blank" rel="noopener">Download .gz ⬇</a>`;
+    }
     if (rep.match_url) {
       btns += `<a class="hdr-btn" href="${rep.match_url}" target="_blank" rel="noopener">AI Arena Match #${rep.match_id || ''} ↗</a>`;
     }

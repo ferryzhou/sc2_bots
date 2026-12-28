@@ -14,6 +14,10 @@ on:
         description: 'Max losses to run Game Coach on'
         required: false
         default: '12'
+      frames_url_base:
+        description: 'Optional public base URL hosting aa_<match_id>.frames.json.gz files'
+        required: false
+        default: ''
 
 jobs:
   monitor:
@@ -86,9 +90,13 @@ jobs:
           MAX_LOSSES="${{ github.event.inputs.max_losses || '12' }}"
           SINCE="${{ steps.timeline.outputs.since }}"
           LIMIT="${{ github.event.inputs.limit || '60' }}"
+          FRAMES_BASE="${{ github.event.inputs.frames_url_base || '' }}"
           EXTRA_ARGS=""
           if [ -n "$SINCE" ]; then
-            EXTRA_ARGS="--since $SINCE"
+            EXTRA_ARGS="$EXTRA_ARGS --since $SINCE"
+          fi
+          if [ -n "$FRAMES_BASE" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --frames-url-base $FRAMES_BASE"
           fi
           python analysis/batch_coach.py \
             --bot-id "$BOT_ID" \
@@ -113,6 +121,30 @@ jobs:
             echo '```text'
             cat /tmp/ladder_timeline.txt 2>/dev/null || echo "Timeline unavailable"
             echo '```'
+            echo ""
+            echo "### Per-Game Coached Losses"
+            python - <<'PY'
+            import json
+            from pathlib import Path
+            p = Path("/tmp/archon_coach_latest.json")
+            if not p.is_file():
+                print("No coached loss JSON found.")
+            else:
+                games = json.loads(p.read_text()).get("games") or []
+                if not games:
+                    print("No coached losses in this window.")
+                else:
+                    print("| Match | Matchup | Peak v5 | TP Drop | Throw | Mini Replay App | .gz |")
+                    print("|---|---|---|---|---|---|---|")
+                    for g in games:
+                        mid = g.get("match_id")
+                        m_cell = f"[#{mid}]({g['match_url']})" if (mid and g.get("match_url")) else (g.get("replay") or "-")
+                        th = f"🚨 {g.get('throw_reason') or 'THROW'}" if g.get("was_throw") else "-"
+                        app_url = g.get("replay_player_gz_url") or g.get("replay_player_url") or "https://ferryzhou.github.io/web-apps/sc2-replay-player/"
+                        app_lbl = "⚡ Watch HD ↗" if g.get("replay_player_gz_url") else "Open Player ↗"
+                        gz_cell = f"[⬇ .gz]({g['frames_gz_url']})" if g.get("frames_gz_url") else "—"
+                        print(f"| {m_cell} | {g.get('matchup','-')} | {g.get('peak_v5',0):.1f}% | {g.get('tp_drop_pp',0):+.1f} pp | {th} | [{app_lbl}]({app_url}) | {gz_cell} |")
+            PY
             echo ""
             echo "### Game Coach Systemic Leak Summary"
             echo '```text'
