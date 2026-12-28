@@ -1156,12 +1156,15 @@ def coach_replay(
     if len(parts) >= 2 and parts[0] == "aa" and parts[1].isdigit():
         match_id = int(parts[1])
 
+    player_base_url = "https://ferryzhou.github.io/web-apps/sc2-replay-player/"
     report = {
         "replay": rp.name,
         "match_id": match_id,
         "match_url": f"https://aiarena.net/matches/{match_id}/" if match_id else None,
         "replay_url": None,
-        "replay_player_url": "https://ferryzhou.github.io/web-apps/sc2-replay-player/",
+        "replay_player_url": player_base_url,
+        "frames_gz_url": None,
+        "replay_player_gz_url": None,
         "duration_sec": dur,
         "duration_str": _fmt_time(dur),
         "coached_player": {

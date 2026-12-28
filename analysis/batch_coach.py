@@ -211,6 +211,25 @@ def aggregate_systemic_leaks(
             }
             for r in throws
         ],
+        "games": [
+            {
+                "match_id": r.get("match_id"),
+                "replay": r["replay"],
+                "matchup": r["matchup"],
+                "duration": r["duration_str"],
+                "peak_v5": round(r["summary"]["peak_v5"] * 100.0, 1),
+                "turning_point": r["turning_point"]["window_str"],
+                "tp_drop_pp": r["turning_point"]["delta_v5_pp"],
+                "was_throw": bool(r["summary"]["was_throw"]),
+                "throw_reason": (r.get("throw_analysis") or {}).get("throw_reason") if r["summary"]["was_throw"] else "",
+                "match_url": r.get("match_url"),
+                "replay_url": r.get("replay_url"),
+                "frames_gz_url": r.get("frames_gz_url"),
+                "replay_player_url": r.get("replay_player_url") or "https://ferryzhou.github.io/web-apps/sc2-replay-player/",
+                "replay_player_gz_url": r.get("replay_player_gz_url"),
+            }
+            for r in ordered
+        ],
     }
 
 
@@ -385,6 +404,38 @@ def _fetch_filtered_participations(
     return matched
 
 
+def build_replay_player_gz_url(
+    player_url: str,
+    gz_url: str,
+    *,
+    seek_sec: float | None = None,
+) -> str:
+    """Build a sc2-replay-player deep link that auto-loads `gz_url` and optionally seeks to `seek_sec`."""
+    from urllib.parse import urlencode
+
+    params: dict[str, str] = {"gz": gz_url}
+    if seek_sec is not None and seek_sec >= 0:
+        params["t"] = f"{seek_sec:g}"
+    sep = "&" if "?" in player_url else "?"
+    return f"{player_url}{sep}{urlencode(params)}"
+
+
+def attach_frames_gz_links(
+    rep: dict[str, Any],
+    replay_path: Path,
+    frames_url_base: str | None,
+) -> None:
+    """Populate `frames_gz_url` and `replay_player_gz_url` when `frames_url_base` is supplied."""
+    if not frames_url_base:
+        return
+    gz_url = f"{frames_url_base.rstrip('/')}/{replay_path.stem}.frames.json.gz"
+    player_url = rep.get("replay_player_url") or "https://ferryzhou.github.io/web-apps/sc2-replay-player/"
+    tp_start = (rep.get("turning_point") or {}).get("t_start")
+    seek = float(tp_start) if tp_start is not None else None
+    rep["frames_gz_url"] = gz_url
+    rep["replay_player_gz_url"] = build_replay_player_gz_url(player_url, gz_url, seek_sec=seek)
+
+
 def batch_coach_aiarena(
     bot_id: int,
     bot_name: str,
@@ -398,6 +449,7 @@ def batch_coach_aiarena(
     hd_frames: bool = False,
     hd_sample_hz: float = 2.0,
     hd_max_fights: int = 3,
+    frames_url_base: str | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Download recent AI Arena ranked losses for `bot_id` and batch-coach them."""
     token = _get_aiarena_token()
@@ -444,6 +496,7 @@ def batch_coach_aiarena(
             rep["match_id"] = int(mid)
             rep["match_url"] = f"https://aiarena.net/matches/{mid}/"
             rep["replay_url"] = replay_file_url
+            attach_frames_gz_links(rep, rp_path, frames_url_base)
             if hd_frames:
                 maybe_attach_hd_frames(rep, rp_path, sample_hz=hd_sample_hz, max_fights=hd_max_fights)
             reports.append(rep)
@@ -472,12 +525,14 @@ def batch_coach_directory(
     hd_frames: bool = False,
     hd_sample_hz: float = 2.0,
     hd_max_fights: int = 3,
+    frames_url_base: str | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Batch-coach replays from a local directory."""
     reports: list[dict[str, Any]] = []
     for rp in sorted(replay_dir.glob("*.SC2Replay")):
         try:
             rep = gc.coach_replay(rp, player_name=player_name)
+            attach_frames_gz_links(rep, rp, frames_url_base)
             if hd_frames:
                 maybe_attach_hd_frames(rep, rp, sample_hz=hd_sample_hz, max_fights=hd_max_fights)
             reports.append(rep)
@@ -616,8 +671,15 @@ def main() -> None:
     ap.add_argument("--hd-frames", action="store_true", help="Auto-export SC2-engine per-frame HD combat + terrain data for key fights (requires headless SC2 4.10)")
     ap.add_argument("--hd-sample-hz", type=float, default=2.0, help="Sampling rate (Hz) for --hd-frames (default: 2.0)")
     ap.add_argument("--hd-max-fights", type=int, default=3, help="Max top fights per replay to export with --hd-frames (default: 3)")
+    ap.add_argument(
+        "--frames-url-base",
+        type=str,
+        default="",
+        help="Optional public base URL hosting <stem>.frames.json.gz files (adds sc2-replay-player ?gz= deep links)",
+    )
     args = ap.parse_args()
 
+    frames_url_base = args.frames_url_base.strip() or None
     if args.bot_id is not None:
         summary, reports = batch_coach_aiarena(
             args.bot_id,
@@ -630,6 +692,7 @@ def main() -> None:
             hd_frames=args.hd_frames,
             hd_sample_hz=args.hd_sample_hz,
             hd_max_fights=args.hd_max_fights,
+            frames_url_base=frames_url_base,
         )
     elif args.replay_dir:
         target_player = args.player_name or (args.bot_name if args.bot_name != "Bot" else None)
@@ -641,6 +704,7 @@ def main() -> None:
             hd_frames=args.hd_frames,
             hd_sample_hz=args.hd_sample_hz,
             hd_max_fights=args.hd_max_fights,
+            frames_url_base=frames_url_base,
         )
     else:
         raise SystemExit("Provide either --bot-id <ID> or --replay-dir <DIR>.")

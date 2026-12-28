@@ -121,6 +121,7 @@ def test_extract_engagements_and_batch_aggregation() -> None:
         "top_takeaways": [{"headline": "Worst fight at 7:00-7:08 (HOME)."}],
     }
     agg = aggregate_systemic_leaks("TestBot", [fake_rep])
+    assert agg["games"][0]["replay"] == "test.SC2Replay"
     assert agg["throws_detected"] == 1
     assert agg["throw_metrics"]["real_throws"] == 1
     assert agg["throw_metrics"]["throws_by_reason"]["REAL_THROW_WORKER_RAID"] == 1
@@ -482,6 +483,67 @@ def test_accuracy_dashboard_renders(tmp_path: Path) -> None:
     out_html = render_dashboard_html(hist, tmp_path / "dashboard.html")
     htxt = out_html.read_text(encoding="utf-8")
     assert "Model Accuracy" in htxt and "trendChart" in htxt
+
+
+def test_replay_player_gz_deeplinks(tmp_path: Path) -> None:
+    from urllib.parse import parse_qs, urlparse
+    from analysis.batch_coach import (
+        aggregate_systemic_leaks,
+        attach_frames_gz_links,
+        build_replay_player_gz_url,
+    )
+    from analysis.coach_viewer import render_interactive_html
+
+    base_player = "https://ferryzhou.github.io/web-apps/sc2-replay-player/"
+    gz = "https://ferryzhou.github.io/web-apps/sc2-replay-player/replays/aa_12345.frames.json.gz"
+    deep = build_replay_player_gz_url(base_player, gz, seek_sec=420.4)
+    qs = parse_qs(urlparse(deep).query)
+    assert qs["gz"] == [gz]
+    assert qs["t"] == ["420.4"]
+
+    rep = {
+        "replay": "aa_12345.SC2Replay",
+        "match_id": 12345,
+        "match_url": "https://aiarena.net/matches/12345/",
+        "replay_url": None,
+        "replay_player_url": base_player,
+        "matchup": "PvP",
+        "duration_str": "10:00",
+        "coached_player": {"pid": 1, "name": "ArchonBot", "race": "P", "won": False},
+        "opponent": {"pid": 2, "name": "Opp", "race": "P"},
+        "summary": {
+            "peak_v5": 0.72, "peak_time": "6:00", "final_v5": 0.05, "was_throw": True,
+            "n_comp_mismatches": 0, "n_missed_levers": 0, "n_unforced_errors": 0, "n_stale_intel_windows": 0,
+        },
+        "turning_point": {"t_start": 420.0, "t_end": 540.0, "window_str": "7:00 -> 9:00", "delta_v5_pp": -50.0, "bank_at_end": 300.0},
+        "throw_analysis": {"is_throw": True, "throw_type": "REAL_THROW", "throw_reason": "REAL_THROW_BAD_ENGAGEMENT"},
+        "timeline": [{
+            "t": 360.0, "v5": 0.72, "fow_v5": 0.65, "p_combat": 0.6,
+            "income": 1200, "opp_income": 1100, "bases": 3, "opp_bases": 3,
+            "workers": 55, "opp_workers": 52, "army": 2000, "opp_army": 1800,
+            "bank": 200, "opp_bank": 200, "tech_val": 400, "opp_tech_val": 400,
+            "sq": 120, "supply_block_frac": 0.02,
+        }],
+        "missed_lever_summary": {},
+        "missed_levers": [],
+        "comp_mismatches": [],
+        "unforced_errors": [],
+        "engagements": [],
+        "top_takeaways": [],
+    }
+    attach_frames_gz_links(rep, Path("/tmp/aa_12345.SC2Replay"), "https://ferryzhou.github.io/web-apps/sc2-replay-player/replays/")
+    assert rep["frames_gz_url"] == gz
+    assert rep["replay_player_gz_url"] == build_replay_player_gz_url(base_player, gz, seek_sec=420.0)
+
+    summary = aggregate_systemic_leaks("ArchonBot", [rep])
+    assert summary["games"][0]["frames_gz_url"] == gz
+    assert summary["games"][0]["replay_player_gz_url"] == rep["replay_player_gz_url"]
+
+    out_html = tmp_path / "coach_gz.html"
+    render_interactive_html([rep], out_html)
+    html_txt = out_html.read_text(encoding="utf-8")
+    assert "Watch HD Replay" in html_txt
+    assert "aa_12345.frames.json.gz" in html_txt
 
 
 
