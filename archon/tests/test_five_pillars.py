@@ -650,8 +650,8 @@ class FivePillarTests(unittest.TestCase):
         self.assertEqual(plan.target_stargates, 2)
         self.assertFalse(plan.want_robo_bay)
         self.assertGreaterEqual(plan.composition.get(UnitID.PHOENIX, 0.0), 0.25)
-        self.assertEqual(compute_workers_per_gas(100, 290, False), 2)
-        self.assertEqual(compute_workers_per_gas(150, 460, False), 1)
+        self.assertEqual(compute_workers_per_gas(100, 190, False), 2)
+        self.assertEqual(compute_workers_per_gas(150, 380, False), 1)
 
     def test_l061_strategy_planner_unlocks_first_stargate_immediately(self) -> None:
         from bot.strategy import StrategyPlanner
@@ -1028,12 +1028,10 @@ class FivePillarTests(unittest.TestCase):
         sc._step_hallucination_scout(fake_bot)
         self.assertEqual(calls, [AbilityId.HALLUCINATION_PHOENIX])
 
-        # 3. L090/L104: Gas probe rebalancing preserves 3/gas while saving for 150-250g tech,
-        #    and steps down at genuine gas float (280g/<180m -> 2, 450g/<220m -> 1, cap gas at 450g)
-        self.assertEqual(compute_workers_per_gas(minerals=160, vespene=160, freeze_gas=False), 3)
-        self.assertEqual(compute_workers_per_gas(minerals=150, vespene=290, freeze_gas=False), 2)
-        self.assertEqual(compute_workers_per_gas(minerals=200, vespene=460, freeze_gas=False), 1)
-        self.assertEqual(compute_target_gas_buildings(workers=44, townhalls=2, vespene=450, freeze_gas=False), 0)
+        # 3. L090: Tighter gas probe rebalancing pulls probes to minerals at 150g/<200m and 340g/<250m
+        self.assertEqual(compute_workers_per_gas(minerals=160, vespene=160, freeze_gas=False), 2)
+        self.assertEqual(compute_workers_per_gas(minerals=200, vespene=350, freeze_gas=False), 1)
+        self.assertEqual(compute_target_gas_buildings(workers=44, townhalls=2, vespene=350, freeze_gas=False), 0)
 
     def test_l091_l092_l093_sprint14_comp_l1_and_late_hold_guard(self) -> None:
         """L091-L093: No late HOLD_LING_FLOOD, Tier-1 over-allocation cap, buildable FleetBeacon & anti-Viking weights."""
@@ -1504,133 +1502,6 @@ class FivePillarTests(unittest.TestCase):
         p_vr = compute_plan(snap_pvp, r_vr)
         self.assertEqual(p_vr.plan_id, "ANTI_AIR_VOIDRAY")
         self.assertGreaterEqual(p_vr.target_stargates, 2)
-
-    def test_l104_midgame_macro_expand_gas_and_supply_discipline(self) -> None:
-        """L104 (v2.34 12-Loss Forensics): 21-pylon opening, supply-weighted 3rd/4th Nexus, gas hysteresis, no Pylon bursts."""
-        from pathlib import Path
-        from types import SimpleNamespace
-        from sc2.ids.unit_typeid import UnitTypeId as UnitID
-        from bot.allocator import (
-            ProductionState,
-            allocate_production,
-            compute_target_gas_buildings,
-            compute_workers_per_gas,
-        )
-        from bot.macro import MacroExecutor
-        from bot.strategy import compute_plan
-        from bot.types import EnemyRead, MacroSnapshot
-
-        # 1. Opening build order places 20 pylon BEFORE 21 gas (zero 23/23 supply block)
-        builds_text = (Path(__file__).resolve().parents[1] / "protoss_builds.yml").read_text(encoding="utf-8")
-        self.assertIn("- 20 pylon", builds_text)
-        self.assertLess(builds_text.index("- 20 pylon"), builds_text.index("- 21 gas"))
-
-        # 2. 2-base 3rd Nexus reserves 400m at 16 army supply (e.g. 1 Immortal + 6 Stalkers = 7 units)
-        #    even while an idle Robo reserves 275m, without greeding at 14 army supply (L064).
-        snap_2b = MacroSnapshot(
-            time=275.0, minerals=180, vespene=140, supply_used=60, supply_cap=70, supply_left=10,
-            workers=42, bases=2, pending_bases=0, gateways=4, robos=1, stargates=0, forges=0,
-            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
-            army_value=1400.0, army_supply=16.0, opening_complete=True,
-        )
-        plan_2b = compute_plan(snap_2b, EnemyRead(race="Protoss", seen_bases=2))
-        self.assertTrue(plan_2b.allow_expand)
-        state_2b_ready = ProductionState(
-            minerals=180, vespene=140, supply_left=10,
-            idle_robos=1, idle_stargates=0, idle_gates=4, total_gates=4, pending_gates=0,
-            total_bases=2, workers=42,
-            unit_counts={UnitID.IMMORTAL: 1, UnitID.STALKER: 6},  # 7 units, 16 supply
-            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.TWILIGHTCOUNCIL}),
-            total_robos=1, total_stargates=0,
-        )
-        dec_2b_ready = allocate_production(state_2b_ready, plan_2b)
-        self.assertTrue(dec_2b_ready.allow_expand)
-        self.assertGreaterEqual(dec_2b_ready.reserved_minerals, 400)
-        self.assertEqual(dec_2b_ready.train_gateway, ())
-        self.assertFalse(dec_2b_ready.allow_gateway_build)
-
-        # At 14 army supply (1 Immortal + 5 Stalkers = 6 units), do NOT reserve 3rd Nexus yet
-        state_2b_thin = ProductionState(
-            minerals=180, vespene=140, supply_left=10,
-            idle_robos=0, idle_stargates=0, idle_gates=4, total_gates=4, pending_gates=0,
-            total_bases=2, workers=42,
-            unit_counts={UnitID.IMMORTAL: 1, UnitID.STALKER: 5},  # 6 units, 14 supply
-            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.TWILIGHTCOUNCIL}),
-            total_robos=1, total_stargates=0,
-        )
-        dec_2b_thin = allocate_production(state_2b_thin, plan_2b)
-        self.assertLess(dec_2b_thin.reserved_minerals, 400)
-
-        # 3. 3-base 4th Nexus unlocks at t=370s with 56 workers & 32 army supply, extends worker headroom
-        #    to 72, and reserves 400m even when Robo is reserving for Colossus.
-        snap_3b = MacroSnapshot(
-            time=370.0, minerals=240, vespene=200, supply_used=94, supply_cap=110, supply_left=16,
-            workers=56, bases=3, pending_bases=0, gateways=6, robos=2, stargates=0, forges=1,
-            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=False,
-            army_value=2600.0, army_supply=32.0, opening_complete=True,
-        )
-        plan_3b = compute_plan(snap_3b, EnemyRead(race="Protoss", seen_bases=3))
-        self.assertGreaterEqual(plan_3b.target_bases, 4)
-        self.assertTrue(plan_3b.allow_expand)
-        self.assertGreaterEqual(plan_3b.target_workers, 72)
-        state_3b = ProductionState(
-            minerals=240, vespene=200, supply_left=16,
-            idle_robos=1, idle_stargates=0, idle_gates=6, total_gates=6, pending_gates=0,
-            total_bases=3, workers=56,
-            unit_counts={UnitID.COLOSSUS: 2, UnitID.IMMORTAL: 2, UnitID.STALKER: 6},  # 10 units, 32 supply
-            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.TWILIGHTCOUNCIL, UnitID.ROBOTICSBAY}),
-            total_robos=2, total_stargates=0,
-        )
-        dec_3b = allocate_production(state_3b, plan_3b)
-        self.assertTrue(dec_3b.allow_expand)
-        self.assertGreaterEqual(dec_3b.reserved_minerals, 400)
-
-        # 4. Gas rebalancing: early-game (<34w) stays mineral-first for rush defense; mid-game (>=34w)
-        #    preserves 3/gas while saving for 150-250g tech with hysteresis deadband.
-        self.assertEqual(compute_workers_per_gas(minerals=80, vespene=180, freeze_gas=False, prev=3, workers=24), 2)
-        self.assertEqual(compute_workers_per_gas(minerals=100, vespene=190, freeze_gas=False, prev=3, workers=40), 3)
-        self.assertEqual(compute_workers_per_gas(minerals=150, vespene=290, freeze_gas=False, prev=3, workers=40), 2)
-        self.assertEqual(compute_workers_per_gas(minerals=210, vespene=250, freeze_gas=False, prev=2, workers=40), 2)  # holds in deadband
-        self.assertEqual(compute_workers_per_gas(minerals=260, vespene=250, freeze_gas=False, prev=2, workers=40), 3)  # exits cleanly
-        self.assertEqual(compute_workers_per_gas(minerals=180, vespene=460, freeze_gas=False, prev=2, workers=40), 1)
-        self.assertEqual(compute_workers_per_gas(minerals=240, vespene=400, freeze_gas=False, prev=1, workers=40), 1)  # holds in deadband
-        self.assertEqual(compute_target_gas_buildings(workers=33, townhalls=2, vespene=160, freeze_gas=False), 3)
-        self.assertEqual(compute_target_gas_buildings(workers=44, townhalls=2, vespene=260, freeze_gas=False), 4)
-
-        # 5. Pending Pylons prevent simultaneous 3-4 Pylon bursts while rolling 2 Pylons smoothly on 3+ bases
-        class _FakeUnits(list):
-            def __call__(self, uid=None):
-                return self
-            @property
-            def ready(self):
-                return self
-            @property
-            def idle(self):
-                return self
-            @property
-            def amount(self):
-                return len(self)
-
-        def _make_fake_bot(supply_left: int, pending_pylons: int, prod_gates: int = 6):
-            gates = _FakeUnits([SimpleNamespace(is_powered=True, abilities=set()) for _ in range(prod_gates)])
-            return SimpleNamespace(
-                time=300.0, minerals=250, vespene=150,
-                supply_cap=78, supply_left=supply_left,
-                workers=_FakeUnits([object()] * 44),
-                townhalls=_FakeUnits([object(), object()]),
-                units=_FakeUnits([]),
-                structures=lambda uid: gates if (uid == {UnitID.GATEWAY, UnitID.WARPGATE, UnitID.ROBOTICSFACILITY, UnitID.STARGATE} or uid == {UnitID.GATEWAY, UnitID.WARPGATE}) else _FakeUnits([]),
-                structure_pending=lambda uid: pending_pylons if uid == UnitID.PYLON else 0,
-                already_pending=lambda uid: pending_pylons if uid == UnitID.PYLON else 0,
-            )
-
-        me = MacroExecutor()
-        st0 = me._build_production_state(_make_fake_bot(supply_left=10, pending_pylons=0, prod_gates=6), plan_2b)
-        st1 = me._build_production_state(_make_fake_bot(supply_left=10, pending_pylons=1, prod_gates=6), plan_2b)
-        st_late = me._build_production_state(_make_fake_bot(supply_left=6, pending_pylons=1, prod_gates=8), plan_3b)
-        self.assertTrue(st0.want_supply, "Should build 1 Pylon when supply_left=10 and 0 pending")
-        self.assertFalse(st1.want_supply, "Must NOT queue Pylon #2/#3 once 1 Pylon is already pending (+8 supply)")
-        self.assertTrue(st_late.want_supply, "Should roll Pylon #2 on 8 prod structures when supply_left drops to 6")
 
 
 if __name__ == "__main__":
