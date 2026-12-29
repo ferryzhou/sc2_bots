@@ -36,6 +36,33 @@ NEVER_PULL_AGAINST = {
 }
 
 
+# High-lethality mineral-line raiders that shred full-HP Probes before injured-only evacuation can react
+PROACTIVE_EVAC_THREATS = NEVER_PULL_AGAINST | {
+    UnitID.ORACLE,
+    UnitID.REAPER,
+    UnitID.ADEPT,
+    UnitID.ZEALOT,
+    UnitID.MARAUDER,
+    UnitID.RAVAGER,
+}
+
+
+def _find_safe_nexus_retreat(bot, probe, combat_threats) -> object | None:
+    """Return the position of the closest friendly ready Nexus with no nearby combat raiders."""
+    if bot is None or not hasattr(bot, "townhalls"):
+        return None
+    ths = getattr(bot.townhalls, "ready", bot.townhalls)
+    safe = [
+        th.position
+        for th in ths
+        if getattr(th, "is_ready", True)
+        and not any(t.distance_to(th.position) <= 13.0 for t in combat_threats)
+    ]
+    if not safe:
+        return None
+    return min(safe, key=lambda pos: probe.distance_to(pos))
+
+
 class ProbeSkill(UnitSkill):
     name = "probe"
     unit_types = (UnitID.PROBE,)
@@ -62,42 +89,65 @@ class ProbeSkill(UnitSkill):
         if not threats:
             return
 
-        # 1. Always evacuate injured Probes near any combat threat
         combat_threats = [e for e in threats if e.type_id not in WORKER_TYPES]
-        for p in probes:
-            if p.tag in evacuated_tags:
-                continue
-            close = [t for t in combat_threats if p.distance_to(t) <= 6.5]
-            if close and (p.shield_percentage < 0.35 or p.health_percentage < 0.85):
-                if ctx.bot is not None:
-                    p.move(safe_retreat_point(ctx.bot, p, close, distance=6.0, fallback=ctx.retreat_point))
-                else:
-                    p.move(step_away_point(p, close, distance=6.0, fallback=ctx.retreat_point))
-                evacuated_tags.add(p.tag)
+        ground_defenders = [
+            a for a in ctx.allies if a.type_id not in WORKER_TYPES and getattr(a, "can_attack_ground", False)
+        ]
 
-        # 2. Generic early-rush defense: pull healthy Probes when intruders are inside our
-        #    mineral line / main base and our standing defenders are outnumbered (<4 defenders).
-        if any(e.type_id in NEVER_PULL_AGAINST for e in threats):
-            return
-
+        game_time = float(getattr(ctx.bot, "time", 0.0)) if ctx.bot is not None else 0.0
         intruders = [
             e
             for e in threats
             if e.distance_to(ctx.retreat_point) <= 13.0
             and (e.type_id not in WORKER_TYPES or e.distance_to(ctx.retreat_point) <= 9.0)
         ]
-        # Ignore a single harmless scout worker
         non_worker_intruders = [e for e in intruders if e.type_id not in WORKER_TYPES]
+        early_rush_pull_eligible = (
+            game_time < 240.0
+            and len(probes) <= 24
+            and len(non_worker_intruders) <= 10
+            and not any(e.type_id in NEVER_PULL_AGAINST for e in threats)
+        )
+
+        # 1. Evacuate injured Probes, OR proactively evacuate full-HP Probes threatened by splash/worker-shredders
+        #    (Banelings, Hellions, Oracles, DTs, Marauders, etc.) or uncontested mid/late mineral-line raids (L106).
+        for p in probes:
+            if p.tag in evacuated_tags:
+                continue
+            close = [t for t in combat_threats if p.distance_to(t) <= 6.5]
+            if not close:
+                continue
+            is_injured = p.shield_percentage < 0.35 or p.health_percentage < 0.85
+            has_splash_or_shredder = any(
+                t.type_id in (NEVER_PULL_AGAINST if early_rush_pull_eligible else PROACTIVE_EVAC_THREATS)
+                for t in close
+            )
+            uncontested_raid = False
+            if not early_rush_pull_eligible and not has_splash_or_shredder:
+                near_raiders = [t for t in combat_threats if p.distance_to(t) <= 7.5]
+                if len(near_raiders) >= 3:
+                    near_defs = [a for a in ground_defenders if p.distance_to(a) <= 10.0]
+                    uncontested_raid = len(near_defs) < max(2, len(near_raiders) // 2)
+
+            if is_injured or has_splash_or_shredder or uncontested_raid:
+                safe_nx = _find_safe_nexus_retreat(ctx.bot, p, combat_threats)
+                if safe_nx is not None and p.distance_to(safe_nx) > 7.0:
+                    p.move(safe_nx)
+                elif ctx.bot is not None:
+                    p.move(safe_retreat_point(ctx.bot, p, close, distance=6.5, fallback=ctx.retreat_point))
+                else:
+                    p.move(step_away_point(p, close, distance=6.5, fallback=ctx.retreat_point))
+                evacuated_tags.add(p.tag)
+
+        # 2. Generic early-rush defense (<04:00, <=24 probes, <=10 raiders): pull healthy Probes when
+        #    intruders enter our main mineral line and our standing defenders are outnumbered (<4).
+        #    L106: Never suicide-pull mid/late-game Probes into 22 Lings / 9 Marauders / 7 Ravagers.
+        if not early_rush_pull_eligible:
+            return
         if len(non_worker_intruders) < 2 and len(intruders) < 3:
             return
 
-        defenders = [
-            a
-            for a in ctx.allies
-            if a.type_id not in WORKER_TYPES
-            and a.can_attack_ground
-            and a.distance_to(ctx.retreat_point) <= 18.0
-        ]
+        defenders = [a for a in ground_defenders if a.distance_to(ctx.retreat_point) <= 18.0]
         if len(defenders) >= 4:
             return
 

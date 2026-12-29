@@ -9,11 +9,21 @@ from sc2.ids.unit_typeid import UnitTypeId as UnitID
 from sc2.position import Point2
 
 from bot.battle_eval import estimate_battle
+from bot.skills.base import can_shoot_target, effective_range
 from bot.skills.registry import build_skill_registry
 from bot.types import BattleAction, BattleEstimate, EnemyRead, Plan, Posture, SkillContext
 
 ARMY_EXCLUDED = {UnitID.PROBE, UnitID.INTERCEPTOR, UnitID.HIGHTEMPLAR}
 NON_COMBAT_ARMY = {UnitID.OBSERVER, UnitID.WARPPRISM, UnitID.WARPPRISMPHASING}
+BACKBONE_TYPES = {
+    UnitID.COLOSSUS,
+    UnitID.IMMORTAL,
+    UnitID.ARCHON,
+    UnitID.HIGHTEMPLAR,
+    UnitID.CARRIER,
+    UnitID.TEMPEST,
+}
+VANGUARD_TYPES = {UnitID.ZEALOT, UnitID.ADEPT, UnitID.STALKER}
 
 # Threat radii for entrenched siege units (range + unit radii)
 SIEGE_THREAT_RADIUS: dict[UnitID, float] = {
@@ -414,6 +424,79 @@ def select_proxy_defense_assignments(
     return assignments
 
 
+def find_overextended_vanguard(
+    combat_units: Sequence,
+    target: Point2,
+    enemies: Sequence,
+) -> tuple[Point2, Point2, set[int]] | None:
+    """L105: Keep fast vanguard (Zealot/Adept/Stalker) synced with slow backbone (Colossus/Immortal/Archon).
+
+    Returns (backbone_centroid, screen_point, overextended_tags) when fast vanguard units are
+    sprinting >9 tiles ahead of the main backbone cluster toward `target` (and not locked in melee),
+    so the whole army hits simultaneously instead of feeding Zealots 2v9 before Colossi/Immortals arrive.
+    """
+    backbone = [u for u in combat_units if u.type_id in BACKBONE_TYPES]
+    vanguard = [u for u in combat_units if u.type_id in VANGUARD_TYPES]
+    if len(vanguard) < 2:
+        return None
+    if len(backbone) < 2 and not any(u.type_id in (UnitID.COLOSSUS, UnitID.ARCHON) for u in backbone):
+        return None
+
+    bb_centroid, _, _ = compute_army_cohesion(
+        [(u.position, 4.0) for u in backbone], grouping_radius=16.0
+    )
+    bb_to_tgt = bb_centroid.distance_to(target)
+    if bb_to_tgt < 8.0 or bb_to_tgt > 55.0:
+        return None
+
+    screen_pt = bb_centroid.towards(target, 5.0)
+    overextended: set[int] = set()
+    for u in vanguard:
+        if u.position.distance_to(bb_centroid) <= 9.0:
+            continue
+        if u.position.distance_to(target) >= bb_to_tgt - 5.0:
+            continue
+        # Never pull a Zealot/vanguard unit that is already locked in close melee
+        if any(u.position.distance_to(e.position) <= 3.0 for e in enemies):
+            continue
+        overextended.add(u.tag)
+    if not overextended:
+        return None
+    return bb_centroid, screen_pt, overextended
+
+
+def choose_safe_retreat_point(
+    rally_point: Point2,
+    high_ground_ramp: Point2,
+    enemy_units: Sequence,
+) -> Point2:
+    """L105: Never retreat into a contested natural; fall back to high-ground main ramp if enemies are <=14 tiles from rally."""
+    if any(
+        getattr(e, "can_attack", True) and e.position.distance_to(rally_point) <= 14.0
+        for e in enemy_units
+    ):
+        return high_ground_ramp
+    return rally_point
+
+
+def select_retreat_volley_target(unit, enemies: Sequence, ready_cd: float) -> object | None:
+    """L105: Let ranged units caught inside enemy fire during battle_retreat fire a ready volley before moving back."""
+    max_rng = max(float(getattr(unit, "ground_range", 0.0)), float(getattr(unit, "air_range", 0.0)))
+    if max_rng < 3.0 or float(getattr(unit, "weapon_cooldown", 0.0)) > ready_cd:
+        return None
+    cands = []
+    for e in enemies:
+        if not can_shoot_target(unit, e):
+            continue
+        dist = unit.position.distance_to(e.position)
+        if dist <= effective_range(unit, e) and dist <= effective_range(e, unit) + 2.0:
+            cands.append((float(getattr(e, "health", 50.0) + getattr(e, "shield", 0.0)), dist, e))
+    if not cands:
+        return None
+    cands.sort(key=lambda item: (item[0], item[1]))
+    return cands[0][2]
+
+
 class CombatCoordinator:
     """Routes each unit type cleanly to its isolated UnitSkill."""
 
@@ -422,6 +505,7 @@ class CombatCoordinator:
         self._attack_committed = False
         self._staging_for_siege = False
         self._battle_retreat_until = 0.0
+        self._defend_hold_ramp = False
         self._search_idx = 0
 
     def step(self, bot, plan: Plan, intel: EnemyRead) -> None:
@@ -453,6 +537,8 @@ class CombatCoordinator:
             self._attack_committed = False
 
         retreat_point = self._rally_point(bot)
+        high_ground_ramp = bot.main_base_ramp.top_center.towards(bot.start_location, 3.0)
+        safe_retreat = choose_safe_retreat_point(retreat_point, high_ground_ramp, bot.enemy_units)
         objective = self._pick_objective(bot, plan, intel, retreat_point)
 
         combat_units = [u for u in all_army if u.type_id not in NON_COMBAT_ARMY]
@@ -481,12 +567,14 @@ class CombatCoordinator:
             engaged_in_breach=engaged_in_breach,
         )
 
-        # Pillar 5 v3 (L035/L039/L050): Tactical Battle Outcome Estimator — never disable just because
-        # a lone harass unit is at home; tighten commit thresholds (0.44 into siege, 0.40 open) and
-        # stage outside siege lines whenever win_prob < 0.52.
+        # Pillar 5 v3 (L035/L039/L050/L100/L105): Calibrated Tactical Battle Outcome Estimator with
+        # live Shield Batteries & upgrades, safe high-ground retreat, and anti-ping-pong ramp hold.
         enemies_inside_main = any(
             e.position.distance_to(bot.start_location) <= 14.0 for e in bot.enemy_units
         )
+        if enemies_inside_main or intel.home_threat_value <= 0 or self._attack_committed or combat_supply >= plan.attack_supply:
+            self._defend_hold_ramp = False
+
         _DEFENSIVE_STRUCTS = {
             UnitID.PHOTONCANNON,
             UnitID.SHIELDBATTERY,
@@ -517,35 +605,54 @@ class CombatCoordinator:
                 ):
                     local_enemies[s.type_id.name] += 1
             if local_ours and local_enemies:
+                # L100: Wire live Shield Battery defender's advantage & upgrade delta into BattleEval
+                near_bats = sum(
+                    1
+                    for b in (bot.structures(UnitID.SHIELDBATTERY).ready if hasattr(bot, "structures") else [])
+                    if b.position.distance_to(main_centroid) <= 14.0 and getattr(b, "energy", 50.0) >= 20.0
+                )
+                our_up = max(
+                    (getattr(u, "attack_upgrade_level", 0) + getattr(u, "armor_upgrade_level", 0) for u in combat_units),
+                    default=0,
+                )
+                local_e_units = [e for e in bot.enemy_units if e.position.distance_to(main_centroid) <= 18.0]
+                en_up = max(
+                    (getattr(e, "attack_upgrade_level", 0) + getattr(e, "armor_upgrade_level", 0) for e in local_e_units),
+                    default=0,
+                )
                 est = estimate_battle(
                     local_ours,
                     local_enemies,
                     in_siege_zone=bool(blocking_zones),
+                    near_shield_batteries=near_bats,
                     cohesion=cohesion,
+                    our_upgrade_adv=our_up - en_up,
                 )
                 self.last_battle_estimate: BattleEstimate | None = est
                 if self._attack_committed:
-                    retreat_cutoff = 0.38 if blocking_zones else 0.34
+                    retreat_cutoff = 0.40 if blocking_zones else 0.36
                     if est.win_prob < retreat_cutoff:
                         self._attack_committed = False
-                        self._battle_retreat_until = now + 4.5
+                        self._battle_retreat_until = now + 4.0
                         battle_retreat = True
                     elif est.action == BattleAction.STAGE and blocking_zones:
                         self._staging_for_siege = True
                 else:
-                    # L088: In MACRO or outer-base DEFEND, pull back to high-ground ramp / Batteries
-                    # when facing an unwinnable push (p_win < 0.30) outside our main base.
+                    # L088/L105: In MACRO or outer-base DEFEND, pull back to high-ground ramp / Batteries
+                    # when facing an unwinnable push (p_win < 0.34) outside main, and HOLD ramp with
+                    # hysteresis (exit >= 0.42) to stop 4-second ping-pong suicides.
                     closest_e_main = min(
                         (e.position.distance_to(bot.start_location) for e in bot.enemy_units),
                         default=999.0,
                     )
-                    if est.win_prob < 0.30 and closest_e_main > 18.0:
-                        self._battle_retreat_until = now + 4.0
+                    if est.win_prob < 0.34 and closest_e_main > 16.0:
+                        self._defend_hold_ramp = True
+                        self._battle_retreat_until = now + 3.5
                         battle_retreat = True
+                    elif self._defend_hold_ramp and est.win_prob >= 0.42:
+                        self._defend_hold_ramp = False
 
-        # L038 (MicroMachine): Defensive anti-trickle against entrenched Siege Tank / Cyclone contains.
-        # Hold high-ground ramp until we have enough supply to break the contain together instead of
-        # feeding newly spawned Stalkers 1-by-1 into siege fire.
+        # L038 (MicroMachine) + L105: Defensive anti-trickle / high-ground ramp hold
         home_siege = any(
             bot.townhalls and bot.townhalls.closest_distance_to(z.position) <= 28.0 for z in siege_zones
         )
@@ -557,22 +664,22 @@ class CombatCoordinator:
             has_home_siege=home_siege,
             enemies_inside_main=enemies_inside_main,
             near_shield_batteries=ready_batteries,
-        )
+        ) or (self._defend_hold_ramp and not enemies_inside_main and plan.posture == Posture.DEFEND)
 
         if self._staging_for_siege:
             pathable_fn = getattr(bot, "in_pathing_grid", None)
             target = find_siege_staging_point(
                 blocking_zones,
                 objective,
-                retreat_point,
+                safe_retreat,
                 pathable_fn=pathable_fn,
             )
             dispatch_posture = Posture.HOLD
-        elif defensive_regroup:
-            target = bot.main_base_ramp.top_center.towards(bot.start_location, 3.0)
-            dispatch_posture = Posture.HOLD
         elif battle_retreat:
-            target = retreat_point
+            target = safe_retreat
+            dispatch_posture = Posture.HOLD
+        elif defensive_regroup:
+            target = high_ground_ramp
             dispatch_posture = Posture.HOLD
         else:
             target = objective
@@ -593,6 +700,8 @@ class CombatCoordinator:
 
         grid = bot.mediator.get_ground_grid
         air_grid = bot.mediator.get_air_grid
+        game_step = float(getattr(getattr(bot, "client", None), "game_step", 4))
+        retreat_ready_cd = game_step + 1.5
 
         anti_trickle_active = (
             self._attack_committed
@@ -600,6 +709,13 @@ class CombatCoordinator:
             and intel.home_threat_value <= 0
             and plan.posture != Posture.DEFEND
             and len(combat_units) >= 2
+        )
+
+        # L105: Sync fast vanguard (Zealot/Adept/Stalker) with slow backbone (Colossus/Immortal/Archon)
+        vanguard_pacing = (
+            find_overextended_vanguard(combat_units, target, enemies)
+            if (not self._staging_for_siege and not defensive_regroup and not battle_retreat and not enemies_inside_main)
+            else None
         )
 
         # L068: Identify flying harassers near our bases so Phoenixes peel off to erase Banshees/Medivacs
@@ -621,19 +737,29 @@ class CombatCoordinator:
                         skill.execute(
                             SkillContext(
                                 bot=bot, units=group, allies=all_army, enemies=air_near_base,
-                                target=air_tgt, retreat_point=retreat_point, posture=Posture.DEFEND,
+                                target=air_tgt, retreat_point=safe_retreat, posture=Posture.DEFEND,
                                 grid=grid, air_grid=air_grid, in_arena=False,
                             )
                         )
                         continue
 
-            # L069/L088: When BattleEval triggers battle_retreat, actually disengage combat units
-            # to retreat_point instead of passing nearby enemies into UnitSkills that fight to the death.
+            # L069/L088/L105: During battle_retreat, move out-of-position units to safe_retreat
+            # (firing a ready volley if already caught in enemy range so slow Immortals/Colossi never die
+            # for 0 damage), while units already at safe_retreat (<=6 tiles) fight locally via UnitSkill.
             if battle_retreat and unit_type not in NON_COMBAT_ARMY:
+                at_safe_group = []
                 for u in group:
-                    if u.distance_to(retreat_point) > 4.0:
-                        u.move(retreat_point)
-                continue
+                    if u.distance_to(safe_retreat) > 6.0:
+                        volley_tgt = select_retreat_volley_target(u, enemies, retreat_ready_cd)
+                        if volley_tgt is not None:
+                            u.attack(volley_tgt)
+                        else:
+                            u.move(safe_retreat)
+                    else:
+                        at_safe_group.append(u)
+                if not at_safe_group:
+                    continue
+                group = at_safe_group
 
             # While staging outside a siege line, pull back any combat unit currently inside siege fire
             if self._staging_for_siege and unit_type not in NON_COMBAT_ARMY:
@@ -647,26 +773,42 @@ class CombatCoordinator:
                     continue
                 group = active_group
 
-            # Anti-trickling rally discipline: straggling reinforcements rally to main army centroid
-            if anti_trickle_active and unit_type not in NON_COMBAT_ARMY:
+            # Anti-trickling rally discipline & L105 vanguard-backbone pacing
+            dispatches: list[tuple[list, Point2, str]] = []
+            paced_group = []
+            normal_group = group
+            if vanguard_pacing is not None and unit_type in VANGUARD_TYPES:
+                bb_centroid, screen_pt, ov_tags = vanguard_pacing
+                paced_group = [u for u in group if u.tag in ov_tags]
+                normal_group = [u for u in group if u.tag not in ov_tags]
+                if paced_group:
+                    dispatches.append((paced_group, screen_pt, "vanguard_pace"))
+
+            if anti_trickle_active and unit_type not in NON_COMBAT_ARMY and normal_group:
                 main_group = []
                 reinf_group = []
-                for u in group:
+                for u in normal_group:
                     if is_straggling_reinforcement(u.position, main_centroid, target):
                         reinf_group.append(u)
                     else:
                         main_group.append(u)
-                dispatches = []
                 if main_group:
-                    dispatches.append((main_group, target, False))
+                    dispatches.append((main_group, target, "normal"))
                 if reinf_group:
-                    dispatches.append((reinf_group, main_centroid, True))
-            else:
-                dispatches = [(group, target, False)]
+                    dispatches.append((reinf_group, main_centroid, "reinf"))
+            elif normal_group:
+                dispatches.append((normal_group, target, "normal"))
 
             skill = self._by_unit.get(unit_type)
-            for sub_group, sub_target, is_reinf in dispatches:
-                if self._staging_for_siege and unit_type not in NON_COMBAT_ARMY:
+            for sub_group, sub_target, mode in dispatches:
+                if battle_retreat and unit_type not in NON_COMBAT_ARMY:
+                    sub_enemies = [
+                        e
+                        for e in enemies
+                        if e.position.distance_to(safe_retreat) <= 10.5
+                        or any(e.position.distance_to(u.position) <= 8.0 for u in sub_group)
+                    ]
+                elif self._staging_for_siege and unit_type not in NON_COMBAT_ARMY:
                     # Only expose enemies outside blocking siege zones that are locally threatening
                     # the staging group, so UnitSkills cleanly move to staging_point when uncontested.
                     sub_enemies = [
@@ -676,11 +818,19 @@ class CombatCoordinator:
                         and any(e.position.distance_to(u.position) <= 12.0 for u in sub_group)
                     ]
                 elif defensive_regroup and unit_type not in NON_COMBAT_ARMY:
-                    # Only fight enemies that walk up to our high-ground ramp (<=9 range) while regrouping
+                    # Only fight enemies that walk up to our high-ground ramp (<=9.5 range) while regrouping
                     sub_enemies = [
-                        e for e in enemies if any(e.position.distance_to(u.position) <= 9.0 for u in sub_group)
+                        e for e in enemies if any(e.position.distance_to(u.position) <= 9.5 for u in sub_group)
                     ]
-                elif is_reinf:
+                elif mode == "vanguard_pace" and vanguard_pacing is not None:
+                    bb_centroid = vanguard_pacing[0]
+                    sub_enemies = [
+                        e
+                        for e in enemies
+                        if e.position.distance_to(bb_centroid) <= 8.5
+                        or any(e.position.distance_to(u.position) <= 5.5 for u in sub_group)
+                    ]
+                elif mode == "reinf":
                     # Reinforcements rally to main_centroid unless locally ambushed en route.
                     sub_enemies = [
                         e
@@ -705,7 +855,7 @@ class CombatCoordinator:
                         allies=all_army,
                         enemies=sub_enemies,
                         target=sub_target,
-                        retreat_point=retreat_point,
+                        retreat_point=safe_retreat,
                         posture=dispatch_posture,
                         grid=grid,
                         air_grid=air_grid,
@@ -717,15 +867,20 @@ class CombatCoordinator:
                         if u.distance_to(sub_target) > 4.0:
                             u.attack(sub_target)
 
-        # Probe evacuation skill when bases are threatened
+        # Probe evacuation skill when bases are threatened (L106: also catch close mineral-line raiders <=14 tiles)
         probe_skill = self._by_unit.get(UnitID.PROBE)
-        if probe_skill is not None and intel.home_threat_value > 0:
+        base_raided = bool(
+            bot.townhalls
+            and bot.enemy_units
+            and any(bot.townhalls.closest_distance_to(e) <= 14.0 for e in bot.enemy_units)
+        )
+        if probe_skill is not None and (intel.home_threat_value > 0 or base_raided):
             probe_ctx = SkillContext(
                 bot=bot,
                 units=list(bot.workers),
                 allies=all_army,
                 enemies=list(bot.enemy_units),
-                target=retreat_point,
+                target=safe_retreat,
                 retreat_point=bot.start_location,
                 posture=Posture.DEFEND,
                 grid=grid,

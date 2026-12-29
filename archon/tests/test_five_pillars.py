@@ -1404,7 +1404,145 @@ class FivePillarTests(unittest.TestCase):
         self.assertFalse(st1.want_supply, "Must not burst Pylon #2/#3 once 1 Pylon is pending (10+6=16 > 12)")
         self.assertTrue(st_roll.want_supply, "Roll Pylon #2 cleanly once supply_left drops to 6 (6+6=12 <= 12)")
 
+    def test_l100_battle_eval_calibration(self) -> None:
+        """L100: Sieged tanks, Medivac+Bio synergy, Shield Batteries, and upgrades all shift BattleEval cleanly."""
+        from bot.battle_eval import estimate_battle
+
+        ours = {"stalker": 8, "zealot": 6}
+        e_unsieged = estimate_battle(ours, {"siegetank": 3, "marine": 10})
+        e_sieged = estimate_battle(ours, {"siegetanksieged": 3, "marine": 10})
+        self.assertLess(e_sieged.win_prob, e_unsieged.win_prob)
+
+        e_no_med = estimate_battle(ours, {"marine": 16, "marauder": 4})
+        e_med = estimate_battle(ours, {"marine": 16, "marauder": 4, "medivac": 2})
+        self.assertLess(e_med.win_prob, e_no_med.win_prob)
+
+        e_base = estimate_battle(ours, {"marine": 16, "marauder": 4})
+        e_bat = estimate_battle(ours, {"marine": 16, "marauder": 4}, near_shield_batteries=2, our_upgrade_adv=2)
+        self.assertGreater(e_bat.win_prob, e_base.win_prob)
+
+    def test_l105_vanguard_cohesion_and_safe_stutter_retreat(self) -> None:
+        """L105: Fast vanguard paces to slow backbone; safe retreat avoids contested natural; caught ranged units shoot back."""
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.combat import (
+            choose_safe_retreat_point,
+            find_overextended_vanguard,
+            select_retreat_volley_target,
+        )
+
+        def _u(tag, uid, x, y, *, rng=6.0, cd=0.0, hp=100.0, sh=50.0, air=False):
+            return SimpleNamespace(
+                tag=tag,
+                type_id=uid,
+                position=Point2((x, y)),
+                ground_range=rng,
+                air_range=0.0 if uid in (UnitID.IMMORTAL, UnitID.ZEALOT, UnitID.MARAUDER) else rng,
+                can_attack=True,
+                can_attack_ground=True,
+                can_attack_air=uid not in (UnitID.IMMORTAL, UnitID.ZEALOT, UnitID.MARAUDER),
+                is_flying=air,
+                is_cloaked=False,
+                is_revealed=True,
+                is_hallucination=False,
+                radius=0.75,
+                weapon_cooldown=cd,
+                health=hp,
+                shield=sh,
+                distance_to=lambda o: Point2((x, y)).distance_to(o.position if hasattr(o, "position") else o),
+            )
+
+        # 1. Fast Zealots 14 tiles ahead of slow Colossi/Immortals toward enemy at (100, 100) get paced
+        col1 = _u(1, UnitID.COLOSSUS, 60.0, 100.0, rng=9.0)
+        imm1 = _u(2, UnitID.IMMORTAL, 61.0, 100.0, rng=6.0)
+        z_ahead1 = _u(3, UnitID.ZEALOT, 75.0, 100.0, rng=0.5)
+        z_ahead2 = _u(4, UnitID.ZEALOT, 74.0, 101.0, rng=0.5)
+        z_melee = _u(5, UnitID.ZEALOT, 82.0, 100.0, rng=0.5)
+        enemy_far = _u(10, UnitID.MARINE, 84.0, 100.0, rng=5.0)
+        res = find_overextended_vanguard([col1, imm1, z_ahead1, z_ahead2, z_melee], Point2((90.0, 100.0)), [enemy_far])
+        self.assertIsNotNone(res)
+        bb_c, screen_pt, ov_tags = res
+        self.assertIn(3, ov_tags)
+        self.assertIn(4, ov_tags)
+        self.assertNotIn(5, ov_tags, "Zealot already locked in melee (dist=2) must never be pulled back")
+        self.assertAlmostEqual(screen_pt.distance_to(bb_c), 5.0, places=1)
+
+        # 2. Safe retreat point falls back from contested natural to high-ground ramp
+        nat_rally = Point2((98.0, 170.0))
+        ramp = Point2((78.0, 172.0))
+        enemy_at_nat = _u(20, UnitID.STALKER, 103.0, 168.0)
+        enemy_far_away = _u(21, UnitID.STALKER, 150.0, 90.0)
+        self.assertEqual(choose_safe_retreat_point(nat_rally, ramp, [enemy_at_nat]), ramp)
+        self.assertEqual(choose_safe_retreat_point(nat_rally, ramp, [enemy_far_away]), nat_rally)
+
+        # 3. Caught ranged Immortal with ready weapon fires back during battle_retreat; on-cooldown moves
+        imm_ready = _u(30, UnitID.IMMORTAL, 100.0, 160.0, rng=6.0, cd=0.0)
+        imm_cd = _u(31, UnitID.IMMORTAL, 100.0, 160.0, rng=6.0, cd=18.0)
+        marauder = _u(32, UnitID.MARAUDER, 105.0, 160.0, rng=6.0, hp=125.0, sh=0.0)
+        self.assertIs(select_retreat_volley_target(imm_ready, [marauder], ready_cd=5.5), marauder)
+        self.assertIsNone(select_retreat_volley_target(imm_cd, [marauder], ready_cd=5.5))
+
+    def test_l106_proactive_mineral_line_evacuation_no_midgame_pull(self) -> None:
+        """L106: Mid/late Probes proactively evacuate raids to a safe Nexus and NEVER suicide-attack large armies."""
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.skills.probe import ProbeSkill
+        from bot.types import Posture, SkillContext
+
+        class _MockP:
+            def __init__(self, tag, uid, pos):
+                self.tag = tag
+                self.type_id = uid
+                self.position = Point2(pos)
+                self.shield_percentage = 1.0
+                self.health_percentage = 1.0
+                self.health = 20.0
+                self.shield = 20.0
+                self.can_attack_ground = True
+                self.is_cloaked = False
+                self.is_revealed = True
+                self.orders = []
+
+            def distance_to(self, o):
+                return self.position.distance_to(o.position if hasattr(o, "position") else o)
+
+            def move(self, pt):
+                self.orders.append(("move", pt))
+
+            def attack(self, tgt):
+                self.orders.append(("attack", tgt))
+
+        main_nx = SimpleNamespace(position=Point2((37.0, 145.0)))
+        nat_nx = SimpleNamespace(position=Point2((58.0, 118.0)))
+        townhalls = SimpleNamespace(ready=[main_nx, nat_nx])
+        fake_bot = SimpleNamespace(time=320.0, townhalls=townhalls, state=SimpleNamespace(effects=[]))
+
+        # 16 full-HP probes at Natural raided by 12 Zerglings at 5:20 with 0 local defenders
+        probes = [_MockP(i, UnitID.PROBE, (57.0 + (i % 4) * 0.5, 117.0 + (i // 4) * 0.5)) for i in range(1, 17)]
+        lings = [_MockP(100 + i, UnitID.ZERGLING, (59.0 + (i % 3) * 0.4, 118.0)) for i in range(12)]
+        ctx = SkillContext(
+            bot=fake_bot,
+            units=probes,
+            allies=[],
+            enemies=lings,
+            target=nat_nx.position,
+            retreat_point=main_nx.position,
+            posture=Posture.DEFEND,
+            grid=None,
+            air_grid=None,
+        )
+        ProbeSkill().execute(ctx)
+        attackers = [p for p in probes if any(o[0] == "attack" for o in p.orders)]
+        evacuated_to_main = [
+            p for p in probes if any(o[0] == "move" and o[1] == main_nx.position for o in p.orders)
+        ]
+        self.assertEqual(len(attackers), 0, "Mid-game Probes must NEVER suicide-attack into 12 Zerglings")
+        self.assertEqual(len(evacuated_to_main), len(probes), "All raided full-HP Natural Probes must evacuate to clear Main Nexus")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
 
