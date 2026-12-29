@@ -66,6 +66,7 @@ class EnemyRead:
     seen_capital_air: bool = False
     threat: ThreatProfile = field(default_factory=ThreatProfile)
     remembered_army_value: float = 0.0
+    remembered_air_value: float = 0.0
 
 
 @dataclass(frozen=True)

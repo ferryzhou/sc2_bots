@@ -1121,6 +1121,32 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l099_sprint16c_defend_posture_hysteresis"
     status: codified
 
+  - id: L103e
+    date: "2026-12-23"
+    source: "v234d Game 1 Telemetry (t=329.6s and t=625.0s: 1 lone Phoenix spiked ThreatProfile.light_air to 0.99-1.00 while ground army sat in FoW, locking ANTI_AIR_PHOENIX for 90s)"
+    layer: intel
+    symptom: "A lone flyer flying through vision while the enemy ground army was in FoW caused remembered_army_value * threat.air_share to hallucinate a mass-air army and hysteresis-lock ANTI_AIR_PHOENIX for 90s across all matchups."
+    root_cause: "intel.py _update_threat_ema fed only visible tick_threat (erasing remembered ground army), and strategy.py approximated est_air_val as remembered_army_value * threat.air_share instead of tracking exact remembered_air_value."
+    safeguards:
+      - "archon/bot/types.py (EnemyRead.remembered_air_value)"
+      - "archon/bot/intel.py (_accumulate_threat, _update_fog_memory returns exact remembered_air_val and fog_threat, update feeds fog_threat into _update_threat_ema)"
+      - "archon/bot/strategy.py (est_air_val = max(enemy_air_value, remembered_air_value), tighten zero-value fallback with remembered_army_value == 0.0)"
+      - "archon/bot/telemetry.py (log remembered_air_val)"
+      - "archon/tests/test_five_pillars.py::test_l103e_fow_air_memory_no_hallucination"
+    status: codified
+
+  - id: L104h
+    date: "2026-12-29"
+    source: "Live v2.34 & v2.35 Replay Audits (12/12 opening 23/23 supply block at 2:40-2:50; 3-4 simultaneous Pylon bursts of 300-400m via ares AutoSupply)"
+    layer: macro
+    symptom: "Universal opening supply block at 23/23 and 3-4 simultaneous Pylon bursts (300-400m) whenever supply_left dropped below AutoSupply's threshold on 5+ production structures."
+    root_cause: "protoss_builds.yml placed 22 pylon after 21 gas; macro.py _build_production_state ignored pending Pylons so ares AutoSupply kept queueing up to ceil(prod/2) Pylons on consecutive ticks."
+    safeguards:
+      - "archon/protoss_builds.yml (move Pylon #2 to 20 pylon before 21 gas)"
+      - "archon/bot/macro.py (_build_production_state: count pending Pylons as +6 effective supply with rolling buffer min(max(6, 2*prod_count), 26))"
+      - "archon/tests/test_five_pillars.py::test_l104h_supply_hygiene_no_pylon_bursts"
+    status: codified
+
 
 
 

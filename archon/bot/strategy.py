@@ -100,10 +100,14 @@ def _classify_situation(snap: MacroSnapshot, intel: EnemyRead) -> _Situation:
         and intel.threat.armored_air < 0.20
         and intel.threat.light_air < 0.15
     )
-    est_air_val = max(intel.enemy_air_value, intel.remembered_army_value * intel.threat.air_share)
+    est_air_val = max(intel.enemy_air_value, intel.remembered_air_value)
     air_threat_high = (
         intel.threat.air_share >= 0.30
-        and (est_air_val >= 450.0 or intel.seen_mass_air or intel.enemy_army_value == 0.0)
+        and (
+            est_air_val >= 450.0
+            or intel.seen_mass_air
+            or (intel.enemy_army_value == 0.0 and intel.remembered_army_value == 0.0 and est_air_val == 0.0)
+        )
         and not terran_pure_bio_support_air
     )
     light_air_dominant = intel.threat.light_air >= 0.20 and intel.threat.light_air >= intel.threat.armored_air
