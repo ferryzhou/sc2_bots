@@ -301,8 +301,16 @@ class MacroExecutor:
         prod_count = (
             bot.structures({UnitID.GATEWAY, UnitID.WARPGATE, UnitID.ROBOTICSFACILITY, UnitID.STARGATE}).ready.amount
         )
-        supply_buf = max(6, min(18, 4 + prod_count))
-        want_supply = bot.supply_cap < 200 and bot.supply_left <= supply_buf
+        # L104h: Count pending Pylons (+6 effective supply) with rolling buffer aligned to ares AutoSupply's
+        # max(5, 2*prod) trigger so we smoothly build 1-2 rolling Pylons instead of bursting 3-4 simultaneously.
+        pending_pylons = (
+            bot.structure_pending(UnitID.PYLON)
+            if hasattr(bot, "structure_pending")
+            else int(bot.already_pending(UnitID.PYLON))
+        )
+        supply_buf = min(max(6, 2 * prod_count), 26)
+        effective_supply_left = bot.supply_left + pending_pylons * 6
+        want_supply = (bot.supply_cap + pending_pylons * 8) < 200 and effective_supply_left <= supply_buf
 
         obs_ready = bot.units(UnitID.OBSERVER).ready.amount
         obs_count = obs_ready + int(bot.already_pending(UnitID.OBSERVER))

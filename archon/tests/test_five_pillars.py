@@ -1270,6 +1270,140 @@ class FivePillarTests(unittest.TestCase):
         p3 = planner.step(MacroSnapshot(time=505.5, **base_snap), intel_calm, assess_opponent(intel_calm, 505.5))
         self.assertNotEqual(p3.posture, Posture.DEFEND)
 
+    def test_l103e_fow_air_memory_no_hallucination(self) -> None:
+        """L103e: A lone visible flyer while ground army is in FoW must not hallucinate mass-air."""
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.intel import IntelTracker
+        from bot.strategy import compute_plan
+        from bot.types import MacroSnapshot
+
+        costs = {
+            UnitID.STALKER: (125, 50),
+            UnitID.ZEALOT: (100, 0),
+            UnitID.PHOENIX: (150, 100),
+            UnitID.MARINE: (50, 0),
+            UnitID.BANSHEE: (150, 100),
+            UnitID.ROACH: (75, 25),
+            UnitID.MUTALISK: (100, 100),
+            UnitID.VOIDRAY: (250, 150),
+        }
+
+        def _u(ut: UnitID, tag: int):
+            return SimpleNamespace(
+                type_id=ut, tag=tag, position=Point2((80.0, 80.0)),
+                is_hallucination=False, is_cloaked=False, is_burrowed=False,
+            )
+
+        def _bot(race: str, t: float, enemies: list):
+            return SimpleNamespace(
+                time=t,
+                enemy_race=SimpleNamespace(name=race),
+                townhalls=[],
+                enemy_units=enemies,
+                enemy_structures=[],
+                state=SimpleNamespace(dead_units=set()),
+                calculate_unit_value=lambda ut: SimpleNamespace(
+                    minerals=costs.get(ut, (100, 0))[0], vespene=costs.get(ut, (100, 0))[1]
+                ),
+            )
+
+        # (a) PvP: 10 Stalkers (1750) remembered + 1 lone Phoenix (250) visible -> NO ANTI_AIR_PHOENIX panic
+        tr_pvp = IntelTracker()
+        tr_pvp.update(_bot("Protoss", 280.0, [_u(UnitID.STALKER, i) for i in range(1, 11)]))
+        r_pvp = None
+        for step in range(15):
+            r_pvp = tr_pvp.update(_bot("Protoss", 300.0 + step * 2.0, [_u(UnitID.PHOENIX, 99)]))
+        self.assertEqual(r_pvp.remembered_air_value, 250.0)
+        self.assertLess(r_pvp.threat.light_air, 0.25)
+        snap_pvp = MacroSnapshot(
+            time=330.0, minerals=300, vespene=250, supply_used=68, supply_cap=86, supply_left=18,
+            workers=42, bases=2, pending_bases=0, gateways=5, robos=1, stargates=0, forges=0,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=1400.0, army_supply=22.0, opening_complete=True,
+        )
+        p_pvp = compute_plan(snap_pvp, r_pvp)
+        self.assertNotIn(p_pvp.plan_id, ("ANTI_AIR_PHOENIX", "ANTI_AIR_VOIDRAY"))
+
+        # (b) PvT: 10 Marines (500) remembered + 1 lone Banshee (250) visible -> no mass-air panic
+        tr_pvt = IntelTracker()
+        tr_pvt.update(_bot("Terran", 280.0, [_u(UnitID.MARINE, i) for i in range(1, 11)]))
+        r_pvt = None
+        for step in range(15):
+            r_pvt = tr_pvt.update(_bot("Terran", 300.0 + step * 2.0, [_u(UnitID.BANSHEE, 99)]))
+        self.assertEqual(r_pvt.remembered_air_value, 250.0)
+        self.assertLess(r_pvt.threat.air_share, 0.35)
+        self.assertFalse(r_pvt.seen_mass_air)
+        p_pvt = compute_plan(snap_pvp, r_pvt)
+        self.assertNotIn(p_pvt.plan_id, ("ANTI_AIR_PHOENIX", "ANTI_AIR_VOIDRAY"))
+
+        # (c) Real mass Mutalisks (6 Mutas = 1200) + 10 Roaches (1000) -> MUST trigger ANTI_AIR_PHOENIX
+        tr_pvz = IntelTracker()
+        tr_pvz.update(_bot("Zerg", 360.0, [_u(UnitID.ROACH, i) for i in range(1, 11)]))
+        r_pvz = None
+        for step in range(15):
+            r_pvz = tr_pvz.update(_bot("Zerg", 380.0 + step * 2.0, [_u(UnitID.MUTALISK, 200 + i) for i in range(6)]))
+        self.assertEqual(r_pvz.remembered_air_value, 1200.0)
+        self.assertGreaterEqual(r_pvz.threat.light_air, 0.35)
+        p_pvz = compute_plan(snap_pvp, r_pvz)
+        self.assertEqual(p_pvz.plan_id, "ANTI_AIR_PHOENIX")
+        self.assertGreaterEqual(p_pvz.target_stargates, 2)
+
+    def test_l104h_supply_hygiene_no_pylon_bursts(self) -> None:
+        """L104h: 20 pylon before 21 gas in opening + pending-Pylon-aware rolling supply buffer."""
+        from pathlib import Path
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from bot.macro import MacroExecutor
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot
+
+        builds_text = (Path(__file__).resolve().parents[1] / "protoss_builds.yml").read_text(encoding="utf-8")
+        self.assertIn("- 20 pylon", builds_text)
+        self.assertLess(builds_text.index("- 20 pylon"), builds_text.index("- 21 gas"))
+
+        class _FakeUnits(list):
+            def __call__(self, uid=None):
+                return self
+            @property
+            def ready(self):
+                return self
+            @property
+            def idle(self):
+                return self
+            @property
+            def amount(self):
+                return len(self)
+
+        def _make_fake_bot(supply_left: int, pending_pylons: int, prod_gates: int):
+            gates = _FakeUnits([SimpleNamespace(is_powered=True, abilities=set()) for _ in range(prod_gates)])
+            return SimpleNamespace(
+                time=300.0, minerals=250, vespene=150,
+                supply_cap=78, supply_left=supply_left,
+                workers=_FakeUnits([object()] * 44),
+                townhalls=_FakeUnits([object(), object()]),
+                units=_FakeUnits([]),
+                structures=lambda uid: gates if (uid == {UnitID.GATEWAY, UnitID.WARPGATE, UnitID.ROBOTICSFACILITY, UnitID.STARGATE} or uid == {UnitID.GATEWAY, UnitID.WARPGATE}) else _FakeUnits([]),
+                structure_pending=lambda uid: pending_pylons if uid == UnitID.PYLON else 0,
+                already_pending=lambda uid: pending_pylons if uid == UnitID.PYLON else 0,
+            )
+
+        snap = MacroSnapshot(
+            time=300.0, minerals=250, vespene=150, supply_used=68, supply_cap=78, supply_left=10,
+            workers=44, bases=2, pending_bases=0, gateways=6, robos=1, stargates=0, forges=0,
+            has_cyber=True, has_twilight=True, has_robo_bay=False, has_templar=False,
+            army_value=1400.0, army_supply=20.0, opening_complete=True,
+        )
+        plan = compute_plan(snap, EnemyRead(race="Protoss", seen_bases=2))
+        me = MacroExecutor()
+        st0 = me._build_production_state(_make_fake_bot(supply_left=10, pending_pylons=0, prod_gates=6), plan)
+        st1 = me._build_production_state(_make_fake_bot(supply_left=10, pending_pylons=1, prod_gates=6), plan)
+        st_roll = me._build_production_state(_make_fake_bot(supply_left=6, pending_pylons=1, prod_gates=6), plan)
+        self.assertTrue(st0.want_supply, "Start Pylon #1 when supply_left=10 with 0 pending")
+        self.assertFalse(st1.want_supply, "Must not burst Pylon #2/#3 once 1 Pylon is pending (10+6=16 > 12)")
+        self.assertTrue(st_roll.want_supply, "Roll Pylon #2 cleanly once supply_left drops to 6 (6+6=12 <= 12)")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
