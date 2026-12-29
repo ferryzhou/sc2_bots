@@ -482,13 +482,9 @@ def _allocate_tier2_infra(
         need_robo, 150, 100, budget, allow_reserve=infra_can_reserve and not sg_reserved, max_min_gap=60, max_gas_gap=30
     )
 
-    # Tier 2c: 3rd+ Nexus reservation BEFORE extra Gateways & WarpGates (L042/L098/L104).
-    # Measure army_supply (Immortals=4, Colossi=6, Archons=4) rather than raw unit count so
-    # tech-heavy Protoss armies never wait until 25+ supply for 3rd Nexus or deadlock behind Robo reserves.
-    army_supply = sum(
-        _effective_count(k, state.unit_counts) * UNIT_COSTS.get(k, (100, 0, 2))[2]
-        for k in plan.composition
-    )
+    # Tier 2c: 3rd+ Nexus reservation BEFORE extra Gateways & WarpGates (L042).
+    # On 2 bases with >=6 standing combat units and not in DEFEND, reserve 400m unconditionally
+    # (~17s of 2-base income) so 100-125m WarpGates cannot pin minerals below 180m for 4+ minutes.
     if plan.allow_expand and state.total_bases >= 2:
         # L098: Cap required_gates at 6 for 4th-6th Nexus so Stargate/Robo-heavy late-game
         # builds (6-8 Gateways) are never locked out of 5th/6th Nexus until floating 700m.
@@ -496,37 +492,26 @@ def _allocate_tier2_infra(
         min_bypass = 700 if state.total_bases == 2 else 550
         if state.total_gates >= required_gates or state.minerals >= min_bypass:
             allow_expand = True
-            if (
-                state.total_bases == 2
-                and plan.posture != Posture.DEFEND
-                and (
-                    (state.workers >= 36 and (army_supply >= 16 or total_army >= 8))
-                    or total_army >= 10
-                    or state.minerals >= 600
-                )
-            ):
+            if state.total_bases == 2 and (total_army >= 10 or state.minerals >= 600) and plan.posture != Posture.DEFEND:
                 budget.reserve(400, 0)
             elif (
                 tech_reserved_m == 0
-                and (army_supply >= 16 or total_army >= 8)
+                and total_army >= 8
                 and (plan.posture != Posture.DEFEND or total_army >= 12)
             ):
                 budget.reserve(400, 0)
             elif (
                 state.total_bases >= 3
+                and total_army >= 18
                 and plan.posture != Posture.DEFEND
-                and (army_supply >= 32 or total_army >= 14)
-                and (state.workers >= 52 or state.minerals >= 350 or budget.avail_m >= 200)
+                and budget.avail_m >= 200
             ):
                 budget.reserve(400, 0)
 
     # L029: On 1 base with >=2 Gates, wait for >=4 combat units or >=250m before Gate #3/#4
     one_base_gate_cap = state.total_bases <= 1 and state.total_gates >= 2 and total_army < 4 and state.minerals < 250
-    # L104: On 2 bases while saving for 3rd Nexus, cap urgent Gate reservations at 4 Gates
-    # (4 Gates + 1 Robo already saturates 2-base income; Gate #5/#6 wait for surplus or 3rd Nexus).
-    urgent_gate_cap = 4 if (state.total_bases == 2 and plan.allow_expand) else max(3, state.total_bases * 2 + 1)
     gate_under_cap = (
-        state.total_gates < min(plan.target_gateways, urgent_gate_cap)
+        state.total_gates < min(plan.target_gateways, max(3, state.total_bases * 2 + 1))
         and state.pending_gates == 0
         and not one_base_gate_cap
     )
@@ -690,55 +675,34 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
 
 
 def compute_target_gas_buildings(workers: int, townhalls: int, vespene: int, freeze_gas: bool) -> int:
-    """Mineral-first Assimilator pacing (L033/L104): saturate minerals first without starving mid-game tech gas."""
-    if freeze_gas or workers < 18 or townhalls <= 0 or vespene >= 450:
+    """Mineral-first Assimilator pacing (L033/v2.3/L090): saturate mineral lines before 3rd/4th gas.
+
+    Prevents floating 180-286 gas while starving minerals for 3rd Nexus, Probes, and Gateways.
+    """
+    if freeze_gas or workers < 18 or townhalls <= 0 or vespene >= 340:
         return 0
-    if workers < 32:
+    if workers < 36:
         cap = 2
-    elif workers < 36:
-        cap = 3 if vespene < 220 else 2
     elif workers < 48:
-        cap = 4 if vespene < 280 else 3
+        cap = 4 if vespene < 200 else 3
     elif workers < 60:
-        cap = 6 if vespene < 280 else 4
+        cap = 6 if vespene < 200 else 4
     else:
-        cap = 8 if (townhalls >= 4 and vespene < 300) else 6
+        cap = 8 if (townhalls >= 4 and vespene < 220) else 6
     return min(townhalls * 2, cap)
 
 
-def compute_workers_per_gas(
-    minerals: int, vespene: int, freeze_gas: bool, prev: int = 3, workers: int = 40
-) -> int:
-    """Dynamic gas-probe rebalancing with hysteresis (L059/L090/L104).
+def compute_workers_per_gas(minerals: int, vespene: int, freeze_gas: bool) -> int:
+    """Dynamic gas-probe rebalancing (v2.5/v2.8/L059/L090): pull excess gas probes onto minerals when floating gas.
 
-    - Early game (workers < 34, 1-2 unsaturated bases before splash tech): keep mineral-first
-      rebalancing (150g/<200m -> 2, 340g/<250m -> 1) so early rush defense (Reaper/Cyclone/all-ins)
-      never floats 200g while mineral-starved for Stalkers/Gates/Robo.
-    - Mid/late game (workers >= 34): preserve 3/gas while saving for 150-250g Protoss tech/units
-      (RoboBay, Colossus, Storm, Thermal Lance) and step down only on genuine gas float
-      (280g/<180m -> 2, 450g/<220m -> 1) with deadband hysteresis to prevent probe thrashing.
+    Eliminates the universal 60-114m / 180-286g bank imbalance across all matchups.
     """
-    if freeze_gas:
-        if vespene >= 100 and minerals < 250:
-            return 0
-        if prev == 0 and vespene >= 75 and minerals < 300:
-            return 0
-    if workers < 34:
-        if (vespene >= 340 and minerals < 250) or (prev == 1 and vespene >= 280 and minerals < 290):
-            return 1
-        if (
-            (vespene >= 150 and minerals < 200)
-            or vespene >= 700
-            or (prev == 2 and ((vespene >= 120 and minerals < 240) or vespene >= 600))
-        ):
-            return 2
-        return 3
-    if (vespene >= 450 and minerals < 220) or (prev == 1 and vespene >= 380 and minerals < 280):
+    if freeze_gas and vespene >= 100 and minerals < 250:
+        return 0
+    if vespene >= 340 and minerals < 250:
         return 1
-    if (
-        (vespene >= 280 and minerals < 180)
-        or vespene >= 750
-        or (prev == 2 and ((vespene >= 220 and minerals < 240) or vespene >= 650))
-    ):
+    if vespene >= 150 and minerals < 200:
+        return 2
+    if vespene >= 700:
         return 2
     return 3

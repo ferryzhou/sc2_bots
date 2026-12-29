@@ -1159,20 +1159,6 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l103e_fow_air_memory_no_hallucination"
     status: codified
 
-  - id: L104
-    date: "2026-12-28"
-    source: "Live v2.34 12-Loss Bot-Coach Forensics (9/12 OUTMACROED, 11/12 flagged outmacroed; 12/12 opening supply block @ 2:40-2:50; 0/12 started 3rd Nexus by 6:30 16-lps despite 42-45w & 18-23 army supply; 7/7 PvP gas deficit; 3-4 Pylon bursts)"
-    layer: macro
-    symptom: "Universal 23/23 opening supply block, 3rd Nexus delayed 60-180s (or never built), 4th Nexus delayed past 10:30-12:50, 7/7 PvP losses behind in gas income by -20 to -265/min, and 3-4 simultaneous Pylon bursts (300-400m) right before 3rd Nexus."
-    root_cause: "protoss_builds.yml placed 22 pylon after 21 gas; allocator.py gated 3rd/4th Nexus on raw unit count (>=10 / >=18) & tech_reserved_m==0 / avail_m>=200 instead of army supply; compute_workers_per_gas pulled 33% of gas probes at 150g/<200m without hysteresis while saving for 150-250g Protoss tech; macro.py want_supply ignored pending Pylons so ares AutoSupply queued ceil(prod/2) Pylons at once."
-    safeguards:
-      - "archon/protoss_builds.yml (move Pylon #2 to 20 pylon before 21 gas)"
-      - "archon/bot/strategy.py (_plan_economy: unlock 4th Nexus at t>=360s once workers>=54 & army_supply>=28, extend +6 probe headroom to 3->4 bases, raise worker cap 74->78)"
-      - "archon/bot/allocator.py (_allocate_tier2_infra: army_supply-weighted 3rd/4th Nexus reservation without Robo tech_reserved_m deadlock, cap 2-base urgent Gates at 4 while expanding; compute_workers_per_gas worker-aware early-game 150g vs mid-game 280g/450g hysteresis; compute_target_gas_buildings 3rd gas at 32w and 450g cap)"
-      - "archon/bot/macro.py (_build_production_state: count pending Pylons (+8 supply) with min(max(5, 2*prod_count), 26) rolling buffer; MacroExecutor: stateful hysteresis prev & workers)"
-      - "archon/tests/test_five_pillars.py::test_l104_midgame_macro_expand_gas_and_supply_discipline"
-    status: codified
-
 
 
 

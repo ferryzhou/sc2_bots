@@ -27,23 +27,11 @@ from bot.types import Plan, Posture
 class MacroExecutor:
     """Executes economy, supply, production, tech, upgrades, and chrono from Plan."""
 
-    def __init__(self) -> None:
-        self._last_workers_per_gas: int = 3
-        self._last_obs_ready: int = 0
-        self._obs2_cooldown_until: float = 0.0
-
     async def step(self, bot, plan: Plan, *, opening_complete: bool) -> None:
-        # v2.5/L104: Dynamically rebalance gas probes onto minerals with hysteresis when genuinely floating gas
+        # v2.5: Dynamically rebalance gas probes onto minerals when floating gas & starving minerals
         from bot.allocator import compute_workers_per_gas
 
-        workers_per_gas = compute_workers_per_gas(
-            bot.minerals,
-            bot.vespene,
-            plan.freeze_gas_and_tech,
-            prev=self._last_workers_per_gas,
-            workers=bot.workers.amount,
-        )
-        self._last_workers_per_gas = workers_per_gas
+        workers_per_gas = compute_workers_per_gas(bot.minerals, bot.vespene, plan.freeze_gas_and_tech)
         bot.register_behavior(Mining(workers_per_gas=workers_per_gas))
 
         # Chrono Boost every idle Nexus energy pool
@@ -313,19 +301,8 @@ class MacroExecutor:
         prod_count = (
             bot.structures({UnitID.GATEWAY, UnitID.WARPGATE, UnitID.ROBOTICSFACILITY, UnitID.STARGATE}).ready.amount
         )
-        # L104: Count pending Pylons (+8 supply each) and align buffer with ares AutoSupply's
-        # max(5, 2*prod) trigger so we smoothly build 1 Pylon per +8 supply needed instead of
-        # bursting 3-4 Pylons (300-400m) simultaneously right before 3rd/4th Nexus.
-        pending_pylons = (
-            bot.structure_pending(UnitID.PYLON)
-            if hasattr(bot, "structure_pending")
-            else int(bot.already_pending(UnitID.PYLON))
-        )
-        supply_buf = min(max(5, 2 * prod_count), 26)
-        # Count each pending Pylon as +6 (not +8) so Pylon #2 starts 2 supply before a warp wave
-        # finishes, eliminating mid-game supply-block touches while still preventing 3-4 Pylon bursts.
-        effective_supply_left = bot.supply_left + pending_pylons * 6
-        want_supply = (bot.supply_cap + pending_pylons * 8) < 200 and effective_supply_left <= supply_buf
+        supply_buf = max(6, min(18, 4 + prod_count))
+        want_supply = bot.supply_cap < 200 and bot.supply_left <= supply_buf
 
         obs_ready = bot.units(UnitID.OBSERVER).ready.amount
         obs_count = obs_ready + int(bot.already_pending(UnitID.OBSERVER))
