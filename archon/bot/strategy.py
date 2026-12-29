@@ -152,13 +152,16 @@ def _plan_economy(snap: MacroSnapshot, intel: EnemyRead, sit: _Situation, postur
     t = snap.time
     total_bases = sit.total_bases
 
-    # Base count target (L001/L002/L026: never stall natural past 04:00; scale 4th at 44w)
+    # Base count target (L001/L002/L026/L104: never stall natural past 04:00; unlock 4th at 06:00+ once 3 bases saturate)
     if total_bases < 2:
         desired_bases = 2 if (snap.opening_complete or t >= 210.0) else 1
-    elif t < 420.0:
+    elif t < 360.0:
         desired_bases = 3 if (snap.workers >= 34 or snap.minerals >= 600) else 2
     elif t < 660.0:
-        desired_bases = 4 if (snap.workers >= 44 or snap.minerals >= 700) else 3
+        if t < 420.0:
+            desired_bases = 4 if (snap.workers >= 54 and snap.army_supply >= 28.0) else 3
+        else:
+            desired_bases = 4 if (snap.workers >= 44 or snap.minerals >= 700) else 3
     else:
         desired_bases = min(6, max(4, 3 + int((t - 480.0) // 180.0)))
 
@@ -191,13 +194,19 @@ def _plan_economy(snap: MacroSnapshot, intel: EnemyRead, sit: _Situation, postur
     )
     allow_expand = (not major_home_threat) and (total_bases < desired_bases)
 
-    # Keep 2 Nexuses producing Probes up to 50 while saving for 3rd Nexus once standing army >=16 supply (L064)
+    # Keep Nexuses producing Probes while saving for 3rd/4th Nexus once standing army is safe (L064/L104)
     expand_probe_headroom = (
         6
-        if (total_bases == 2 and desired_bases >= 3 and not sit.one_base_defense and snap.army_supply >= 16.0)
+        if (
+            not sit.one_base_defense
+            and (
+                (total_bases == 2 and desired_bases >= 3 and snap.army_supply >= 16.0)
+                or (total_bases == 3 and desired_bases >= 4 and snap.army_supply >= 28.0)
+            )
+        )
         else 0
     )
-    target_workers = min(74, max(22, total_bases * 22 + expand_probe_headroom))
+    target_workers = min(78, max(22, total_bases * 22 + expand_probe_headroom))
     if sit.one_base_defense:
         target_workers = min(target_workers, 32 if total_bases >= 2 else 22)
     elif posture == Posture.HOLD and t < 240.0:

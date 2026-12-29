@@ -45,7 +45,7 @@ Builds:
             - 17 gas
             - 20 expand
             - 20 core @ ramp
+            - 20 pylon
             - 21 gas
-            - 22 pylon
             - 22 stalker
             - 24 gateway
