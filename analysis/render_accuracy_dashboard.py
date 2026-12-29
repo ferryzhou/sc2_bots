@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ DEFAULT_MD = Path(__file__).resolve().parent.parent / "docs" / "MODEL_ACCURACY_L
 
 _FAM_META = {
     "v5": ("v5 Value", "t-v5", "#38bdf8"),
+    "v5_bot": ("v5-bot (3-18m)", "t-bot", "#f472b6"),
     "fow": ("FoW Value", "t-fow", "#a78bfa"),
     "combat": ("Combat (1,359-rep)", "t-cmb", "#4ade80"),
     "combat_hd": ("Combat HD (30-rep)", "t-hd", "#22d3ee"),
@@ -27,6 +29,11 @@ _FAM_META = {
 
 def load_accuracy_history(path: str | Path = DEFAULT_HISTORY) -> dict[str, Any]:
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _pr_num(it: dict[str, Any]) -> int:
+    digits = re.sub(r"[^0-9]", "", str(it.get("pr", "")))
+    return int(digits) if digits else 0
 
 
 def render_markdown_log(history: dict[str, Any], out_md: str | Path | None = None) -> str:
@@ -53,7 +60,7 @@ def render_markdown_log(history: dict[str, Any], out_md: str | Path | None = Non
         "| PR | Date | Track | Milestone | Primary Metric | Calibration / Aux | What Changed |",
         "|---|---|---|---|---|---|---|",
     ]
-    for it in reversed(history.get("iterations", [])):
+    for it in sorted(history.get("iterations", []), key=_pr_num, reverse=True):
         fam_lbl = _FAM_META.get(it["family"], (it["family"], "", ""))[0]
         val_s = f"+{it['value']:.2f} pp" if it["family"] == "policy" else f"{it['value']:.4f}"
         lines.append(
@@ -134,6 +141,7 @@ def render_dashboard_html(history: dict[str, Any], out_html: str | Path) -> Path
   .num {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; white-space: nowrap; color: var(--green); }}
   .tag {{ display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; }}
   .t-v5 {{ background: rgba(56,189,248,0.16); color: #7dd3fc; }}
+  .t-bot {{ background: rgba(244,114,182,0.16); color: #f9a8d4; }}
   .t-fow {{ background: rgba(167,139,250,0.18); color: #c4b5fd; }}
   .t-cmb {{ background: rgba(74,222,128,0.16); color: #86efac; }}
   .t-hd {{ background: rgba(34,211,238,0.16); color: #67e8f9; }}
@@ -196,7 +204,7 @@ const ITERATIONS = (HISTORY.iterations || []).slice().sort((a, b) => {{
   return pa - pb;
 }}).map((r, idx) => ({{ ...r, iter_num: idx + 1 }}));
 const LIFTS = HISTORY.lifts || [];
-const FAM_META = {{ v5: ["v5 Value", "t-v5", "#38bdf8"], fow: ["FoW Value", "t-fow", "#a78bfa"], combat: ["Combat (1,359-rep)", "t-cmb", "#4ade80"], combat_hd: ["Combat HD (30-rep)", "t-hd", "#22d3ee"], policy: ["Policy", "t-pol", "#fbbf24"] }};
+const FAM_META = {{ v5: ["v5 Value", "t-v5", "#38bdf8"], v5_bot: ["v5-bot (3-18m)", "t-bot", "#f472b6"], fow: ["FoW Value", "t-fow", "#a78bfa"], combat: ["Combat (1,359-rep)", "t-cmb", "#4ade80"], combat_hd: ["Combat HD (30-rep)", "t-hd", "#22d3ee"], policy: ["Policy", "t-pol", "#fbbf24"] }};
 
 function drawAxes(ctx, W, H, padL, padR, padT, padB, yLabel, xLabel) {{
   ctx.strokeStyle = "#475569"; ctx.lineWidth = 1.2;
@@ -222,12 +230,16 @@ function drawTrend(fam) {{
   const padL = 62, padR = 22, padT = 26, padB = 46;
   const cw = W - padL - padR, ch = H - padT - padB;
 
-  if (fam === "all" || fam === "combat") {{
-    const rawTracks = fam === "all" ? ["v5", "fow", "combat", "combat_hd"] : ["combat", "combat_hd"];
+  if (fam === "all" || fam === "combat" || fam === "v5") {{
+    const rawTracks = fam === "all"
+      ? ["v5", "v5_bot", "fow", "combat", "combat_hd"]
+      : (fam === "v5" ? ["v5", "v5_bot"] : ["combat", "combat_hd"]);
     const tracks = rawTracks.filter(f => ITERATIONS.some(r => r.family === f));
     document.getElementById("chartTitle").innerHTML = fam === "all"
       ? 'Accuracy (AUC) vs. Iteration # <span class="pill">Apples-to-Apples Series</span>'
-      : 'Combat Accuracy (AUC) vs. Iteration # <span class="pill">1,359-Replay Pool</span>';
+      : (fam === "v5"
+          ? 'Omniscient Win Prob (v5 &amp; v5-bot) vs. Iteration # <span class="pill">Apples-to-Apples Tracks</span>'
+          : 'Combat Accuracy (AUC) vs. Iteration # <span class="pill">1,359-Replay Pool</span>');
     const predRows = ITERATIONS.filter(r => tracks.includes(r.family));
     const allVals = predRows.map(r => r.value);
     const minY = Math.max(0.70, Math.min(...allVals) - 0.025);
@@ -258,6 +270,7 @@ function drawTrend(fam) {{
     drawAxes(ctx, W, H, padL, padR, padT, padB, "Accuracy (AUC)", "Iteration #");
 
     const xOf = (r) => fam === "all" ? r.iter_num : (predRows.indexOf(r) + 1);
+    const stepW = Math.min(148, Math.floor(cw / Math.max(1, tracks.length)));
     tracks.forEach((f, si) => {{
       const pts = ITERATIONS.filter(r => r.family === f);
       const col = FAM_META[f][2];
@@ -275,7 +288,6 @@ function drawTrend(fam) {{
         ctx.fillText(r.value.toFixed(4), px, py - 8);
       }});
       ctx.textAlign = "left";
-      const stepW = fam === "all" ? 142 : 185;
       ctx.fillStyle = col; ctx.fillRect(padL + si * stepW, 7, 10, 10);
       ctx.fillStyle = "#f8fafc"; ctx.font = "10.5px system-ui"; ctx.fillText(FAM_META[f][0], padL + si * stepW + 14, 16);
     }});
@@ -344,7 +356,13 @@ function drawLift() {{
 }}
 
 function renderTable(fam) {{
-  const rows = fam === "all" ? ITERATIONS : (fam === "combat" ? ITERATIONS.filter(r => r.family === "combat" || r.family === "combat_hd") : ITERATIONS.filter(r => r.family === fam));
+  const rows = fam === "all"
+    ? ITERATIONS
+    : (fam === "combat"
+        ? ITERATIONS.filter(r => r.family === "combat" || r.family === "combat_hd")
+        : (fam === "v5"
+            ? ITERATIONS.filter(r => r.family === "v5" || r.family === "v5_bot")
+            : ITERATIONS.filter(r => r.family === fam)));
   document.getElementById("rowCount").textContent = `${{rows.length}} milestones`;
   document.getElementById("logBody").innerHTML = rows.slice().reverse().map((r, idx, arr) => {{
     const [flbl, fcls] = FAM_META[r.family] || [r.family, "t-v5"];

@@ -8,8 +8,8 @@
       "title": "Omniscient Win Prob (v5)",
       "value": "0.9041",
       "unit": "AA AUC",
-      "delta": "Human Pro pre-75%: 0.781 -> 0.860 (+7.9 pp)",
-      "meta": "1,403 online replays · 97 features · 0.0 ULP swap err"
+      "delta": "v5-bot (3-18m): 0.8619 -> 0.8796 (+1.77 pp, ECE 0.0256)",
+      "meta": "Pooled 1,403 reps (Human 0.860) · Bot 800 reps (pre75 0.9967)"
     },
     {
       "family": "fow",
@@ -41,6 +41,7 @@
     {"name": "FoW v1 -> v2 Ensemble", "gain": 2.9, "unit": "pp AA AUC", "color": "#a78bfa"},
     {"name": "L2 HARASS DR-ATE Lift", "gain": 2.71, "unit": "pp Win%", "color": "#fbbf24"},
     {"name": "FoW + 60s Scout Memory", "gain": 1.8, "unit": "pp AA AUC", "color": "#c084fc"},
+    {"name": "v5-bot vs pooled (3-18m)", "gain": 1.77, "unit": "pp AA AUC", "color": "#f472b6"},
     {"name": "FoW v3 Timing Spikes", "gain": 1.7, "unit": "pp AA AUC", "color": "#818cf8"},
     {"name": "Combat v1 -> v2 (1,359-rep)", "gain": 0.28, "unit": "pp AA AUC", "color": "#4ade80"}
   ],
@@ -101,14 +102,14 @@
       "change": "Added cloak_uncontested & static_def_val to eliminate stealth/cannon-rush blind-spots."
     },
     {
-      "pr": "next",
+      "pr": "#370",
       "date": "2026-12-28",
-      "family": "v5",
+      "family": "v5_bot",
       "label": "v5-bot Calibrated + Coach Fix",
-      "short": "v5-bot\n(cal)",
+      "short": "v5-bot\n(#370)",
       "value": 0.8796,
       "metric": "AA 5-fold OOF AUC (all 3-18m)",
-      "aux": "ECE 0.0325->0.0256 · early 0.0419->0.0365 · mid AUC 0.8996",
+      "aux": "vs pooled 0.8619 (+1.77 pp) · ECE 0.0325->0.0256 · pre75 0.9967",
       "change": "Trained dedicated bot-only AI Arena v5-bot (800 replays, 8,716 balanced trajectory snapshots, phase temperatures early=0.8764 mid=0.8226 late=0.9382, pre75 AUC 0.9967). Added sustained-peak throw gating, behind-in-eco blindspot, MACRO_DEFICIT takeaway, and OUTMACROED classification fix."
     },
     {
