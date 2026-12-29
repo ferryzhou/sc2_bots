@@ -1147,9 +1147,38 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l104h_supply_hygiene_no_pylon_bursts"
     status: codified
 
+  - id: L100
+    date: "2026-12-20"
+    source: "Offline 259-Battle Calibration Audit (Terran Brier=0.275 vs 0.160 Zerg; combat.py passed 0 for near_shield_batteries and our_upgrade_adv)"
+    layer: combat
+    symptom: "BattleEval was overconfident vs sieged Terran/Medivac-Bio armies and ignored friendly Shield Batteries and upgrade differentials in live fights."
+    root_cause: "siegetanksieged/liberatorag/lurkermpburrowed shared unsieged values, Medivac+Bio healing had 0 synergy bonus, slope=2.2 was overconfident, and combat.py omitted near_shield_batteries and our_upgrade_adv."
+    safeguards:
+      - "archon/bot/battle_eval.py (boost sieged Tank/Liberator/Lurker power, add Medivac+Bio healing synergy, calibrate slope=1.5)"
+      - "archon/bot/combat.py (pass live near_shield_batteries and our_upgrade_adv into estimate_battle)"
+      - "archon/tests/test_five_pillars.py::test_l100_battle_eval_calibration"
+    status: codified
 
+  - id: L105
+    date: "2026-12-29"
+    source: "HD Frame & Game Coach Audit across live v2.32 losses (aa_5224489 PvP 4125v175, aa_5221837 PvT 4600v1425) and local v2.36 VeTerran (10:14 68% participation 1825v50)"
+    layer: combat
+    symptom: "Fast Zealots/Stalkers sprinted 14-16 tiles ahead of slow Colossi/Immortals to die 2v9/3v15; battle_retreat then move-commanded slow Immortals/Colossi without firing toward a contested natural and ping-ponged back out every 4.0s."
+    root_cause: "combat.py only checked straggling reinforcements behind main_centroid, never paced vanguard ahead of slow backbone, retreated to natural rally even when enemies stood at the natural, issued blind u.move() with a 4-tile AFK deadzone, and had no hysteresis ramp-hold after battle_retreat."
+    safeguards:
+      - "archon/bot/combat.py (find_overextended_vanguard paces fast vanguard to 5-tile screen ahead of backbone cluster)"
+      - "archon/bot/combat.py (choose_safe_retreat_point falls back to high-ground ramp when natural is contested; select_retreat_volley_target fires ready volleys when caught in range; _defend_hold_ramp hysteresis enter<0.34/exit>=0.42)"
+      - "archon/tests/test_five_pillars.py::test_l105_vanguard_cohesion_and_safe_stutter_retreat"
+    status: codified
 
-
-
-
-
+  - id: L106
+    date: "2026-12-29"
+    source: "Game Coach Audit across live v2.32 losses (16 MINERAL_LINE_RAID fights: 13-45 Probes killed per raid) and local v2.36 Clicadinha (25 Probes) & who (18 Probes)"
+    layer: combat
+    symptom: "Full-HP Probes died in droves to Banelings/Zerglings/Ravagers/Marauders and mid/late-game Probes suicide-attacked into large armies whenever standing defenders fell below 4."
+    root_cause: "probe.py only evacuated Probes AFTER shield<35% or hp<85% (too late vs splash/high-DPS raids), lacked safe-Nexus evacuation routing, and applied early-rush melee Probe-pull with zero game-time or enemy-count cap."
+    safeguards:
+      - "archon/bot/skills/probe.py (proactive full-HP evacuation vs splash/shredders and uncontested mid/late raids to closest clear Nexus; cap early-rush Probe-pull strictly to <240s, <=24 probes, <=10 raiders)"
+      - "archon/bot/combat.py (trigger ProbeSkill whenever any enemy is <=14 tiles from a Nexus)"
+      - "archon/tests/test_five_pillars.py::test_l106_proactive_mineral_line_evacuation_no_midgame_pull"
+    status: codified
