@@ -475,14 +475,19 @@ def test_accuracy_dashboard_renders(tmp_path: Path) -> None:
         render_markdown_log,
     )
 
+    import re
     hist = load_accuracy_history()
     assert len(hist.get("iterations", [])) >= 10
     assert len(hist.get("kpis", [])) == 4
+    for it in hist["iterations"]:
+        assert re.fullmatch(r"#\d+", str(it.get("pr", ""))), f"Expected numeric PR label, got {it.get('pr')!r}"
     md = render_markdown_log(hist, tmp_path / "MODEL_ACCURACY_LOG.md")
     assert "Omniscient Win Prob (v5)" in md and "0.9041" in md
+    assert "#370" in md and "v5-bot" in md
     out_html = render_dashboard_html(hist, tmp_path / "dashboard.html")
     htxt = out_html.read_text(encoding="utf-8")
     assert "Model Accuracy" in htxt and "trendChart" in htxt
+    assert "#370" in htxt and "v5-bot" in htxt and "v5_bot" in htxt
 
 
 def test_replay_player_gz_deeplinks(tmp_path: Path) -> None:
