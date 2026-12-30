@@ -1182,3 +1182,16 @@ lessons:
       - "archon/bot/combat.py (trigger ProbeSkill whenever any enemy is <=14 tiles from a Nexus)"
       - "archon/tests/test_five_pillars.py::test_l106_proactive_mineral_line_evacuation_no_midgame_pull"
     status: codified
+
+  - id: L107
+    date: "2026-12-29"
+    source: "17-Replay Upgrade Timing Audit across 11 online v2.32 losses + 6 local v2.37 games (Charge 100/100 hijacked Twilight ahead of Blink 150/150 in every PvT/PvZ; Blink delayed 4-6m, ETL delayed 4.5-6m, +1 Attack delayed 2-3.5m behind opponents)"
+    layer: macro
+    symptom: "Ready powered TwilightCouncil, RoboticsBay, TemplarArchive, and Forge structures sat idle for 2-6 minutes behind WarpGate Stalker/Zealot spending, and cheaper Charge (100/100) stole TwilightCouncil ahead of Blink (150/150) in PvT/PvZ."
+    root_cause: "UpgradeController sat at the bottom of MacroPlan after SpawnController with zero reservation in allocator.py and iterated past unaffordable higher-priority upgrades to start cheaper ones on the same building; 0-gas Forge placement was also blocked by Robo/Stargate gas reservations."
+    safeguards:
+      - "archon/bot/allocator.py (Tier 2d zero-greed priority upgrade budget slot strictly gated on total_army>=10 and posture!=DEFEND; gas-independent allow_forge_build)"
+      - "archon/bot/macro.py (find_next_priority_upgrades enforces strict per-building priority so Charge never hijacks Blink; directly starts budgeted top upgrade before SpawnController)"
+      - "archon/tests/test_five_pillars.py::test_l107_upgrade_continuity_and_priority_discipline"
+    status: codified
+
