@@ -37,21 +37,36 @@ NEVER_PULL_AGAINST = {
 
 
 # High-lethality mineral-line raiders that shred full-HP Probes before injured-only evacuation can react
-PROACTIVE_EVAC_THREATS = NEVER_PULL_AGAINST | {
+CLOAKED_GROUND_SHREDDERS = {
+    UnitID.BANSHEE,
+    UnitID.DARKTEMPLAR,
+    UnitID.LURKERMPBURROWED,
+    UnitID.WIDOWMINEBURROWED,
+    UnitID.GHOST,
+}
+
+PROACTIVE_EVAC_THREATS = NEVER_PULL_AGAINST | CLOAKED_GROUND_SHREDDERS | {
     UnitID.ORACLE,
     UnitID.REAPER,
     UnitID.ADEPT,
     UnitID.ZEALOT,
     UnitID.MARAUDER,
+    UnitID.MARINE,
     UnitID.RAVAGER,
+    UnitID.MUTALISK,
+    UnitID.LIBERATORAG,
+    UnitID.VOIDRAY,
+    UnitID.BATTLECRUISER,
 }
 
 
 def _find_safe_nexus_retreat(bot, probe, combat_threats) -> object | None:
     """Return the position of the closest friendly ready Nexus with no nearby combat raiders."""
-    if bot is None or not hasattr(bot, "townhalls"):
+    if bot is None or not getattr(bot, "townhalls", None):
         return None
     ths = getattr(bot.townhalls, "ready", bot.townhalls)
+    if not ths:
+        return None
     safe = [
         th.position
         for th in ths
@@ -85,11 +100,18 @@ class ProbeSkill(UnitSkill):
                     p.move(dodge_pt)
                     evacuated_tags.add(p.tag)
 
+        # L106b: Include unrevealed cloaked shimmers (Banshee/DT/Lurker/Mine) for evacuation even though
+        # Probes cannot attack them; keep melee-pull `threats` strictly visible & attackable.
+        evac_threats = [
+            e
+            for e in ctx.enemies
+            if e.type_id not in WORKER_TYPES
+            and (getattr(e, "can_attack_ground", False) or e.type_id in CLOAKED_GROUND_SHREDDERS)
+        ]
         threats = [e for e in ctx.enemies if e.can_attack_ground and (not e.is_cloaked or e.is_revealed)]
-        if not threats:
+        if not evac_threats and not threats:
             return
 
-        combat_threats = [e for e in threats if e.type_id not in WORKER_TYPES]
         ground_defenders = [
             a for a in ctx.allies if a.type_id not in WORKER_TYPES and getattr(a, "can_attack_ground", False)
         ]
@@ -106,31 +128,32 @@ class ProbeSkill(UnitSkill):
             game_time < 240.0
             and len(probes) <= 24
             and len(non_worker_intruders) <= 10
-            and not any(e.type_id in NEVER_PULL_AGAINST for e in threats)
+            and not any(e.type_id in NEVER_PULL_AGAINST for e in evac_threats)
         )
 
-        # 1. Evacuate injured Probes, OR proactively evacuate full-HP Probes threatened by splash/worker-shredders
-        #    (Banelings, Hellions, Oracles, DTs, Marauders, etc.) or uncontested mid/late mineral-line raids (L106).
+        # 1. Evacuate injured Probes, OR proactively evacuate full-HP Probes threatened by splash/worker-shredders,
+        #    unrevealed cloaked raiders (Banshees/DTs), or uncontested mid/late mineral-line raids (L106/L106b).
         for p in probes:
             if p.tag in evacuated_tags:
                 continue
-            close = [t for t in combat_threats if p.distance_to(t) <= 6.5]
+            close = [t for t in evac_threats if p.distance_to(t) <= 7.0]
             if not close:
                 continue
             is_injured = p.shield_percentage < 0.35 or p.health_percentage < 0.85
-            has_splash_or_shredder = any(
+            has_unrevealed_cloak = any(getattr(t, "is_cloaked", False) and not getattr(t, "is_revealed", True) for t in close)
+            has_splash_or_shredder = has_unrevealed_cloak or any(
                 t.type_id in (NEVER_PULL_AGAINST if early_rush_pull_eligible else PROACTIVE_EVAC_THREATS)
                 for t in close
             )
             uncontested_raid = False
             if not early_rush_pull_eligible and not has_splash_or_shredder:
-                near_raiders = [t for t in combat_threats if p.distance_to(t) <= 7.5]
+                near_raiders = [t for t in evac_threats if p.distance_to(t) <= 7.5]
                 if len(near_raiders) >= 3:
                     near_defs = [a for a in ground_defenders if p.distance_to(a) <= 10.0]
                     uncontested_raid = len(near_defs) < max(2, len(near_raiders) // 2)
 
             if is_injured or has_splash_or_shredder or uncontested_raid:
-                safe_nx = _find_safe_nexus_retreat(ctx.bot, p, combat_threats)
+                safe_nx = _find_safe_nexus_retreat(ctx.bot, p, evac_threats)
                 if safe_nx is not None and p.distance_to(safe_nx) > 7.0:
                     p.move(safe_nx)
                 elif ctx.bot is not None:
