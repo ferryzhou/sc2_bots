@@ -97,6 +97,7 @@ class ProductionState:
     has_cyber: bool = True
     has_ready_gate: bool = True
     existing_batteries: int = 0
+    next_upgrade_cost: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +123,8 @@ class AllocationDecision:
     remaining_vespene: int
     allow_shield_battery: bool = True
     prioritize_gateway_spawn: bool = False
+    allow_upgrade_priority: bool = False
+    allow_forge_build: bool = False
 
 
 @dataclass
@@ -631,6 +634,30 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         and (tech_reserved_m == 0 or state.workers < 26 or budget.avail_m >= 50)
     )
 
+    # Tier 2d (L107): Zero-greed priority upgrade continuity on already-ready idle structures
+    # (Twilight/RoboBay/TemplarArchive/Forge/CyberCore). Runs strictly AFTER Tier 0-2 essentials,
+    # Robo/Stargate production, and critical defense, and ONLY when we have >=10 standing units
+    # and are not in DEFEND, so 100-125m WarpGate warps never starve Blink/ETL/+1/+2 for 3-6 min.
+    allow_upgrade_priority = False
+    if (
+        state.next_upgrade_cost is not None
+        and not plan.freeze_gas_and_tech
+        and not natural_reserved
+        and not critical_army_shortage
+        and plan.posture != Posture.DEFEND
+        and total_army >= 10
+    ):
+        um, ug = state.next_upgrade_cost
+        allow_upgrade_priority, _ = _budget_building(
+            True,
+            um,
+            ug,
+            budget,
+            allow_reserve=(tech_reserved_m == 0 and tech_reserved_g == 0),
+            max_min_gap=60,
+            max_gas_gap=50,
+        )
+
     # Tier 3: Normal Gateway/WarpGate allocation
     if not critical_army_shortage and not natural_reserved and state.idle_gates > 0:
         train_gateway, _, _ = _allocate_facility(
@@ -650,6 +677,8 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         and tech_reserved_m == 0
         and (tech_reserved_g == 0 or state.vespene >= 300)
     )
+    # Forge costs 0 gas (150m/0g), so Robo/Stargate gas reservations should not stall Forge #1/#2
+    allow_forge_build = (not plan.freeze_gas_and_tech) and (not natural_reserved) and tech_reserved_m == 0
 
     return AllocationDecision(
         allow_workers=allow_workers,
@@ -671,6 +700,8 @@ def allocate_production(state: ProductionState, plan: Plan) -> AllocationDecisio
         remaining_vespene=budget.avail_g,
         allow_shield_battery=allow_shield_battery,
         prioritize_gateway_spawn=critical_army_shortage and bool(train_gateway),
+        allow_upgrade_priority=allow_upgrade_priority,
+        allow_forge_build=allow_forge_build,
     )
 
 

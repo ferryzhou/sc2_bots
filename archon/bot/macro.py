@@ -16,12 +16,79 @@ from ares.behaviors.macro import (
     SpawnController,
     UpgradeController,
 )
+from sc2.dicts.unit_research_abilities import RESEARCH_INFO
+from sc2.dicts.upgrade_researched_from import UPGRADE_RESEARCHED_FROM
 from sc2.ids.ability_id import AbilityId
 from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId as UnitID
+from sc2.ids.upgrade_id import UpgradeId
 
 from bot.allocator import ProductionState, UNIT_TECH_REQ, allocate_production
 from bot.types import Plan, Posture
+
+# Exact LotV (minerals, vespene) upgrade costs for unified ProductionAllocator budgeting (L107)
+UPGRADE_COSTS: dict[UpgradeId, tuple[int, int]] = {
+    UpgradeId.WARPGATERESEARCH: (50, 50),
+    UpgradeId.BLINKTECH: (150, 150),
+    UpgradeId.CHARGE: (100, 100),
+    UpgradeId.EXTENDEDTHERMALLANCE: (150, 150),
+    UpgradeId.PSISTORMTECH: (200, 200),
+    UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1: (100, 100),
+    UpgradeId.PROTOSSGROUNDWEAPONSLEVEL2: (150, 150),
+    UpgradeId.PROTOSSGROUNDWEAPONSLEVEL3: (200, 200),
+    UpgradeId.PROTOSSGROUNDARMORSLEVEL1: (100, 100),
+    UpgradeId.PROTOSSGROUNDARMORSLEVEL2: (150, 150),
+    UpgradeId.PROTOSSGROUNDARMORSLEVEL3: (200, 200),
+    UpgradeId.PROTOSSSHIELDSLEVEL1: (150, 150),
+    UpgradeId.PROTOSSSHIELDSLEVEL2: (225, 225),
+    UpgradeId.PROTOSSSHIELDSLEVEL3: (300, 300),
+    UpgradeId.PROTOSSAIRWEAPONSLEVEL1: (100, 100),
+    UpgradeId.PROTOSSAIRWEAPONSLEVEL2: (175, 175),
+    UpgradeId.PROTOSSAIRWEAPONSLEVEL3: (250, 250),
+    UpgradeId.PROTOSSAIRARMORSLEVEL1: (150, 150),
+    UpgradeId.PROTOSSAIRARMORSLEVEL2: (225, 225),
+    UpgradeId.PROTOSSAIRARMORSLEVEL3: (300, 300),
+}
+
+
+def find_next_priority_upgrades(
+    bot, upgrades: tuple[UpgradeId, ...]
+) -> list[tuple[UpgradeId, object, tuple[int, int]]]:
+    """L107: Return at most 1 highest-priority researchable upgrade per idle powered upgrade building.
+
+    Strictly preserves Plan.upgrades priority per building so a cheaper lower-priority upgrade
+    (e.g. Charge 100/100) can NEVER hijack an idle TwilightCouncil ahead of Blink (150/150),
+    while distinct idle buildings (e.g. Twilight + Forge, or 2 Forges) can research in parallel.
+    """
+    idle_by_type: dict[UnitID, list] = {}
+    selected: list[tuple[UpgradeId, object, tuple[int, int]]] = []
+    for u in upgrades:
+        if u == UpgradeId.WARPGATERESEARCH:
+            continue
+        if bot.already_pending_upgrade(u) > 0:
+            continue
+        b_type = UPGRADE_RESEARCHED_FROM.get(u)
+        if b_type is None:
+            continue
+        info = RESEARCH_INFO.get(b_type, {}).get(u)
+        if not info:
+            continue
+        if b_type not in idle_by_type:
+            idle_by_type[b_type] = [s for s in bot.structures(b_type).ready.idle if getattr(s, "is_powered", True)]
+        pool = idle_by_type[b_type]
+        if not pool:
+            continue
+        ability = info["ability"]
+        match_idx = next((idx for idx, b in enumerate(pool) if ability in getattr(b, "abilities", ())), None)
+        if match_idx is None:
+            continue
+        building = pool.pop(match_idx)
+        cost = UPGRADE_COSTS.get(u)
+        if cost is None and hasattr(bot, "calculate_cost"):
+            c = bot.calculate_cost(u)
+            cost = (int(c.minerals), int(c.vespene))
+        selected.append((u, building, cost or (150, 150)))
+    return selected
 
 
 class MacroExecutor:
@@ -45,7 +112,9 @@ class MacroExecutor:
             # Let ares build runner drive the opening; only assist supply & worker safety
             return
 
-        state = self._build_production_state(bot, plan)
+        priority_upgrades = find_next_priority_upgrades(bot, plan.upgrades) if plan.upgrades else []
+        next_up_cost = priority_upgrades[0][2] if priority_upgrades else None
+        state = self._build_production_state(bot, plan, next_upgrade_cost=next_up_cost)
         decision = allocate_production(state, plan)
 
         # Execute Tier 0/1 direct tech-facility training (Observer, Robo, Stargate) on powered structures
@@ -58,6 +127,14 @@ class MacroExecutor:
         idle_sgs = [s for s in bot.structures(UnitID.STARGATE).ready.idle if s.is_powered]
         for unit_id, sg in zip(decision.train_stargate, idle_sgs):
             sg.train(unit_id)
+
+        # Tier 2d (L107): Directly start the top-priority upgrade budgeted by ProductionAllocator
+        # BEFORE WarpGate/Gateway spawning so Stalker/Zealot warps cannot starve Blink/ETL/+1/+2.
+        if decision.allow_upgrade_priority and priority_upgrades:
+            top_up, top_b, _ = priority_upgrades[0]
+            if bot.can_afford(top_up):
+                top_b.research(top_up)
+                priority_upgrades = priority_upgrades[1:]
 
         # L089: Ensure 1 Sentry once CyberCore is ready (t>=150s, not gas-frozen, >=2 bases or t>=200s)
         # for Guardian Shield + unlimited free Hallucination Phoenix active scouting (P1 base_mae/army_vis).
@@ -265,20 +342,19 @@ class MacroExecutor:
         if decision.train_gateway and not decision.prioritize_gateway_spawn:
             _add_gateway_spawns()
 
-        # 10. Tier 4: Secondary tech structures & upgrades strictly AFTER Tier 0-3 production
-        #     so upgrades can never steal budget from WarpGate warps or RoboticsBay/TemplarArchive.
+        # 10. Tier 4: Secondary tech structures strictly AFTER Tier 0-3 production
         if decision.allow_secondary_tech:
             if not high_gas_tech_priority:
                 _add_secondary_tech()
 
-            if plan.target_forges > 0:
-                forges = bot.structures(UnitID.FORGE).amount + int(bot.already_pending(UnitID.FORGE))
-                if forges < plan.target_forges:
-                    macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.FORGE))
+        # L107: Forge costs 0 gas (150m/0g), so allow Forge placement whenever tech_reserved_m == 0
+        if (decision.allow_secondary_tech or decision.allow_forge_build) and plan.target_forges > 0:
+            forges = bot.structures(UnitID.FORGE).amount + int(bot.already_pending(UnitID.FORGE))
+            if forges < plan.target_forges:
+                macro.add(BuildStructure(base_location=base_loc, structure_id=UnitID.FORGE))
 
-        # 10b. Tier 4 Upgrades (L096): run whenever allow_secondary_tech, OR after 08:00 from true
-        #      unreserved surplus (>=250m & >=200g) so continuous late-game Stargate/Robo tech
-        #      reservations never stall Forges/Twilight/RoboBay/TemplarArchive for 20+ minutes.
+        # 10b. Tier 4 Upgrades (L096/L107): pass ONLY per-building-priority filtered upgrades so a cheaper
+        #      lower-priority upgrade (e.g. Charge 100/100) can NEVER hijack Twilight ahead of Blink (150/150).
         late_upgrade_continuity = (
             bot.time >= 480.0
             and not plan.freeze_gas_and_tech
@@ -286,18 +362,22 @@ class MacroExecutor:
             and decision.remaining_minerals >= 250
             and decision.remaining_vespene >= 200
         )
+        remaining_priority_ups = [u for u, _, _ in priority_upgrades]
         if plan.upgrades and (decision.allow_secondary_tech or late_upgrade_continuity):
-            macro.add(
-                UpgradeController(
-                    list(plan.upgrades),
-                    base_location=base_loc,
-                    auto_tech_up_enabled=False,
+            if remaining_priority_ups:
+                macro.add(
+                    UpgradeController(
+                        remaining_priority_ups,
+                        base_location=base_loc,
+                        auto_tech_up_enabled=False,
+                    )
                 )
-            )
 
         bot.register_behavior(macro)
 
-    def _build_production_state(self, bot, plan: Plan) -> ProductionState:
+    def _build_production_state(
+        self, bot, plan: Plan, *, next_upgrade_cost: tuple[int, int] | None = None
+    ) -> ProductionState:
         prod_count = (
             bot.structures({UnitID.GATEWAY, UnitID.WARPGATE, UnitID.ROBOTICSFACILITY, UnitID.STARGATE}).ready.amount
         )
@@ -382,6 +462,7 @@ class MacroExecutor:
             has_cyber=has_cyber,
             has_ready_gate=has_ready_gate,
             existing_batteries=existing_batteries,
+            next_upgrade_cost=next_upgrade_cost,
         )
 
     def _morph_archons(self, bot) -> None:

@@ -1541,8 +1541,134 @@ class FivePillarTests(unittest.TestCase):
         self.assertEqual(len(attackers), 0, "Mid-game Probes must NEVER suicide-attack into 12 Zerglings")
         self.assertEqual(len(evacuated_to_main), len(probes), "All raided full-HP Natural Probes must evacuate to clear Main Nexus")
 
+    def test_l107_upgrade_continuity_and_priority_discipline(self) -> None:
+        """L107: Strict per-building upgrade priority (Blink before Charge) + zero-greed Tier 2d upgrade budgeting."""
+        from types import SimpleNamespace
+        from sc2.ids.ability_id import AbilityId
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.ids.upgrade_id import UpgradeId
+        from bot.allocator import ProductionState, allocate_production
+        from bot.macro import find_next_priority_upgrades
+        from bot.strategy import compute_plan
+        from bot.types import EnemyRead, MacroSnapshot, Posture
+
+        class _FakeStructList(list):
+            @property
+            def ready(self):
+                return self
+
+            @property
+            def idle(self):
+                return self
+
+        twilight = SimpleNamespace(is_powered=True, abilities={AbilityId.RESEARCH_BLINK, AbilityId.RESEARCH_CHARGE})
+        forge1 = SimpleNamespace(
+            is_powered=True,
+            abilities={
+                AbilityId.FORGERESEARCH_PROTOSSGROUNDWEAPONSLEVEL1,
+                AbilityId.FORGERESEARCH_PROTOSSGROUNDARMORLEVEL1,
+            },
+        )
+        forge2 = SimpleNamespace(
+            is_powered=True,
+            abilities={
+                AbilityId.FORGERESEARCH_PROTOSSGROUNDWEAPONSLEVEL1,
+                AbilityId.FORGERESEARCH_PROTOSSGROUNDARMORLEVEL1,
+            },
+        )
+        rb = SimpleNamespace(is_powered=True, abilities={AbilityId.RESEARCH_EXTENDEDTHERMALLANCE})
+        fake_bot = SimpleNamespace(
+            already_pending_upgrade=lambda u: 1.0 if u == UpgradeId.WARPGATERESEARCH else 0.0,
+            structures=lambda uid: _FakeStructList(
+                [twilight]
+                if uid == UnitID.TWILIGHTCOUNCIL
+                else [forge1, forge2]
+                if uid == UnitID.FORGE
+                else [rb]
+                if uid == UnitID.ROBOTICSBAY
+                else []
+            ),
+        )
+        plan_ups = (
+            UpgradeId.WARPGATERESEARCH,
+            UpgradeId.BLINKTECH,
+            UpgradeId.EXTENDEDTHERMALLANCE,
+            UpgradeId.CHARGE,
+            UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1,
+            UpgradeId.PROTOSSGROUNDARMORSLEVEL1,
+        )
+        selected = find_next_priority_upgrades(fake_bot, plan_ups)
+        selected_ids = [u for u, _, _ in selected]
+        self.assertEqual(
+            selected_ids,
+            [
+                UpgradeId.BLINKTECH,
+                UpgradeId.EXTENDEDTHERMALLANCE,
+                UpgradeId.PROTOSSGROUNDWEAPONSLEVEL1,
+                UpgradeId.PROTOSSGROUNDARMORSLEVEL1,
+            ],
+            "Charge must NEVER hijack idle Twilight ahead of Blink, while 2 Forges + RoboBay queue in parallel",
+        )
+        self.assertIsNot(selected[2][1], selected[3][1], "Two Forges must be assigned distinct structures")
+
+        # 2. Allocator zero-greed guards: prioritize upgrades on established 3-base macro,
+        #    never steal from 3rd Nexus reservation, <10 army, or active DEFEND.
+        snap_macro = MacroSnapshot(
+            time=360.0, minerals=160, vespene=160, supply_used=76, supply_cap=90, supply_left=14,
+            workers=42, bases=3, pending_bases=0, gateways=7, robos=2, stargates=0, forges=1,
+            has_cyber=True, has_twilight=True, has_robo_bay=True, has_templar=False,
+            army_value=2400.0, army_supply=28.0, opening_complete=True,
+        )
+        plan_macro = compute_plan(snap_macro, EnemyRead(race="Terran", seen_bases=2, seen_siege_tanks=True))
+        base_kw = dict(
+            minerals=160, vespene=160, supply_left=14, idle_robos=0, idle_stargates=0, idle_gates=4,
+            total_gates=7, pending_gates=0, total_bases=3, workers=42,
+            ready_tech=frozenset({UnitID.CYBERNETICSCORE, UnitID.ROBOTICSBAY}),
+            total_robos=2, total_stargates=0, next_upgrade_cost=(150, 150),
+        )
+        dec_ok = allocate_production(
+            ProductionState(unit_counts={UnitID.STALKER: 8, UnitID.ZEALOT: 4}, **base_kw), plan_macro
+        )
+        self.assertTrue(dec_ok.allow_upgrade_priority, "Must budget Blink/ETL (150/150) ahead of WarpGate warps once army>=10")
+
+        dec_small_army = allocate_production(
+            ProductionState(unit_counts={UnitID.STALKER: 4, UnitID.ZEALOT: 2}, **base_kw), plan_macro
+        )
+        self.assertFalse(dec_small_army.allow_upgrade_priority, "Zero-greed: never steal budget from WarpGates when total_army < 10")
+
+        from dataclasses import replace
+
+        dec_defend = allocate_production(
+            ProductionState(unit_counts={UnitID.STALKER: 8, UnitID.ZEALOT: 4}, **base_kw),
+            replace(plan_macro, posture=Posture.DEFEND),
+        )
+        self.assertFalse(dec_defend.allow_upgrade_priority, "Zero-greed: never steal budget during active DEFEND")
+
+        # 3. Decoupled short-horizon reservation protects gas (0 Stalkers at 120m/120g) and full M+G at 120m/135g
+        dec_res = allocate_production(
+            ProductionState(
+                unit_counts={UnitID.STALKER: 8, UnitID.ZEALOT: 4},
+                **{**base_kw, "minerals": 120, "vespene": 120},
+            ),
+            plan_macro,
+        )
+        self.assertFalse(dec_res.allow_upgrade_priority)
+        self.assertGreaterEqual(dec_res.reserved_vespene, 150, "Must reserve 150g briefly so Stalkers don't starve Blink/ETL")
+        self.assertNotIn(UnitID.STALKER, dec_res.train_gateway, "Must not warp gas-spending Stalker while saving for Blink/ETL")
+
+        dec_res2 = allocate_production(
+            ProductionState(
+                unit_counts={UnitID.STALKER: 8, UnitID.ZEALOT: 4},
+                **{**base_kw, "minerals": 120, "vespene": 135},
+            ),
+            plan_macro,
+        )
+        self.assertEqual(len(dec_res2.train_gateway), 0, "Once gas is <=25 away, hold minerals briefly so Blink/ETL starts immediately")
+        self.assertGreaterEqual(dec_res2.reserved_minerals, 150)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
 
 
