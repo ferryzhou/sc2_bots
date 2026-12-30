@@ -1666,9 +1666,123 @@ class FivePillarTests(unittest.TestCase):
         self.assertEqual(len(dec_res2.train_gateway), 0, "Once gas is <=25 away, hold minerals briefly so Blink/ETL starts immediately")
         self.assertGreaterEqual(dec_res2.reserved_minerals, 150)
 
+    def test_l106b_cloaked_banshee_probe_evacuation(self) -> None:
+        """L106b: Probes must proactively evacuate to a clear Nexus from unrevealed cloaked Banshees/DTs."""
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.skills.probe import ProbeSkill
+        from bot.types import Posture, SkillContext
+
+        class _MockU:
+            def __init__(self, tag, uid, pos, *, cloaked=False, revealed=True):
+                self.tag = tag
+                self.type_id = uid
+                self.position = Point2(pos)
+                self.shield_percentage = 1.0
+                self.health_percentage = 1.0
+                self.health = 20.0
+                self.shield = 20.0
+                self.can_attack_ground = True
+                self.is_cloaked = cloaked
+                self.is_revealed = revealed
+                self.orders = []
+
+            def distance_to(self, o):
+                return self.position.distance_to(o.position if hasattr(o, "position") else o)
+
+            def move(self, pt):
+                self.orders.append(("move", pt))
+
+            def attack(self, tgt):
+                self.orders.append(("attack", tgt))
+
+        main_nx = SimpleNamespace(position=Point2((37.0, 145.0)))
+        nat_nx = SimpleNamespace(position=Point2((58.0, 118.0)))
+        fake_bot = SimpleNamespace(time=420.0, townhalls=SimpleNamespace(ready=[main_nx, nat_nx]), state=SimpleNamespace(effects=[]))
+        probes = [_MockU(i, UnitID.PROBE, (57.0 + i * 0.3, 118.0)) for i in range(1, 9)]
+        cloaked_banshee = _MockU(99, UnitID.BANSHEE, (59.0, 118.0), cloaked=True, revealed=False)
+        ProbeSkill().execute(
+            SkillContext(
+                bot=fake_bot, units=probes, allies=[], enemies=[cloaked_banshee],
+                target=nat_nx.position, retreat_point=main_nx.position,
+                posture=Posture.DEFEND, grid=None, air_grid=None,
+            )
+        )
+        evacuated = [p for p in probes if any(o[0] == "move" and o[1] == main_nx.position for o in p.orders)]
+        self.assertEqual(len(evacuated), len(probes), "Full-HP Probes must evacuate to clear Main Nexus vs unrevealed cloaked Banshee")
+
+    def test_l108_charge_zealot_outer_base_runby(self) -> None:
+        """L108: Charge-Zealot runby picks non-PF outer expansion, respects strict safety gates, and focuses workers."""
+        from types import SimpleNamespace
+        from sc2.ids.unit_typeid import UnitTypeId as UnitID
+        from sc2.position import Point2
+        from bot.combat import pick_runby_target, select_zealot_runby_squad, step_zealot_runby
+        from bot.types import Posture
+
+        class _MockZ:
+            def __init__(self, tag, uid, pos, *, hp=100.0):
+                self.tag = tag
+                self.type_id = uid
+                self.position = Point2(pos)
+                self.health = hp
+                self.health_percentage = 1.0
+                self.is_flying = False
+                self.is_cloaked = False
+                self.is_revealed = True
+                self.orders = []
+
+            def move(self, pt):
+                self.orders.append(("move", pt))
+
+            def attack(self, tgt):
+                self.orders.append(("attack", tgt))
+
+        enemy_main = Point2((140.0, 140.0))
+        enemy_pf = _MockZ(100, UnitID.PLANETARYFORTRESS, (110.0, 140.0))
+        enemy_cc = _MockZ(101, UnitID.ORBITALCOMMAND, (140.0, 95.0))
+        main_obj = Point2((100.0, 120.0))
+        tgt = pick_runby_target(
+            enemy_main, [enemy_main, Point2((140.0, 115.0)), enemy_cc.position],
+            [enemy_pf, enemy_cc], main_obj, [Point2((30.0, 30.0))],
+        )
+        self.assertEqual(tgt, enemy_cc.position, "Must target outer non-PF OrbitalCommand and skip PlanetaryFortress")
+
+        zealots = [_MockZ(i, UnitID.ZEALOT, (80.0 + i, 80.0)) for i in range(1, 10)]
+        # Gate checks: no Charge / DEFEND / low supply -> empty
+        self.assertEqual(
+            select_zealot_runby_squad(
+                zealots=zealots, combat_supply=60.0, has_charge=False, posture=Posture.ATTACK,
+                home_threat_value=0.0, air_share=0.0, now=500.0, next_runby_t=0.0, raid_target=tgt,
+            ),
+            [],
+        )
+        self.assertEqual(
+            select_zealot_runby_squad(
+                zealots=zealots, combat_supply=60.0, has_charge=True, posture=Posture.DEFEND,
+                home_threat_value=0.0, air_share=0.0, now=500.0, next_runby_t=0.0, raid_target=tgt,
+            ),
+            [],
+        )
+        chosen = select_zealot_runby_squad(
+            zealots=zealots, combat_supply=60.0, has_charge=True, posture=Posture.ATTACK,
+            home_threat_value=0.0, air_share=0.0, now=500.0, next_runby_t=0.0, raid_target=tgt,
+        )
+        self.assertEqual(len(chosen), 4, "Must peel exactly 4 Charge Zealots when main army is strong & safe")
+
+        # Runby micro: en-route moves past distant enemies; on arrival attacks workers before CC
+        z_far = _MockZ(1, UnitID.ZEALOT, (90.0, 95.0))
+        z_arrived = _MockZ(2, UnitID.ZEALOT, (136.0, 95.0))
+        scv = _MockZ(200, UnitID.SCV, (142.0, 96.0), hp=45.0)
+        mid_marine = _MockZ(201, UnitID.MARINE, (98.0, 95.0))
+        step_zealot_runby([z_far, z_arrived], enemy_cc.position, [scv, mid_marine], [enemy_cc])
+        self.assertEqual(z_far.orders[-1], ("move", enemy_cc.position), "En-route Zealot must bypass mid-map Marine")
+        self.assertEqual(z_arrived.orders[-1], ("attack", scv), "Arrived Zealot must prioritize SCV over CC")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
 
 
 

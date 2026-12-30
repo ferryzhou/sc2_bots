@@ -1195,3 +1195,26 @@ lessons:
       - "archon/tests/test_five_pillars.py::test_l107_upgrade_continuity_and_priority_discipline"
     status: codified
 
+  - id: L106b
+    date: "2026-12-29"
+    source: "v2.38 Replay Audit vs who (005341 PvT: 6-8 cloaked Banshees slaughtered 27+24=51 Probes while ProbeSkill ignored unrevealed cloaked shimmers)"
+    layer: combat
+    symptom: "Full-HP Probes sat mining under cloaked Banshees/DTs and flying worker-shredders (Banshee/Mutalisk/Liberator/Marine/VoidRay) because ProbeSkill filtered out unrevealed cloaked enemies before evacuation."
+    root_cause: "probe.py gated all threats on (not is_cloaked or is_revealed) and omitted Banshee/Mutalisk/Liberator/Marine/VoidRay/BC from PROACTIVE_EVAC_THREATS."
+    safeguards:
+      - "archon/bot/skills/probe.py (include CLOAKED_GROUND_SHREDDERS in evac_threats even when unrevealed and add air/bio worker-shredders to PROACTIVE_EVAC_THREATS)"
+      - "archon/tests/test_five_pillars.py::test_l106b_cloaked_banshee_probe_evacuation"
+    status: codified
+
+  - id: L108
+    date: "2026-12-29"
+    source: "Game Coach Online v2.32 Audit (HARASS was #1 missed lever: 60x across 10 games, +291.2 pp) & v2.38 VeTerran 29.4m stalemate (8 Terran bases mined unharassed while 14 Zealots suicided frontally)"
+    layer: combat
+    symptom: "100% of ArchonBot's army moved as one deathball with zero multi-prong harassment, allowing opponents to mine 4-8 bases uncontested."
+    root_cause: "CombatCoordinator had no multi-prong counter-raid squad or outer-expansion worker-raid targeting."
+    safeguards:
+      - "archon/bot/combat.py (pick_runby_target, select_zealot_runby_squad, step_zealot_runby, CombatCoordinator._step_runby: peel 4 healthy Charge Zealots to outer non-PF enemy expansions when combat_supply>=52, >=8 Zealots, posture!=DEFEND, home_threat==0, 55s cooldown; isolated from main_army cohesion/BattleEval)"
+      - "archon/tests/test_five_pillars.py::test_l108_charge_zealot_outer_base_runby"
+    status: codified
+
+

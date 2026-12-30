@@ -497,6 +497,127 @@ def select_retreat_volley_target(unit, enemies: Sequence, ready_cd: float) -> ob
     return cands[0][2]
 
 
+ENEMY_RUNBY_TH_TYPES = {
+    UnitID.NEXUS,
+    UnitID.COMMANDCENTER,
+    UnitID.ORBITALCOMMAND,
+    UnitID.HATCHERY,
+    UnitID.LAIR,
+    UnitID.HIVE,
+}
+WORKER_UNIT_TYPES = {UnitID.PROBE, UnitID.SCV, UnitID.DRONE, UnitID.MULE}
+
+
+def pick_runby_target(
+    enemy_start: Point2 | None,
+    expansion_locations: Sequence[Point2],
+    enemy_structures: Sequence,
+    main_objective: Point2,
+    own_townhalls: Sequence[Point2],
+    runby_idx: int = 0,
+) -> Point2 | None:
+    """L108: Pick an undefended outer enemy expansion >=20 tiles from main_objective (never a PlanetaryFortress)."""
+    pf_positions = [s.position for s in enemy_structures if s.type_id == UnitID.PLANETARYFORTRESS]
+
+    def _safe_outer(pt: Point2, min_obj_dist: float) -> bool:
+        if pt.distance_to(main_objective) < min_obj_dist:
+            return False
+        if any(pt.distance_to(th) <= 22.0 for th in own_townhalls):
+            return False
+        if any(pt.distance_to(pf) <= 10.0 for pf in pf_positions):
+            return False
+        return True
+
+    # 1. Prefer visible non-PF enemy outer bases farthest from enemy main
+    visible_ths = [
+        s.position
+        for s in enemy_structures
+        if s.type_id in ENEMY_RUNBY_TH_TYPES and _safe_outer(s.position, 20.0)
+    ]
+    if visible_ths and enemy_start is not None:
+        visible_ths.sort(key=lambda p: p.distance_to(enemy_start), reverse=True)
+        return visible_ths[runby_idx % len(visible_ths)]
+
+    # 2. Fallback: rotate across enemy's 3rd / 4th / 5th / natural expansion slots
+    if enemy_start is not None and expansion_locations:
+        ordered = sorted(expansion_locations, key=lambda p: p.distance_to(enemy_start))
+        outer_slots = [ordered[i] for i in (2, 3, 4, 1) if i < len(ordered) and _safe_outer(ordered[i], 18.0)]
+        if outer_slots:
+            return outer_slots[runby_idx % len(outer_slots)]
+    return None
+
+
+def select_zealot_runby_squad(
+    *,
+    zealots: Sequence,
+    combat_supply: float,
+    has_charge: bool,
+    posture: Posture,
+    home_threat_value: float,
+    air_share: float,
+    now: float,
+    next_runby_t: float,
+    raid_target: Point2 | None,
+    squad_size: int = 4,
+) -> list[int]:
+    """L108: Peel 4 healthy Charge Zealots for an outer-base counter-raid when main army is strong & safe."""
+    if (
+        not has_charge
+        or posture == Posture.DEFEND
+        or home_threat_value > 0.0
+        or combat_supply < 52.0
+        or len(zealots) < 8
+        or air_share >= 0.55
+        or now < next_runby_t
+        or raid_target is None
+    ):
+        return []
+    healthy = [z for z in zealots if getattr(z, "health_percentage", 1.0) >= 0.75]
+    if len(healthy) < squad_size:
+        return []
+    healthy.sort(key=lambda z: z.position.distance_to(raid_target))
+    return [z.tag for z in healthy[:squad_size]]
+
+
+def step_zealot_runby(
+    runby_zealots: Sequence,
+    raid_target: Point2,
+    enemy_units: Sequence,
+    enemy_structures: Sequence,
+) -> None:
+    """L108: Sprint runby Zealots straight to outer mineral line and prioritize workers over buildings."""
+    visible_ground = [
+        e for e in enemy_units if not getattr(e, "is_flying", False) and (not getattr(e, "is_cloaked", False) or getattr(e, "is_revealed", True))
+    ]
+    workers_at_base = [
+        e for e in visible_ground if e.type_id in WORKER_UNIT_TYPES and e.position.distance_to(raid_target) <= 14.0
+    ]
+    structs_at_base = [
+        s for s in enemy_structures
+        if s.type_id != UnitID.PLANETARYFORTRESS and s.position.distance_to(raid_target) <= 12.0
+    ]
+    for z in runby_zealots:
+        if z.position.distance_to(raid_target) > 13.0:
+            blockers = [e for e in visible_ground if z.position.distance_to(e.position) <= 3.0]
+            if blockers:
+                z.attack(min(blockers, key=lambda e: z.position.distance_to(e.position)))
+            else:
+                z.move(raid_target)
+            continue
+        if workers_at_base:
+            tgt = min(workers_at_base, key=lambda e: (z.position.distance_to(e.position), getattr(e, "health", 40.0)))
+            z.attack(tgt)
+        elif structs_at_base:
+            tgt = min(structs_at_base, key=lambda s: (0 if s.type_id in ENEMY_RUNBY_TH_TYPES else 1, z.position.distance_to(s.position)))
+            z.attack(tgt)
+        else:
+            local_ground = [e for e in visible_ground if z.position.distance_to(e.position) <= 9.0]
+            if local_ground:
+                z.attack(min(local_ground, key=lambda e: z.position.distance_to(e.position)))
+            else:
+                z.attack(raid_target)
+
+
 class CombatCoordinator:
     """Routes each unit type cleanly to its isolated UnitSkill."""
 
@@ -506,7 +627,100 @@ class CombatCoordinator:
         self._staging_for_siege = False
         self._battle_retreat_until = 0.0
         self._defend_hold_ramp = False
+        self._runby_tags: set[int] = set()
+        self._runby_target: Point2 | None = None
+        self._runby_expires_at: float = 0.0
+        self._next_runby_t: float = 0.0
+        self._runby_idx: int = 0
         self._search_idx = 0
+
+    def _step_runby(
+        self,
+        bot,
+        all_army: list,
+        plan: Plan,
+        intel: EnemyRead,
+        objective: Point2,
+        now: float,
+        enemies_inside_main: bool,
+    ) -> set[int]:
+        """Manage active Charge-Zealot outer-base runby squad; return active runby unit tags."""
+        from sc2.ids.upgrade_id import UpgradeId
+
+        live_tags = {u.tag for u in all_army if u.type_id == UnitID.ZEALOT}
+        self._runby_tags &= live_tags
+
+        pf_near_target = bool(
+            self._runby_target is not None
+            and any(
+                s.type_id == UnitID.PLANETARYFORTRESS and s.position.distance_to(self._runby_target) <= 10.0
+                for s in bot.enemy_structures
+            )
+        )
+        if (
+            self._runby_tags
+            and (
+                now >= self._runby_expires_at
+                or enemies_inside_main
+                or (plan.posture == Posture.DEFEND and intel.home_threat_value >= 800.0)
+                or pf_near_target
+            )
+        ):
+            self._runby_tags.clear()
+            self._runby_target = None
+
+        if not self._runby_tags:
+            zealots = [u for u in all_army if u.type_id == UnitID.ZEALOT]
+            combat_supply_all = sum(
+                float(bot.calculate_supply_cost(u.type_id)) for u in all_army if u.type_id not in NON_COMBAT_ARMY
+            )
+            has_charge = (
+                hasattr(bot, "already_pending_upgrade")
+                and bot.already_pending_upgrade(UpgradeId.CHARGE) >= 1.0
+            )
+            enemy_start = bot.enemy_start_locations[0] if getattr(bot, "enemy_start_locations", None) else None
+            raid_tgt = pick_runby_target(
+                enemy_start,
+                list(getattr(bot, "expansion_locations_list", [])),
+                list(bot.enemy_structures),
+                objective,
+                [th.position for th in bot.townhalls],
+                runby_idx=self._runby_idx,
+            )
+            chosen = select_zealot_runby_squad(
+                zealots=zealots,
+                combat_supply=combat_supply_all,
+                has_charge=has_charge,
+                posture=plan.posture,
+                home_threat_value=intel.home_threat_value,
+                air_share=intel.threat.air_share,
+                now=now,
+                next_runby_t=self._next_runby_t,
+                raid_target=raid_tgt,
+            )
+            if chosen and raid_tgt is not None:
+                self._runby_tags = set(chosen)
+                self._runby_target = raid_tgt
+                self._runby_expires_at = now + 45.0
+                self._next_runby_t = now + 55.0
+                self._runby_idx += 1
+
+        if self._runby_tags and self._runby_target is not None:
+            runby_zealots = [u for u in all_army if u.tag in self._runby_tags]
+            arrived_empty = bool(runby_zealots) and all(
+                z.position.distance_to(self._runby_target) <= 9.0 for z in runby_zealots
+            ) and not any(
+                e.position.distance_to(self._runby_target) <= 13.0 for e in bot.enemy_units
+            ) and not any(
+                s.position.distance_to(self._runby_target) <= 13.0 for s in bot.enemy_structures
+            )
+            if arrived_empty:
+                self._runby_tags.clear()
+                self._runby_target = None
+                return set()
+            step_zealot_runby(runby_zealots, self._runby_target, bot.enemy_units, bot.enemy_structures)
+            return set(self._runby_tags)
+        return set()
 
     def step(self, bot, plan: Plan, intel: EnemyRead) -> None:
         # L095: Early proxy Cannon/Bunker/Pylon Probe defense runs even when all_army is empty
@@ -541,7 +755,15 @@ class CombatCoordinator:
         safe_retreat = choose_safe_retreat_point(retreat_point, high_ground_ramp, bot.enemy_units)
         objective = self._pick_objective(bot, plan, intel, retreat_point)
 
-        combat_units = [u for u in all_army if u.type_id not in NON_COMBAT_ARMY]
+        now = float(getattr(bot, "time", 0.0))
+        enemies_inside_main = any(
+            e.position.distance_to(bot.start_location) <= 14.0 for e in bot.enemy_units
+        )
+        # L108: Dispatch optional Charge-Zealot outer-base runby squad & isolate from main army cohesion/BattleEval
+        active_runby_tags = self._step_runby(bot, all_army, plan, intel, objective, now, enemies_inside_main)
+        main_army = [u for u in all_army if u.tag not in active_runby_tags] if active_runby_tags else all_army
+
+        combat_units = [u for u in main_army if u.type_id not in NON_COMBAT_ARMY]
         units_supply = [(u.position, float(bot.calculate_supply_cost(u.type_id))) for u in combat_units]
         main_centroid, cohesion, combat_supply = compute_army_cohesion(units_supply)
 
@@ -569,9 +791,6 @@ class CombatCoordinator:
 
         # Pillar 5 v3 (L035/L039/L050/L100/L105): Calibrated Tactical Battle Outcome Estimator with
         # live Shield Batteries & upgrades, safe high-ground retreat, and anti-ping-pong ramp hold.
-        enemies_inside_main = any(
-            e.position.distance_to(bot.start_location) <= 14.0 for e in bot.enemy_units
-        )
         if enemies_inside_main or intel.home_threat_value <= 0 or self._attack_committed or combat_supply >= plan.attack_supply:
             self._defend_hold_ramp = False
 
@@ -685,9 +904,9 @@ class CombatCoordinator:
             target = objective
             dispatch_posture = Posture.ATTACK if self._attack_committed else plan.posture
 
-        # Group combat units by UnitTypeId and dispatch each group to its isolated skill
+        # Group main-army units by UnitTypeId (active L108 runby Zealots are already dispatched separately)
         by_type = defaultdict(list)
-        for u in all_army:
+        for u in main_army:
             by_type[u.type_id].append(u)
 
         enemies = list(bot.enemy_units)
