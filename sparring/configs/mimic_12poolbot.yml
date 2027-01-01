@@ -1,0 +1,104 @@
+name: mimic_12poolbot
+display_name: Mimic - 12PoolBot (12-Pool Speedling Macro)
+description: Config-driven reproduction of 12PoolBot derived from headless SC2 replay traces (matches 5219665/5219700).
+race: zerg
+archetype: rush
+tags: [mimic, aiarena, zerg, 12pool, speedling]
+build_order_mode: strict_sequential
+
+opening_build:
+  - action: build
+    target: SPAWNINGPOOL
+    count: 1
+    placement: main
+    block_workers: true
+    block_army: true
+  - action: gas
+    count: 1
+    at_time_s: "0:28"
+    block_workers: true
+  - action: train
+    target: DRONE
+    count: 13
+
+economy:
+  worker_policy: pause_for_opening
+  target_workers: 13
+  max_bases: 1
+  gas_target: 1
+  gas_trigger:
+    min_time_s: "0:28"
+  supply_policy: fixed_buffer
+  supply_buffer: 1
+  max_pending_supply: 1
+  distribute_workers: true
+
+race_mechanics:
+  queens_per_hatch: 1
+  max_queens: 1
+  inject_larva: true
+  spread_creep: false
+
+production:
+  upgrades:
+    - upgrade: ZERGLINGMOVEMENTSPEED
+  unit_mix:
+    - unit: ZERGLING
+      weight: 1.0
+      when:
+        has_structures: [SPAWNINGPOOL]
+
+tactics:
+  attack_policy: continuous_flood
+  micro_style: a_move
+  target_priority: closest_structure
+  rally_location: main_ramp
+  attack_trigger:
+    min_units:
+      ZERGLING: 4
+
+phases:
+  - name: expand_low_drone
+    enter_when:
+      min_time_s: "2:00"
+    economy:
+      target_workers: 13
+      max_bases: 2
+      expand_trigger:
+        min_time_s: "2:05"
+      gas_target: 1
+      supply_buffer: 3
+      max_pending_supply: 2
+    race_mechanics:
+      queens_per_hatch: 1
+      max_queens: 2
+      inject_larva: true
+    tactics:
+      attack_policy: continuous_flood
+      micro_style: a_move
+      target_priority: closest_structure
+      attack_trigger:
+        min_units:
+          ZERGLING: 4
+  - name: drone_ramp_and_lair
+    enter_when:
+      min_time_s: "4:00"
+    economy:
+      target_workers: 23
+      max_bases: 2
+      gas_target: 1
+      supply_buffer: 4
+      max_pending_supply: 2
+    race_mechanics:
+      queens_per_hatch: 1
+      max_queens: 2
+      inject_larva: true
+      lair_trigger:
+        min_time_s: "6:15"
+    tactics:
+      attack_policy: continuous_flood
+      micro_style: a_move
+      target_priority: closest_structure
+      attack_trigger:
+        min_units:
+          ZERGLING: 4

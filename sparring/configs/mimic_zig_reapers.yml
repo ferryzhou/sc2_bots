@@ -1,0 +1,127 @@
+name: mimic_zig_reapers
+display_name: Mimic - zig-reapers (Mass Reaper)
+description: Config-driven reproduction of zig-reapers derived from headless SC2 replay traces (matches 5164744/5219676).
+race: terran
+archetype: harass
+tags: [mimic, aiarena, terran, reaper, rush]
+build_order_mode: priority_checklist
+
+opening_build:
+  - action: build
+    target: SUPPLYDEPOT
+    count: 1
+    placement: ramp
+  - action: build
+    target: BARRACKS
+    count: 1
+    placement: main
+    at_time_s: "0:42"
+  - action: gas
+    count: 2
+    at_time_s: "0:42"
+  - action: build
+    target: BARRACKS
+    count: 2
+    placement: main
+    when:
+      has_structures_started: [BARRACKS]
+
+economy:
+  worker_policy: constant
+  target_workers: 25
+  max_bases: 1
+  gas_stages:
+    - count: 2
+      when:
+        min_time_s: "0:42"
+  supply_policy: fixed_buffer
+  supply_buffer: 4
+  max_pending_supply: 2
+
+race_mechanics:
+  upgrade_orbital: true
+  max_orbitals: 2
+  calldown_mules: true
+  lower_depots: false
+
+production:
+  structures:
+    - structure: BARRACKS
+      count: 3
+      placement: main
+      when:
+        min_time_s: "2:15"
+    - structure: BARRACKS
+      count: 4
+      placement: main
+      when:
+        min_time_s: "2:40"
+    - structure: BARRACKS
+      count: 6
+      placement: main
+      when:
+        min_time_s: "3:40"
+    - structure: BARRACKS
+      count: 7
+      placement: main
+      when:
+        min_time_s: "4:00"
+  unit_mix:
+    - unit: REAPER
+      weight: 1.0
+      when:
+        has_structures: [BARRACKS]
+
+tactics:
+  attack_policy: continuous_flood
+  micro_style: kite
+  target_priority: workers_first
+  rally_location: main_ramp
+  kite_hp_threshold: 0.40
+  attack_trigger:
+    min_units:
+      REAPER: 1
+
+phases:
+  - name: morph_orbital
+    enter_when:
+      has_structures: [BARRACKS]
+    economy:
+      target_workers: 25
+      max_bases: 1
+      pause_workers_until:
+        any_of:
+          - has_structures: [ORBITALCOMMAND]
+          - min_time_s: "2:30"
+      gas_stages:
+        - count: 2
+          when:
+            min_time_s: "0:42"
+      supply_policy: fixed_buffer
+      supply_buffer: 4
+      max_pending_supply: 2
+  - name: two_base_reaper_flood
+    enter_when:
+      min_time_s: "3:05"
+    economy:
+      target_workers: 40
+      max_bases: 2
+      expand_trigger:
+        min_time_s: "3:05"
+      gas_stages:
+        - count: 2
+          when:
+            min_time_s: "0:42"
+        - count: 4
+          when:
+            min_time_s: "4:55"
+    production:
+      structures:
+        - structure: BARRACKS
+          count: 7
+          placement: main
+      unit_mix:
+        - unit: REAPER
+          weight: 1.0
+          when:
+            has_structures: [BARRACKS]
