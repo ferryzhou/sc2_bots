@@ -1,0 +1,23 @@
+name: protoss_proxy_4gate
+race: protoss
+default_strategy: protoss_proxy_4gate
+description: Proxy 4-Gate Zealot all-in milestone — 4 Gateways ready and 6 Zealots staged near enemy base.
+map_name: PylonAIE_v4
+max_duration_s: 300
+sustain_window_s: 60
+
+m0:
+  name: four_gates_ready
+  structures:
+    PYLON: 1
+    GATEWAY: 4
+  require_staging: false
+
+m1:
+  name: six_zealots_arrive
+  structures:
+    GATEWAY: 4
+  units:
+    ZEALOT: 6
+  staging_progress: 0.72
+  require_staging: true

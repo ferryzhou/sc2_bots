@@ -70,6 +70,7 @@ class UpgradeSpec:
     tech_prereqs: tuple[str, ...] = ()
     minerals: int = 0
     vespene: int = 0
+    research_time_s: float = 90.0
 
 
 RACE_DEFAULTS: dict[SparringRace, RaceDefaults] = {
@@ -491,19 +492,19 @@ STRUCTURES: dict[str, StructureSpec] = {
 UPGRADES: dict[str, UpgradeSpec] = {
     # --- Protoss ---
     "WARPGATERESEARCH": UpgradeSpec(
-        "WARPGATERESEARCH", SparringRace.PROTOSS, "CYBERNETICSCORE", minerals=50, vespene=50,
+        "WARPGATERESEARCH", SparringRace.PROTOSS, "CYBERNETICSCORE", minerals=50, vespene=50, research_time_s=100.0,
     ),
     "BLINKTECH": UpgradeSpec(
-        "BLINKTECH", SparringRace.PROTOSS, "TWILIGHTCOUNCIL", minerals=150, vespene=150,
+        "BLINKTECH", SparringRace.PROTOSS, "TWILIGHTCOUNCIL", minerals=150, vespene=150, research_time_s=121.0,
     ),
     "CHARGE": UpgradeSpec(
-        "CHARGE", SparringRace.PROTOSS, "TWILIGHTCOUNCIL", minerals=100, vespene=100,
+        "CHARGE", SparringRace.PROTOSS, "TWILIGHTCOUNCIL", minerals=100, vespene=100, research_time_s=100.0,
     ),
     "EXTENDEDTHERMALLANCE": UpgradeSpec(
-        "EXTENDEDTHERMALLANCE", SparringRace.PROTOSS, "ROBOTICSBAY", minerals=150, vespene=150,
+        "EXTENDEDTHERMALLANCE", SparringRace.PROTOSS, "ROBOTICSBAY", minerals=150, vespene=150, research_time_s=100.0,
     ),
     "PSISTORMTECH": UpgradeSpec(
-        "PSISTORMTECH", SparringRace.PROTOSS, "TEMPLARARCHIVE", minerals=200, vespene=200,
+        "PSISTORMTECH", SparringRace.PROTOSS, "TEMPLARARCHIVE", minerals=200, vespene=200, research_time_s=79.0,
     ),
     "PROTOSSGROUNDWEAPONSLEVEL1": UpgradeSpec(
         "PROTOSSGROUNDWEAPONSLEVEL1", SparringRace.PROTOSS, "FORGE", minerals=100, vespene=100,
@@ -551,16 +552,16 @@ UPGRADES: dict[str, UpgradeSpec] = {
     ),
     # --- Terran ---
     "STIMPACK": UpgradeSpec(
-        "STIMPACK", SparringRace.TERRAN, "BARRACKSTECHLAB", minerals=100, vespene=100,
+        "STIMPACK", SparringRace.TERRAN, "BARRACKSTECHLAB", minerals=100, vespene=100, research_time_s=100.0,
     ),
     "SHIELDWALL": UpgradeSpec(
-        "SHIELDWALL", SparringRace.TERRAN, "BARRACKSTECHLAB", minerals=100, vespene=100,
+        "SHIELDWALL", SparringRace.TERRAN, "BARRACKSTECHLAB", minerals=100, vespene=100, research_time_s=79.0,
     ),
     "PUNISHERGRENADES": UpgradeSpec(
-        "PUNISHERGRENADES", SparringRace.TERRAN, "BARRACKSTECHLAB", minerals=50, vespene=50,
+        "PUNISHERGRENADES", SparringRace.TERRAN, "BARRACKSTECHLAB", minerals=50, vespene=50, research_time_s=43.0,
     ),
     "BANSHEECLOAK": UpgradeSpec(
-        "BANSHEECLOAK", SparringRace.TERRAN, "STARPORTTECHLAB", minerals=100, vespene=100,
+        "BANSHEECLOAK", SparringRace.TERRAN, "STARPORTTECHLAB", minerals=100, vespene=100, research_time_s=79.0,
     ),
     "TERRANINFANTRYWEAPONSLEVEL1": UpgradeSpec(
         "TERRANINFANTRYWEAPONSLEVEL1", SparringRace.TERRAN, "ENGINEERINGBAY", minerals=100, vespene=100,
@@ -604,23 +605,23 @@ UPGRADES: dict[str, UpgradeSpec] = {
     ),
     # --- Zerg ---
     "ZERGLINGMOVEMENTSPEED": UpgradeSpec(
-        "ZERGLINGMOVEMENTSPEED", SparringRace.ZERG, "SPAWNINGPOOL", minerals=100, vespene=100,
+        "ZERGLINGMOVEMENTSPEED", SparringRace.ZERG, "SPAWNINGPOOL", minerals=100, vespene=100, research_time_s=79.0,
     ),
     "GLIALRECONSTITUTION": UpgradeSpec(
         "GLIALRECONSTITUTION", SparringRace.ZERG, "ROACHWARREN",
-        tech_prereqs=("LAIR",), minerals=100, vespene=100,
+        tech_prereqs=("LAIR",), minerals=100, vespene=100, research_time_s=79.0,
     ),
     "CENTRIFICALHOOKS": UpgradeSpec(
         "CENTRIFICALHOOKS", SparringRace.ZERG, "BANELINGNEST",
-        tech_prereqs=("LAIR",), minerals=150, vespene=150,
+        tech_prereqs=("LAIR",), minerals=150, vespene=150, research_time_s=79.0,
     ),
     "EVOLVEGROOVEDSPINES": UpgradeSpec(
         "EVOLVEGROOVEDSPINES", SparringRace.ZERG, "HYDRALISKDEN",
-        tech_prereqs=("LAIR",), minerals=100, vespene=100,
+        tech_prereqs=("LAIR",), minerals=100, vespene=100, research_time_s=71.0,
     ),
     "EVOLVEMUSCULARAUGMENTS": UpgradeSpec(
         "EVOLVEMUSCULARAUGMENTS", SparringRace.ZERG, "HYDRALISKDEN",
-        tech_prereqs=("LAIR",), minerals=100, vespene=100,
+        tech_prereqs=("LAIR",), minerals=100, vespene=100, research_time_s=71.0,
     ),
     "ZERGMELEEWEAPONSLEVEL1": UpgradeSpec(
         "ZERGMELEEWEAPONSLEVEL1", SparringRace.ZERG, "EVOLUTIONCHAMBER", minerals=100, vespene=100,

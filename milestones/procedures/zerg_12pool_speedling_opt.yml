@@ -1,0 +1,93 @@
+name: zerg_12pool_speedling_opt
+display_name: 12-Pool Speedling (Milestone-Driven)
+description: Prerequisite-driven 12-pool speedling timing with vespene_cap=100, reservation, and pre-march.
+race: zerg
+archetype: rush
+tags: [rush, speedling, zergling, milestone_opt]
+build_order_mode: strict_sequential
+
+opening_build:
+  - action: build
+    target: SPAWNINGPOOL
+    count: 1
+    placement: main
+    block_workers: true
+  - action: gas
+    count: 1
+    block_workers: true
+  - action: train
+    target: DRONE
+    count: 13
+
+economy:
+  worker_policy: pause_for_opening
+  target_workers: 13
+  max_bases: 1
+  gas_target: 1
+  vespene_cap: 100
+  supply_policy: dynamic_lookahead
+  supply_buffer: 1
+  max_pending_supply: 2
+  reserve_resources: true
+  pre_dispatch_builders: true
+
+race_mechanics:
+  queens_per_hatch: 1
+  max_queens: 2
+  inject_larva: true
+  spread_creep: false
+
+production:
+  upgrades:
+    - upgrade: ZERGLINGMOVEMENTSPEED
+  unit_mix:
+    - unit: ZERGLING
+      weight: 1.0
+      when:
+        has_structures: [SPAWNINGPOOL]
+
+tactics:
+  attack_policy: continuous_flood
+  micro_style: a_move
+  target_priority: closest_structure
+  rally_location: forward
+  pre_march_lead_s: 28.0
+  pre_march_progress: 0.72
+  attack_trigger:
+    all_of:
+      - has_upgrades: [ZERGLINGMOVEMENTSPEED]
+      - min_units:
+          ZERGLING: 12
+
+phases:
+  - name: expand_follow_up
+    enter_when:
+      all_of:
+        - has_upgrades_started: [ZERGLINGMOVEMENTSPEED]
+        - min_units:
+            ZERGLING: 12
+    economy:
+      target_workers: 16
+      max_bases: 2
+      gas_target: 1
+      vespene_cap: 100
+      supply_policy: dynamic_lookahead
+      supply_buffer: 3
+      reserve_resources: true
+      pre_dispatch_builders: true
+    race_mechanics:
+      queens_per_hatch: 1
+      max_queens: 2
+      inject_larva: true
+    tactics:
+      attack_policy: continuous_flood
+      micro_style: a_move
+      target_priority: closest_structure
+      rally_location: forward
+      pre_march_lead_s: 28.0
+      pre_march_progress: 0.72
+      attack_trigger:
+        all_of:
+          - has_upgrades: [ZERGLINGMOVEMENTSPEED]
+          - min_units:
+              ZERGLING: 12

@@ -1,0 +1,24 @@
+name: terran_2base_bio_stim
+race: terran
+default_strategy: terran_2base_bio_stim
+description: 2-Base Bio Stim timing milestone — Stimpack complete and 16 Marines staged near enemy base.
+map_name: PylonAIE_v4
+max_duration_s: 420
+sustain_window_s: 60
+
+m0:
+  name: two_base_rax
+  min_bases: 2
+  structures:
+    BARRACKS: 2
+  require_staging: false
+
+m1:
+  name: stim_marines_arrive
+  min_bases: 2
+  upgrades:
+    - STIMPACK
+  units:
+    MARINE: 16
+  staging_progress: 0.72
+  require_staging: true

@@ -1,0 +1,107 @@
+name: protoss_blink_timing_opt
+display_name: 2-Base Blink Stalker (Milestone-Driven)
+description: Prerequisite-driven 2-base Blink Stalker timing with reservation, pre-dispatch, dynamic supply, and pre-march.
+race: protoss
+archetype: timing_push
+tags: [two_base, blink, warpgate, timing, milestone_opt]
+build_order_mode: priority_checklist
+
+opening_build:
+  - action: build
+    target: PYLON
+    count: 1
+    placement: ramp
+  - action: build
+    target: GATEWAY
+    count: 1
+    placement: ramp
+  - action: gas
+    count: 1
+  - action: expand
+    count: 2
+    at_supply: 20
+  - action: build
+    target: CYBERNETICSCORE
+    count: 1
+    placement: ramp
+  - action: gas
+    count: 2
+    at_supply: 21
+  - action: build
+    target: TWILIGHTCOUNCIL
+    count: 1
+    placement: main
+    when:
+      has_structures: [CYBERNETICSCORE]
+
+economy:
+  worker_policy: constant
+  target_workers: 38
+  max_bases: 2
+  gas_stages:
+    - count: 1
+      when:
+        has_structures_started: [GATEWAY]
+    - count: 3
+      when:
+        min_ready_bases: 2
+  supply_policy: dynamic_lookahead
+  supply_buffer: 4
+  max_pending_supply: 2
+  forward_fraction: 0.62
+  reserve_resources: true
+  pre_dispatch_builders: true
+
+race_mechanics:
+  chrono_target: upgrades_first
+  chrono_structures: [TWILIGHTCOUNCIL, NEXUS, GATEWAY]
+  use_warpgate: true
+  forward_pylon_when:
+    has_upgrades_started: [BLINKTECH]
+
+production:
+  structures:
+    - structure: TWILIGHTCOUNCIL
+      count: 1
+      placement: main
+      when:
+        has_structures: [CYBERNETICSCORE]
+    - structure: GATEWAY
+      count: 6
+      placement: main
+      when:
+        min_bases: 2
+  upgrades:
+    - upgrade: BLINKTECH
+    - upgrade: WARPGATERESEARCH
+  unit_mix:
+    - unit: STALKER
+      weight: 1.0
+      when:
+        has_structures: [CYBERNETICSCORE]
+
+tactics:
+  attack_policy: single_timing
+  micro_style: smart_abilities
+  target_priority: closest_structure
+  rally_location: forward
+  abilities: [stalker_blink]
+  kite_hp_threshold: 0.5
+  pre_march_lead_s: 24.0
+  pre_march_progress: 0.72
+  attack_trigger:
+    all_of:
+      - has_upgrades: [BLINKTECH]
+      - min_units:
+          STALKER: 8
+
+phases:
+  - name: blink_push
+    enter_when:
+      has_upgrades: [BLINKTECH]
+    race_mechanics:
+      chrono_target: gates_first
+    tactics:
+      attack_policy: continuous_flood
+      micro_style: smart_abilities
+      abilities: [stalker_blink]

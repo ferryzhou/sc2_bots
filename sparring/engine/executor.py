@@ -33,6 +33,12 @@ from .enums import (
     SupplyPolicy,
     WorkerPolicy,
 )
+from .macro_exec import (
+    PendingReservation,
+    compute_addon_slot_reservations,
+    compute_dynamic_supply_buffer,
+    should_pre_dispatch,
+)
 from .micro import SC2Ids, TacticalController
 from .schema import (
     BuildStepConfig,
@@ -105,6 +111,17 @@ class SparringController:
         self._proxy_busy_state: tuple[int, float, float, float] | None = None
         self._last_proxy_build_step: int = -1
         self._current_iteration: int = -1
+        self.pre_dispatch_worker_tag: int | None = None
+        self._pre_dispatch_key: str | None = None
+        self._pre_dispatch_started_s: float = -999.0
+        self._pre_dispatch_timed_out_key: str | None = None
+        self._cached_next_expand: Any = None
+        self._cached_expand_bases: int = -1
+        self._reserved_addon_slots: dict[str, int] = {}
+        self._addon_attempts: dict[int, int] = {}
+        self._addon_blocked_tags: set[int] = set()
+        self._upgrade_progress: dict[str, float] = {}
+        self._active_budget: _StepBudget | None = None
 
     def bind_ids(self, ids: SC2Ids) -> None:
         self.ids = ids
@@ -186,6 +203,16 @@ class SparringController:
         self._proxy_busy_state = None
         self._last_proxy_build_step = -1
         self._current_iteration = -1
+        self.pre_dispatch_worker_tag = None
+        self._pre_dispatch_key = None
+        self._pre_dispatch_started_s = -999.0
+        self._pre_dispatch_timed_out_key = None
+        self._cached_next_expand = None
+        self._cached_expand_bases = -1
+        self._reserved_addon_slots = {}
+        self._addon_attempts = {}
+        self._addon_blocked_tags = set()
+        self._upgrade_progress = {}
         self._resolved_cache.clear()
         if self.tactical is not None:
             self.tactical.reset()
@@ -233,6 +260,7 @@ class SparringController:
         upgrades_raw = getattr(getattr(bot, "state", None), "upgrades", set())
         completed_upgs = {_upgrade_name(u) for u in upgrades_raw}
         pending_upgs: set[str] = set()
+        upgrade_progress: dict[str, float] = {}
         assert self.ids is not None
         for upg_name in UPGRADES:
             upg_obj = self.ids.upgrade(upg_name)
@@ -243,8 +271,11 @@ class SparringController:
                 prog = float(fn(upg_obj))
                 if prog >= 1.0:
                     completed_upgs.add(upg_name)
+                    upgrade_progress[upg_name] = 1.0
                 elif prog > 0.0:
                     pending_upgs.add(upg_name)
+                    upgrade_progress[upg_name] = prog
+        self._upgrade_progress = upgrade_progress
 
         workers = int(getattr(bot, "supply_workers", rolled_units.get(self.defaults.worker, 0)))
         supply_used = int(getattr(bot, "supply_used", 0))
@@ -325,6 +356,23 @@ class SparringController:
             i not in self.completed_steps and s.placement == PlacementMode.PROXY
             for i, s in enumerate(self.strategy.opening_build)
         )
+
+    def _needs_proxy_builder(self, bot: Any, prod: ProductionConfig, snap: GameSnapshot) -> bool:
+        if self._has_incomplete_proxy_step():
+            return True
+        for target in prod.structures:
+            if target.placement != PlacementMode.PROXY:
+                continue
+            if not evaluate_condition(target.when, snap):
+                continue
+            desired = target.count
+            if target.per_base is not None:
+                desired = max(desired, int(math.ceil(target.per_base * max(1, snap.bases_total))))
+            if target.max_count is not None:
+                desired = min(desired, target.max_count)
+            if self._struct_started_count(bot, target.structure) < desired:
+                return True
+        return False
 
     def _struct_near_pos_count(
         self,
@@ -529,6 +577,7 @@ class SparringController:
             chosen_w = min(near_workers, key=lambda w: float(w.distance_to(loc))) if near_workers else builder
             chosen_w.build(struct_id, loc)
             self._last_proxy_build_step = self._current_iteration
+            self._spend(name)
             return True
 
         anchor = self._placement_pos(bot, mode, offset)
@@ -547,7 +596,16 @@ class SparringController:
                     bot.game_info.map_center, 3.5
                 )
 
-        await bot.build(struct_id, near=anchor)
+        if self.race == SparringRace.TERRAN and name in ("BARRACKS", "FACTORY", "STARPORT"):
+            try:
+                await bot.build(struct_id, near=anchor, placement_step=4)
+            except TypeError:
+                await bot.build(struct_id, near=anchor)
+        else:
+            await bot.build(struct_id, near=anchor)
+        self._spend(name)
+        if self.pre_dispatch_worker_tag is not None:
+            self._clear_pre_dispatch()
         return True
 
     def _morph_structure(
@@ -571,10 +629,12 @@ class SparringController:
             ab = self.ids.ability(ability_name)
             if ab is not None:
                 src(ab)
+                self._spend(target_name)
                 return True
         tid = self.ids.unit(target_name)
         if tid is not None:
             src.build(tid)
+            self._spend(target_name)
             return True
         return False
 
@@ -600,6 +660,7 @@ class SparringController:
                 w = bot.select_build_worker(geyser.position)
                 if w is not None:
                     w.build_gas(geyser)
+                    self._spend(gas_name)
                     return True
         return False
 
@@ -631,7 +692,14 @@ class SparringController:
             return False
         return evaluate_condition(step.when, snap)
 
-    async def _execute_step(self, bot: Any, step: BuildStepConfig) -> bool:
+    async def _execute_step(
+        self,
+        bot: Any,
+        step: BuildStepConfig,
+        eco: EconomyConfig | None = None,
+        snap: GameSnapshot | None = None,
+        budget: _StepBudget | None = None,
+    ) -> bool:
         assert self.ids is not None
         if step.action == BuildStepAction.BUILD:
             ok = await self._place_structure(bot, step.target, step.placement, step.placement_offset)
@@ -641,6 +709,9 @@ class SparringController:
         if step.action == BuildStepAction.EXPAND:
             if self._can_afford(bot, self.defaults.townhall) and self._pending_base_count(bot) == 0:
                 await bot.expand_now()
+                self._spend(self.defaults.townhall)
+                if self.pre_dispatch_worker_tag is not None:
+                    self._clear_pre_dispatch()
                 self.last_expand_time = float(getattr(bot, "time", 0.0))
                 return True
             return False
@@ -649,12 +720,26 @@ class SparringController:
         if step.action == BuildStepAction.UPGRADE:
             return self._try_research_upgrade(bot, step.target)
         if step.action == BuildStepAction.TRAIN:
-            return await self._try_train_unit(bot, step.target)
+            if (
+                eco is not None
+                and eco.reserve_resources
+                and snap is not None
+                and not self._has_incomplete_proxy_step()
+                and self._is_urgent_supply_needed(bot, eco, snap)
+            ):
+                return False
+            return await self._try_train_unit(bot, step.target, budget=budget)
         if step.action == BuildStepAction.MORPH:
-            return self._try_morph_unit(bot, step.target)
+            return self._try_morph_unit(bot, step.target, budget=budget)
         return False
 
-    async def _run_opening(self, bot: Any, snap: GameSnapshot) -> tuple[bool, bool]:
+    async def _run_opening(
+        self,
+        bot: Any,
+        snap: GameSnapshot,
+        eco: EconomyConfig | None = None,
+        budget: _StepBudget | None = None,
+    ) -> tuple[bool, bool]:
         """Advance opening build steps. Return ``(block_workers, block_army)``."""
         steps = self.strategy.opening_build
         if not steps:
@@ -686,7 +771,10 @@ class SparringController:
                 if step.block_army:
                     block_army = True
                 if self._step_ready_to_trigger(step, snap):
-                    if await self._execute_step(bot, step) and self._is_step_complete(bot, step, snap):
+                    if (
+                        await self._execute_step(bot, step, eco=eco, snap=snap, budget=budget)
+                        and self._is_step_complete(bot, step, snap)
+                    ):
                         self.completed_steps.add(i)
                 break
         else:
@@ -698,7 +786,7 @@ class SparringController:
                 if step.block_army:
                     block_army = True
                 if self._step_ready_to_trigger(step, snap):
-                    await self._execute_step(bot, step)
+                    await self._execute_step(bot, step, eco=eco, snap=snap, budget=budget)
                     if self._is_step_complete(bot, step, snap):
                         self.completed_steps.add(i)
 
@@ -714,6 +802,16 @@ class SparringController:
 
         self.opening_done = len(self.completed_steps) == len(steps)
         return (block_workers, block_army)
+
+    def _supply_params(self, bot: Any, eco: EconomyConfig, snap: GameSnapshot) -> tuple[int, int]:
+        if eco.supply_policy == SupplyPolicy.DYNAMIC_LOOKAHEAD:
+            ready = [
+                s
+                for s in getattr(bot, "structures", ())
+                if getattr(s, "is_ready", getattr(s, "build_progress", 1.0) >= 1.0)
+            ]
+            return compute_dynamic_supply_buffer(self.race, eco, snap, ready)
+        return (self._supply_buffer(eco, snap), eco.max_pending_supply)
 
     def _supply_buffer(self, eco: EconomyConfig, snap: GameSnapshot) -> int:
         if eco.supply_policy == SupplyPolicy.SCALING_BUFFER:
@@ -734,11 +832,11 @@ class SparringController:
         assert self.ids is not None
         if snap.supply_cap >= 200:
             return
-        buf = self._supply_buffer(eco, snap)
+        buf, max_pend = self._supply_params(bot, eco, snap)
         supply_name = self.defaults.supply_id
         if self.defaults.supply_is_unit:
             pending = self._pending_count(bot, supply_name)
-            if (snap.supply_left + pending * 8) <= buf and pending < eco.max_pending_supply:
+            if (snap.supply_left + pending * 8) <= buf and pending < max_pend:
                 larva = [
                     lv for lv in getattr(bot, "larva", [])
                     if budget is None or lv.tag not in budget.used_larva_tags
@@ -754,10 +852,10 @@ class SparringController:
             pending = self._pending_count(bot, supply_name)
             if self.race == SparringRace.PROTOSS and self._has_incomplete_proxy_step():
                 pending = max(0, pending - self._pending_near_proxy(bot, supply_name))
-            if (snap.supply_left + pending * 8) < buf and pending < eco.max_pending_supply:
+            if (snap.supply_left + pending * 8) < buf and pending < max_pend:
                 if self._can_afford(bot, supply_name):
                     placed = await self._place_structure(bot, supply_name, PlacementMode.MAIN, 6.0)
-                    if placed and budget is not None:
+                    if placed and budget is not None and self._active_budget is None:
                         budget.minerals -= 100
 
     def _desired_workers(self, eco: EconomyConfig, snap: GameSnapshot) -> int:
@@ -832,6 +930,9 @@ class SparringController:
             return
         if self._can_afford(bot, self.defaults.townhall):
             await bot.expand_now()
+            self._spend(self.defaults.townhall)
+            if self.pre_dispatch_worker_tag is not None:
+                self._clear_pre_dispatch()
             self.last_expand_time = snap.time_s
 
     async def _manage_gas(self, bot: Any, eco: EconomyConfig, snap: GameSnapshot) -> None:
@@ -971,14 +1072,35 @@ class SparringController:
                 self._morph_structure(bot, "ORBITALCOMMAND", "COMMANDCENTER", "UPGRADETOORBITAL_ORBITALCOMMAND")
 
         if mech.calldown_mules:
+            mfs = list(getattr(bot, "mineral_field", []))
             mule_ab = self.ids.ability("CALLDOWNMULE_CALLDOWNMULE")
-            if mule_ab is not None:
-                mfs = list(getattr(bot, "mineral_field", []))
+            if mule_ab is not None and mfs:
                 for th in bot.townhalls:
                     if _safe_name(th) == "ORBITALCOMMAND" and float(getattr(th, "energy", 0.0)) >= 50.0:
                         close_mfs = [m for m in mfs if float(m.distance_to(th)) <= 12.0]
                         if close_mfs:
-                            th(mule_ab, min(close_mfs, key=lambda m: float(m.distance_to(th))))
+                            best_mf = max(
+                                close_mfs,
+                                key=lambda m: (
+                                    float(getattr(m, "mineral_contents", 900)),
+                                    -float(m.distance_to(th)),
+                                ),
+                            )
+                            th(mule_ab, best_mf)
+            if mfs:
+                ready_ths = [th for th in bot.townhalls if getattr(th, "is_ready", True)]
+                base_mfs = [
+                    m for m in mfs if any(float(m.distance_to(th)) <= 12.0 for th in ready_ths)
+                ] if ready_ths else []
+                pool_mfs = base_mfs or mfs
+                for u in getattr(bot, "units", ()):
+                    if (
+                        _safe_name(u) == "MULE"
+                        and getattr(u, "is_idle", False)
+                        and callable(getattr(u, "gather", None))
+                    ):
+                        target_mf = min(pool_mfs, key=lambda m: float(m.distance_to(u)))
+                        u.gather(target_mf)
 
         if mech.lower_depots:
             lower_ab = self.ids.ability("MORPH_SUPPLYDEPOT_LOWER")
@@ -1056,8 +1178,16 @@ class SparringController:
         if addon_id is None:
             return False
         for s in self._structures_by_name(bot, struct_name, ready_only=True):
+            if s.tag in self._addon_blocked_tags:
+                continue
             if getattr(s, "is_idle", True) and getattr(s, "add_on_tag", 0) == 0:
+                attempts = self._addon_attempts.get(s.tag, 0) + 1
+                self._addon_attempts[s.tag] = attempts
+                if attempts > 4:
+                    self._addon_blocked_tags.add(s.tag)
+                    continue
                 s.build(addon_id)
+                self._spend(addon_name)
                 return True
         return False
 
@@ -1130,15 +1260,28 @@ class SparringController:
             b.research(upg_id)
         else:
             bot.research(upg_id)
+        self._spend(upg_name)
         return True
 
     def _manage_upgrades(self, bot: Any, prod: ProductionConfig, snap: GameSnapshot) -> None:
+        blocked_buildings: set[str] = set()
         for item in prod.upgrades:
             if not evaluate_condition(item.when, snap):
                 continue
             if item.upgrade in snap.completed_upgrades or item.upgrade in snap.pending_upgrades:
                 continue
-            self._try_research_upgrade(bot, item.upgrade)
+            spec = UPGRADES.get(item.upgrade)
+            if spec is None or spec.research_building in blocked_buildings:
+                continue
+            prereqs_ok = self._prereqs_ready(bot, spec.tech_prereqs)
+            idle_rb = [
+                b
+                for b in self._structures_by_name(bot, spec.research_building, ready_only=True)
+                if getattr(b, "is_idle", True)
+            ]
+            if prereqs_ok and idle_rb:
+                if not self._try_research_upgrade(bot, item.upgrade):
+                    blocked_buildings.add(spec.research_building)
 
     def _try_morph_unit(
         self,
@@ -1305,12 +1448,23 @@ class SparringController:
                         return True
 
         producers = self._structures_by_name(bot, spec.producer, ready_only=True)
-        # Keep TechLab buildings free for TechLab units when a non-TechLab building is available
+        reserved_tags: set[int] = set()
         if self.race == SparringRace.TERRAN and spec.required_addon == AddonType.NONE:
+            reserve_cnt = self._reserved_addon_slots.get(spec.producer, 0)
+            if reserve_cnt > 0:
+                unaddoned = [
+                    p
+                    for p in producers
+                    if getattr(p, "add_on_tag", 0) == 0 and p.tag not in self._addon_blocked_tags
+                ]
+                reserved_tags = {p.tag for p in unaddoned[:reserve_cnt]}
+            # Keep TechLab buildings free for TechLab units when a non-TechLab building is available
             producers.sort(key=lambda p: (1 if getattr(p, "has_techlab", False) else 0))
 
         for prod in producers:
             if _safe_name(prod) == "WARPGATE":
+                continue
+            if prod.tag in reserved_tags:
                 continue
             if spec.required_addon == AddonType.TECHLAB and not getattr(prod, "has_techlab", False):
                 continue
@@ -1448,6 +1602,336 @@ class SparringController:
                 w.gather(g)
                 return
 
+    def _spend(self, name: str) -> None:
+        budget = getattr(self, "_active_budget", None)
+        if budget is None:
+            return
+        spec = STRUCTURES.get(name) or UPGRADES.get(name) or UNITS.get(name)
+        if spec is None:
+            return
+        budget.minerals -= spec.minerals
+        budget.vespene -= spec.vespene
+
+    def _clear_pre_dispatch(self, *, clear_timeout: bool = True) -> None:
+        self.pre_dispatch_worker_tag = None
+        self._pre_dispatch_key = None
+        self._pre_dispatch_started_s = -999.0
+        if clear_timeout:
+            self._pre_dispatch_timed_out_key = None
+
+    def _is_urgent_supply_needed(self, bot: Any, eco: EconomyConfig, snap: GameSnapshot) -> bool:
+        if snap.supply_cap >= 200:
+            return False
+        buf, max_pend = self._supply_params(bot, eco, snap)
+        supply_name = self.defaults.supply_id
+        pending = self._pending_count(bot, supply_name)
+        if self.defaults.supply_is_unit:
+            return (snap.supply_left + pending * 8) <= buf and pending < max_pend
+        if self.race == SparringRace.PROTOSS and self._has_incomplete_proxy_step():
+            pending = max(0, pending - self._pending_near_proxy(bot, supply_name))
+        return (snap.supply_left + pending * 8) < buf and pending < max_pend
+
+    def _select_pending_reservation(
+        self,
+        bot: Any,
+        eco: EconomyConfig,
+        mech: RaceMechanicsConfig,
+        prod: ProductionConfig,
+        snap: GameSnapshot,
+        budget: _StepBudget,
+    ) -> PendingReservation | None:
+        # 1. Urgent supply (highest priority so macro never supply-blocks).
+        if self._is_urgent_supply_needed(bot, eco, snap):
+            if budget.minerals < 100:
+                sup_name = self.defaults.supply_id
+                is_struct = not self.defaults.supply_is_unit
+                return PendingReservation(
+                    key=f"supply:{sup_name}",
+                    minerals=100,
+                    vespene=0,
+                    blocks_workers=True,
+                    blocks_army=True,
+                    structure=sup_name if is_struct else None,
+                    placement=PlacementMode.MAIN if is_struct else None,
+                    placement_offset=6.0 if is_struct else None,
+                )
+
+        # 2. First incomplete, ready-to-trigger, prereq-ready opening step.
+        for i, step in enumerate(self.strategy.opening_build):
+            if i in self.completed_steps:
+                continue
+            if not self._step_ready_to_trigger(step, snap):
+                if self.strategy.build_order_mode == BuildOrderMode.STRICT_SEQUENTIAL:
+                    break
+                continue
+            if step.action == BuildStepAction.BUILD and step.target in STRUCTURES:
+                spec = STRUCTURES[step.target]
+                if not self._prereqs_ready(bot, spec.tech_prereqs):
+                    if self.strategy.build_order_mode == BuildOrderMode.STRICT_SEQUENTIAL:
+                        break
+                    continue
+                if self.race == SparringRace.PROTOSS and spec.needs_pylon and not self._structures_by_name(bot, "PYLON", ready_only=True):
+                    if self.strategy.build_order_mode == BuildOrderMode.STRICT_SEQUENTIAL:
+                        break
+                    continue
+                if budget.minerals < spec.minerals or budget.vespene < spec.vespene:
+                    return PendingReservation(
+                        key=f"open:{i}:{step.target}",
+                        minerals=spec.minerals,
+                        vespene=spec.vespene,
+                        blocks_workers=True,
+                        blocks_army=True,
+                        structure=step.target if (not spec.is_addon and not spec.is_morph_from) else None,
+                        placement=step.placement,
+                        placement_offset=step.placement_offset,
+                    )
+            elif step.action == BuildStepAction.EXPAND:
+                if snap.bases_total < step.count and self._pending_base_count(bot) == 0:
+                    th_spec = STRUCTURES[self.defaults.townhall]
+                    if budget.minerals < th_spec.minerals:
+                        return PendingReservation(
+                            key=f"open:{i}:EXPAND:{step.count}",
+                            minerals=th_spec.minerals,
+                            vespene=0,
+                            blocks_workers=True,
+                            blocks_army=True,
+                            is_expand=True,
+                        )
+            elif step.action == BuildStepAction.GAS:
+                gas_name = self.defaults.gas_structure
+                if self._struct_started_count(bot, gas_name) < step.count:
+                    g_spec = STRUCTURES[gas_name]
+                    if budget.minerals < g_spec.minerals:
+                        return PendingReservation(
+                            key=f"open:{i}:GAS:{step.count}",
+                            minerals=g_spec.minerals,
+                            vespene=0,
+                            blocks_workers=True,
+                            blocks_army=True,
+                        )
+            elif step.action == BuildStepAction.UPGRADE and step.target in UPGRADES:
+                u_spec = UPGRADES[step.target]
+                if self._prereqs_ready(bot, u_spec.tech_prereqs):
+                    idle_rb = [
+                        b for b in self._structures_by_name(bot, u_spec.research_building, ready_only=True)
+                        if getattr(b, "is_idle", True)
+                    ]
+                    if idle_rb and (budget.minerals < u_spec.minerals or budget.vespene < u_spec.vespene):
+                        return PendingReservation(
+                            key=f"open:{i}:UPG:{step.target}",
+                            minerals=u_spec.minerals,
+                            vespene=u_spec.vespene,
+                            blocks_workers=True,
+                            blocks_army=True,
+                        )
+            if self.strategy.build_order_mode == BuildOrderMode.STRICT_SEQUENTIAL:
+                break
+
+        # 3. Terran Orbital Command upgrade (high priority for MULE economy).
+        if self.race == SparringRace.TERRAN and mech.upgrade_orbital:
+            if self._structures_by_name(bot, "BARRACKS", ready_only=True):
+                if self._struct_started_count(bot, "ORBITALCOMMAND") < mech.max_orbitals:
+                    idle_ccs = [
+                        s for s in self._structures_by_name(bot, "COMMANDCENTER", ready_only=True)
+                        if _safe_name(s) == "COMMANDCENTER" and getattr(s, "is_idle", True)
+                    ]
+                    if idle_ccs and budget.minerals < 150:
+                        return PendingReservation(
+                            key="mech:ORBITALCOMMAND",
+                            minerals=150,
+                            vespene=0,
+                            blocks_workers=True,
+                            blocks_army=True,
+                        )
+
+        # 4. Ready-to-research production upgrades.
+        for item in prod.upgrades:
+            if not evaluate_condition(item.when, snap):
+                continue
+            if item.upgrade in snap.completed_upgrades or item.upgrade in snap.pending_upgrades:
+                continue
+            u_spec = UPGRADES.get(item.upgrade)
+            if u_spec is None or not self._prereqs_ready(bot, u_spec.tech_prereqs):
+                continue
+            idle_rb = [
+                b for b in self._structures_by_name(bot, u_spec.research_building, ready_only=True)
+                if getattr(b, "is_idle", True)
+            ]
+            if idle_rb and (budget.minerals < u_spec.minerals or budget.vespene < u_spec.vespene):
+                return PendingReservation(
+                    key=f"upg:{item.upgrade}",
+                    minerals=u_spec.minerals,
+                    vespene=u_spec.vespene,
+                    blocks_workers=False,
+                    blocks_army=True,
+                )
+
+        # 5. Needed Terran add-ons (TechLab / Reactor).
+        if self.race == SparringRace.TERRAN:
+            for target in prod.structures:
+                if not evaluate_condition(target.when, snap):
+                    continue
+                unaddoned = [
+                    s for s in self._structures_by_name(bot, target.structure, ready_only=True)
+                    if getattr(s, "add_on_tag", 0) == 0 and s.tag not in self._addon_blocked_tags
+                ]
+                if not unaddoned:
+                    continue
+                checks: list[tuple[AddonType, int | None]] = [
+                    (AddonType.TECHLAB, target.techlab_count),
+                    (AddonType.REACTOR, target.reactor_count),
+                ]
+                for addon_t, desired_cnt in checks:
+                    if desired_cnt is None:
+                        continue
+                    addon_name = ADDON_FOR_STRUCTURE.get((target.structure, addon_t))
+                    if addon_name is None:
+                        continue
+                    if self._struct_started_count(bot, addon_name) < desired_cnt:
+                        a_spec = STRUCTURES[addon_name]
+                        if budget.minerals < a_spec.minerals or budget.vespene < a_spec.vespene:
+                            return PendingReservation(
+                                key=f"addon:{addon_name}",
+                                minerals=a_spec.minerals,
+                                vespene=a_spec.vespene,
+                                blocks_workers=False,
+                                blocks_army=True,
+                            )
+
+        # 6. Needed 1st-of-kind production/tech structures (scaling copies build from surplus).
+        for target in prod.structures:
+            if not evaluate_condition(target.when, snap):
+                continue
+            if self._struct_started_count(bot, target.structure) > 0:
+                continue
+            s_spec = STRUCTURES.get(target.structure)
+            if s_spec is None or not self._prereqs_ready(bot, s_spec.tech_prereqs):
+                continue
+            if self.race == SparringRace.PROTOSS and s_spec.needs_pylon and not self._structures_by_name(bot, "PYLON", ready_only=True):
+                continue
+            if budget.minerals < s_spec.minerals or budget.vespene < s_spec.vespene:
+                return PendingReservation(
+                    key=f"struct:{target.structure}",
+                    minerals=s_spec.minerals,
+                    vespene=s_spec.vespene,
+                    blocks_workers=False,
+                    blocks_army=True,
+                    structure=target.structure if (not s_spec.is_addon and not s_spec.is_morph_from) else None,
+                    placement=target.placement,
+                )
+
+        # 7. Ready-to-trigger economy expansion.
+        if (
+            snap.bases_total < eco.max_bases
+            and self._pending_base_count(bot) < eco.max_pending_bases
+            and (eco.expand_trigger is None or evaluate_condition(eco.expand_trigger, snap))
+            and (eco.expand_interval_s <= 0 or (snap.time_s - self.last_expand_time) >= eco.expand_interval_s)
+        ):
+            th_spec = STRUCTURES[self.defaults.townhall]
+            if budget.minerals < th_spec.minerals:
+                return PendingReservation(
+                    key=f"expand:{snap.bases_total + 1}",
+                    minerals=th_spec.minerals,
+                    vespene=0,
+                    blocks_workers=False,
+                    blocks_army=True,
+                    is_expand=True,
+                )
+        return None
+
+    async def _update_pre_dispatch(
+        self,
+        bot: Any,
+        eco: EconomyConfig,
+        snap: GameSnapshot,
+        res: PendingReservation | None,
+        iteration: int,
+    ) -> None:
+        if not eco.pre_dispatch_builders or res is None:
+            self._clear_pre_dispatch(clear_timeout=True)
+            return
+        if not (res.is_expand or res.blocks_workers):
+            self._clear_pre_dispatch(clear_timeout=True)
+            return
+        if not res.is_expand and (res.structure is None or res.placement == PlacementMode.PROXY):
+            self._clear_pre_dispatch(clear_timeout=True)
+            return
+        if self._pre_dispatch_timed_out_key is not None and self._pre_dispatch_timed_out_key != res.key:
+            self._pre_dispatch_timed_out_key = None
+        if res.key == self._pre_dispatch_timed_out_key:
+            return
+
+        if res.is_expand:
+            if self._cached_expand_bases != snap.bases_total or self._cached_next_expand is None:
+                get_exp = getattr(bot, "get_next_expansion", None)
+                if callable(get_exp):
+                    self._cached_next_expand = await get_exp()
+                    self._cached_expand_bases = snap.bases_total
+                else:
+                    self._cached_next_expand = self._placement_pos(bot, PlacementMode.NATURAL)
+                    self._cached_expand_bases = snap.bases_total
+            target_pos = self._cached_next_expand
+        else:
+            target_pos = self._placement_pos(bot, res.placement or PlacementMode.MAIN, res.placement_offset)
+
+        if target_pos is None:
+            self._clear_pre_dispatch(clear_timeout=True)
+            return
+
+        if self._pre_dispatch_key != res.key:
+            self.pre_dispatch_worker_tag = None
+            self._pre_dispatch_key = res.key
+        elif self.pre_dispatch_worker_tag is not None and (snap.time_s - self._pre_dispatch_started_s) > 8.0:
+            self._pre_dispatch_timed_out_key = res.key
+            self._clear_pre_dispatch(clear_timeout=False)
+            return
+
+        workers = list(getattr(bot, "workers", ()))
+        chosen = None
+        if self.pre_dispatch_worker_tag is not None:
+            chosen = next((w for w in workers if w.tag == self.pre_dispatch_worker_tag), None)
+            if chosen is None or self._worker_has_build_order(chosen):
+                self.pre_dispatch_worker_tag = None
+                chosen = None
+
+        if chosen is None:
+            candidates = [
+                w
+                for w in workers
+                if w.tag != self.proxy_builder_tag
+                and not self._worker_has_build_order(w)
+                and not getattr(w, "is_constructing_scv", False)
+                and not getattr(w, "is_carrying_minerals", False)
+                and not getattr(w, "is_carrying_vespene", False)
+            ]
+            if not candidates:
+                self._clear_pre_dispatch(clear_timeout=False)
+                return
+            chosen = min(candidates, key=lambda w: float(w.distance_to(target_pos)))
+            walk_dist = float(chosen.distance_to(target_pos))
+            score = getattr(getattr(bot, "state", None), "score", None)
+            raw_rate = getattr(score, "collection_rate_minerals", 0.0) if score is not None else 0.0
+            rate_s = (float(raw_rate) / 60.0) if raw_rate and raw_rate > 0 else max(5.0, snap.workers * 0.9)
+            if not should_pre_dispatch(
+                float(getattr(bot, "minerals", 0)),
+                float(getattr(bot, "vespene", 0)),
+                float(res.minerals),
+                float(res.vespene),
+                rate_s,
+                walk_dist,
+            ):
+                return
+            self.pre_dispatch_worker_tag = chosen.tag
+            self._pre_dispatch_started_s = snap.time_s
+
+        if float(chosen.distance_to(target_pos)) > 3.0:
+            if (
+                getattr(chosen, "is_idle", False)
+                or not getattr(chosen, "is_moving", False)
+                or (iteration % 4 == 0)
+            ):
+                chosen.move(target_pos)
+
     async def on_step(self, bot: Any, iteration: int) -> None:
         self._current_iteration = iteration
         if self.ids is None or self.tactical is None:
@@ -1469,13 +1953,28 @@ class SparringController:
         tactics = resolved.tactics
 
         if not bot.townhalls:
-            self.tactical.step(bot, tactics, snap, self.proxy_pos, self.forward_pos, army_blocked=False)
+            self.tactical.step(
+                bot,
+                tactics,
+                snap,
+                self.proxy_pos,
+                self.forward_pos,
+                army_blocked=False,
+                upgrade_progress=self._upgrade_progress,
+            )
             return
+
+        if self.proxy_builder_tag is not None and not self._needs_proxy_builder(bot, prod, snap):
+            pw = next((w for w in getattr(bot, "workers", ()) if w.tag == self.proxy_builder_tag), None)
+            if pw is None or not self._worker_has_build_order(pw):
+                self.proxy_builder_tag = None
 
         if eco.speed_mining:
             self.miner.config.enabled = True
             self.miner.config.speed_mining = True
-            excluded = {self.proxy_builder_tag} if self.proxy_builder_tag is not None else None
+            excluded = {
+                t for t in (self.proxy_builder_tag, self.pre_dispatch_worker_tag) if t is not None
+            } or None
             self.miner.step(
                 bot,
                 excluded_tags=excluded,
@@ -1493,22 +1992,73 @@ class SparringController:
             vespene=int(getattr(bot, "vespene", 0)),
             supply_left=float(snap.supply_left),
         )
+        self._active_budget = budget if eco.reserve_resources else None
+        if (
+            eco.reserve_resources
+            and self.race == SparringRace.TERRAN
+            and budget.minerals >= 50
+            and budget.vespene >= 25
+        ):
+            self._reserved_addon_slots = compute_addon_slot_reservations(
+                self.race,
+                prod,
+                snap,
+                lambda nm: self._struct_started_count(bot, nm),
+                ADDON_FOR_STRUCTURE,
+                AddonType.TECHLAB,
+                AddonType.REACTOR,
+            )
+        else:
+            self._reserved_addon_slots = {}
 
-        block_workers, block_army = await self._run_opening(bot, snap)
-        await self._manage_supply(bot, eco, snap, budget=budget)
-        await self._manage_expansions(bot, eco, snap)
-        await self._manage_gas(bot, eco, snap)
-        await self._manage_race_mechanics(bot, mech, eco, snap)
+        try:
+            if eco.reserve_resources and not self._has_incomplete_proxy_step():
+                await self._manage_supply(bot, eco, snap, budget=budget)
+                block_workers, block_army = await self._run_opening(bot, snap, eco=eco, budget=budget)
+            else:
+                block_workers, block_army = await self._run_opening(bot, snap, eco=eco, budget=budget)
+                await self._manage_supply(bot, eco, snap, budget=budget)
+            await self._manage_expansions(bot, eco, snap)
+            await self._manage_gas(bot, eco, snap)
+            await self._manage_race_mechanics(bot, mech, eco, snap)
 
-        self._pending_coros: list[Any] = []
-        self._manage_structure_targets(bot, prod, snap)
-        for coro in self._pending_coros:
-            await coro
-        self._pending_coros = []
+            self._manage_upgrades(bot, prod, snap)
 
-        self._manage_upgrades(bot, prod, snap)
-        self._train_workers(bot, eco, snap, blocked=block_workers, budget=budget)
-        await self._produce_army(bot, prod, snap, blocked=block_army, budget=budget)
+            self._pending_coros: list[Any] = []
+            self._manage_structure_targets(bot, prod, snap)
+            for coro in self._pending_coros:
+                await coro
+            self._pending_coros = []
+
+            reservation = (
+                self._select_pending_reservation(bot, eco, mech, prod, snap, budget)
+                if eco.reserve_resources
+                else None
+            )
+            await self._update_pre_dispatch(bot, eco, snap, reservation, iteration)
+
+            worker_budget = budget
+            if reservation is not None and reservation.blocks_workers and snap.workers >= 8:
+                worker_budget = _StepBudget(
+                    minerals=max(0, budget.minerals - reservation.minerals),
+                    vespene=max(0, budget.vespene - reservation.vespene),
+                    supply_left=budget.supply_left,
+                    used_larva_tags=budget.used_larva_tags,
+                    added_orders_by_tag=budget.added_orders_by_tag,
+                )
+            self._train_workers(bot, eco, snap, blocked=block_workers, budget=worker_budget)
+            if worker_budget is not budget:
+                spent_m = max(0, budget.minerals - reservation.minerals) - worker_budget.minerals
+                budget.minerals = max(0, budget.minerals - max(0, spent_m))
+                budget.supply_left = worker_budget.supply_left
+
+            if reservation is not None:
+                budget.minerals = max(0, budget.minerals - reservation.minerals)
+                budget.vespene = max(0, budget.vespene - reservation.vespene)
+
+            await self._produce_army(bot, prod, snap, blocked=block_army, budget=budget)
+        finally:
+            self._active_budget = None
 
         self.tactical.step(
             bot,
@@ -1517,6 +2067,7 @@ class SparringController:
             self.proxy_pos,
             self.forward_pos,
             army_blocked=block_army,
+            upgrade_progress=self._upgrade_progress,
         )
 
     def on_end(self, bot: Any, result: Any) -> None:

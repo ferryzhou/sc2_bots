@@ -20,9 +20,30 @@ from .enums import (
     TargetPriority,
     UnitAbilityRule,
 )
+from .macro_exec import extract_trigger_upgrades, should_pre_march
 from .schema import HarassSquadConfig, TacticsConfig
 
 _WORKER_NAMES = frozenset({"PROBE", "SCV", "DRONE"})
+_NON_COMBAT_UNITS = frozenset(
+    {
+        "MULE",
+        "OVERLORD",
+        "OVERLORDCOCOON",
+        "OVERSEER",
+        "OVERSEERSIEGEMODE",
+        "LARVA",
+        "EGG",
+        "QUEEN",
+        "BANELINGCOCOON",
+        "RAVAGERCOCOON",
+        "LURKERMPEGG",
+        "BROODLORDCOCOON",
+        "INTERCEPTOR",
+        "CREEPTUMOR",
+        "CREEPTUMORBURROWED",
+        "CREEPTUMORQUEEN",
+    }
+)
 
 
 @dataclass
@@ -202,7 +223,7 @@ class TacticalController:
 
     def _collect_combat_units(self, bot: Any, exclude_worker: bool = True) -> list[Any]:
         worker_name = RACE_DEFAULTS[self.race].worker
-        non_combat = {"OVERLORD", "OVERLORDCOCOON", "OVERSEER", "OVERSEERSIEGEMODE", "LARVA", "EGG", "QUEEN"}
+        non_combat = set(_NON_COMBAT_UNITS)
         if exclude_worker:
             non_combat.add(worker_name)
         out: list[Any] = []
@@ -262,6 +283,7 @@ class TacticalController:
         proxy_pos: Any,
         forward_pos: Any,
         army_blocked: bool = False,
+        upgrade_progress: dict[str, float] | None = None,
     ) -> None:
         """Issue tactical orders for harass squads, home defenders, and the main army."""
         if not bot.townhalls:
@@ -315,6 +337,18 @@ class TacticalController:
         is_attacking = self._update_attack_state(tactics, snap, army_blocked)
         if not is_attacking:
             rally = self.resolve_rally(bot, tactics.rally_location, proxy_pos, forward_pos)
+            if tactics.pre_march_lead_s > 0.0:
+                req_upgrades = extract_trigger_upgrades(tactics.attack_trigger)
+                if should_pre_march(
+                    req_upgrades,
+                    snap.completed_upgrades,
+                    upgrade_progress or {},
+                    tactics.pre_march_lead_s,
+                    len(army),
+                ):
+                    start = bot.start_location
+                    enemy = bot.enemy_start_locations[0]
+                    rally = start.towards(enemy, _safe_dist(start, enemy) * tactics.pre_march_progress)
             self._command_rally(bot, army, tactics, rally)
             return
 

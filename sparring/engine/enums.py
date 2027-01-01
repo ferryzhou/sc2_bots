@@ -169,6 +169,7 @@ class SupplyPolicy(str, Enum):
 
     FIXED_BUFFER = "fixed_buffer"
     SCALING_BUFFER = "scaling_buffer"
+    DYNAMIC_LOOKAHEAD = "dynamic_lookahead"
 
 
 class UnitAbilityRule(str, Enum):
