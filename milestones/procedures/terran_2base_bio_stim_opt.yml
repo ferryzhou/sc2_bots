@@ -1,6 +1,6 @@
 name: terran_2base_bio_stim_opt
 display_name: 2-Base Bio Stim (Milestone-Driven)
-description: Prerequisite-driven 2-base Marine Stim timing with immediate Tech Lab + Stim, reservation, pre-dispatch, and pre-march.
+description: Prerequisite-driven 2-base Marine Stim timing with capped gas, immediate 4-Rax production, pre-dispatch, and pre-march.
 race: terran
 archetype: timing_push
 tags: [two_base, bio, stim, timing, milestone_opt]
@@ -21,24 +21,23 @@ opening_build:
       has_structures_started: [BARRACKS]
   - action: expand
     count: 2
-    at_supply: 19
+    at_supply: 18
 
 economy:
   worker_policy: constant
-  target_workers: 42
+  target_workers: 28
   max_bases: 2
   gas_stages:
     - count: 1
       when:
         has_structures_started: [BARRACKS]
-    - count: 2
-      when:
-        min_bases: 2
+  vespene_cap: 135
   supply_policy: dynamic_lookahead
   supply_buffer: 4
   max_pending_supply: 2
   reserve_resources: true
   pre_dispatch_builders: true
+  forward_fraction: 0.76
 
 race_mechanics:
   upgrade_orbital: true
@@ -55,15 +54,14 @@ production:
       when:
         has_structures: [BARRACKS]
     - structure: BARRACKS
-      count: 5
+      count: 4
       placement: main
       techlab_count: 1
-      reactor_count: 4
+      reactor_count: 0
       when:
-        min_bases: 2
+        has_structures_started: [BARRACKSTECHLAB]
   upgrades:
     - upgrade: STIMPACK
-    - upgrade: SHIELDWALL
   unit_mix:
     - unit: MARINE
       weight: 1.0
@@ -74,12 +72,62 @@ tactics:
   attack_policy: continuous_flood
   micro_style: a_move
   target_priority: closest_structure
-  rally_location: natural
+  rally_location: forward
   abilities: [stim_on_engage]
-  pre_march_lead_s: 26.0
-  pre_march_progress: 0.72
+  pre_march_lead_s: 38.0
+  pre_march_progress: 0.76
   attack_trigger:
     all_of:
       - has_upgrades: [STIMPACK]
       - min_units:
           MARINE: 16
+
+phases:
+  - name: stim_sustain
+    enter_when:
+      min_units:
+        MARINE: 14
+    economy:
+      target_workers: 42
+      max_bases: 2
+      gas_stages:
+        - count: 2
+          when:
+            min_bases: 2
+      vespene_cap: 300
+      supply_policy: dynamic_lookahead
+      supply_buffer: 4
+      max_pending_supply: 2
+      reserve_resources: true
+      pre_dispatch_builders: true
+      forward_fraction: 0.76
+    production:
+      structures:
+        - structure: BARRACKS
+          count: 6
+          placement: main
+          techlab_count: 1
+          reactor_count: 4
+          when:
+            min_bases: 2
+      upgrades:
+        - upgrade: STIMPACK
+        - upgrade: SHIELDWALL
+      unit_mix:
+        - unit: MARINE
+          weight: 1.0
+          when:
+            has_structures: [BARRACKS]
+    tactics:
+      attack_policy: continuous_flood
+      micro_style: a_move
+      target_priority: closest_structure
+      rally_location: forward
+      abilities: [stim_on_engage]
+      pre_march_lead_s: 38.0
+      pre_march_progress: 0.76
+      attack_trigger:
+        all_of:
+          - has_upgrades: [STIMPACK]
+          - min_units:
+              MARINE: 16
