@@ -1,0 +1,50 @@
+name: zerg_12pool_rush_opt
+display_name: 12-Pool Rush (Milestone-Driven)
+description: True 12-pool opening with reservation, builder pre-dispatch, and dynamic supply lookahead.
+race: zerg
+archetype: rush
+tags: [rush, one_base, zergling, milestone_opt]
+build_order_mode: strict_sequential
+
+opening_build:
+  - action: build
+    target: SPAWNINGPOOL
+    count: 1
+    placement: main
+    block_workers: true
+  - action: train
+    target: DRONE
+    count: 14
+
+economy:
+  worker_policy: pause_for_opening
+  target_workers: 14
+  max_bases: 1
+  gas_target: 0
+  supply_policy: dynamic_lookahead
+  supply_buffer: 1
+  max_pending_supply: 2
+  reserve_resources: true
+  pre_dispatch_builders: true
+
+race_mechanics:
+  queens_per_hatch: 0
+  max_queens: 0
+  inject_larva: false
+
+production:
+  unit_mix:
+    - unit: ZERGLING
+      weight: 1.0
+      when:
+        has_structures: [SPAWNINGPOOL]
+
+tactics:
+  attack_policy: continuous_flood
+  micro_style: a_move
+  target_priority: closest_structure
+  rally_location: main_ramp
+  all_in_pull_workers_when_no_townhall: true
+  attack_trigger:
+    min_units:
+      ZERGLING: 6

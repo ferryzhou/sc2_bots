@@ -1,0 +1,22 @@
+name: zerg_12pool_rush
+race: zerg
+default_strategy: zerg_12pool_rush
+description: Classic 12-Pool rush milestone — 6 Zerglings staged outside the enemy base.
+map_name: PylonAIE_v4
+max_duration_s: 240
+sustain_window_s: 60
+
+m0:
+  name: pool_started
+  structures_started:
+    SPAWNINGPOOL: 1
+  require_staging: false
+
+m1:
+  name: six_lings_arrive
+  structures:
+    SPAWNINGPOOL: 1
+  units:
+    ZERGLING: 6
+  staging_progress: 0.72
+  require_staging: true

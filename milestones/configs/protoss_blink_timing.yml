@@ -1,0 +1,26 @@
+name: protoss_blink_timing
+race: protoss
+default_strategy: protoss_blink_timing
+description: 2-Base Blink Stalker timing milestone — Blink complete and 8 Stalkers staged near enemy base.
+map_name: PylonAIE_v4
+max_duration_s: 420
+sustain_window_s: 60
+
+m0:
+  name: two_base_cyber
+  min_bases: 2
+  structures:
+    CYBERNETICSCORE: 1
+  require_staging: false
+
+m1:
+  name: blink_stalkers_arrive
+  min_bases: 2
+  structures:
+    TWILIGHTCOUNCIL: 1
+  upgrades:
+    - BLINKTECH
+  units:
+    STALKER: 8
+  staging_progress: 0.72
+  require_staging: true

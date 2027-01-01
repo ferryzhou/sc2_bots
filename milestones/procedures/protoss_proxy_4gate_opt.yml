@@ -1,0 +1,58 @@
+name: protoss_proxy_4gate_opt
+display_name: Proxy 4-Gate (Milestone-Driven)
+description: Proxy 4-Gate Zealot all-in using resource reservation instead of hard worker blocking.
+race: protoss
+archetype: all_in
+tags: [rush, proxy, zealot, milestone_opt]
+build_order_mode: strict_sequential
+
+opening_build:
+  - action: build
+    target: PYLON
+    count: 1
+    placement: proxy
+    block_workers: true
+    block_army: true
+  - action: build
+    target: GATEWAY
+    count: 4
+    placement: proxy
+    block_workers: true
+    block_army: true
+
+economy:
+  worker_policy: constant
+  target_workers: 14
+  max_bases: 1
+  gas_target: 0
+  supply_policy: dynamic_lookahead
+  supply_buffer: 2
+  max_pending_supply: 2
+  distribute_workers: false
+  proxy_fraction: 0.72
+  keep_proxy_builder: true
+  reserve_resources: true
+  pre_dispatch_builders: true
+
+race_mechanics:
+  chrono_target: gates_first
+  use_warpgate: false
+
+production:
+  structures:
+    - structure: GATEWAY
+      count: 4
+      placement: proxy
+  unit_mix:
+    - unit: ZEALOT
+      weight: 1.0
+
+tactics:
+  attack_policy: continuous_flood
+  micro_style: a_move
+  target_priority: closest_structure
+  rally_location: proxy
+  all_in_pull_workers_when_no_townhall: true
+  attack_trigger:
+    min_units:
+      ZEALOT: 4

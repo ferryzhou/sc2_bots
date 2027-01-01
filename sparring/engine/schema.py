@@ -212,6 +212,8 @@ class EconomyConfig(_StrictModel):
     workers_per_gas: int = Field(default=3, ge=0, le=3)
     vespene_cap: int | None = Field(default=None, ge=0)
     mining_game_step: int | None = Field(default=4, ge=1, le=16)
+    reserve_resources: bool = False
+    pre_dispatch_builders: bool = False
     proxy_fraction: float = Field(default=0.72, gt=0.0, lt=1.0)
     forward_fraction: float = Field(default=0.55, gt=0.0, lt=1.0)
     keep_proxy_builder: bool = False
@@ -315,6 +317,8 @@ class TacticsConfig(_StrictModel):
     liberator_release_radius: float = Field(default=11.5, gt=0.0)
     kite_hp_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
     all_in_pull_workers_when_no_townhall: bool = False
+    pre_march_lead_s: float = Field(default=0.0, ge=0.0, le=60.0)
+    pre_march_progress: float = Field(default=0.72, gt=0.0, lt=1.0)
 
     @model_validator(mode="after")
     def _check_hysteresis_radii(self) -> "TacticsConfig":

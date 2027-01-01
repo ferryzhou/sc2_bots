@@ -1,0 +1,26 @@
+name: zerg_12pool_speedling
+race: zerg
+default_strategy: mimic_12poolbot
+description: 12-Pool Speedling timing milestone — 12 Zerglings with Metabolic Boost staged outside enemy base.
+map_name: PylonAIE_v4
+max_duration_s: 320
+sustain_window_s: 60
+
+m0:
+  name: pool_and_six_lings
+  structures:
+    SPAWNINGPOOL: 1
+  units:
+    ZERGLING: 6
+  require_staging: false
+
+m1:
+  name: speedlings_arrive
+  structures:
+    SPAWNINGPOOL: 1
+  upgrades:
+    - ZERGLINGMOVEMENTSPEED
+  units:
+    ZERGLING: 12
+  staging_progress: 0.72
+  require_staging: true
