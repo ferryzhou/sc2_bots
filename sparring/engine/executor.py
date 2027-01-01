@@ -11,6 +11,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from mining import MiningConfig, MiningController
+
 from .catalog import (
     ADDON_FOR_STRUCTURE,
     RACE_DEFAULTS,
@@ -79,6 +81,14 @@ class SparringController:
         self.race = strategy.race
         self.defaults = RACE_DEFAULTS[self.race]
         self.tactical = TacticalController(self.race, ids) if ids is not None else None
+        self.miner = MiningController(
+            MiningConfig(
+                enabled=strategy.economy.speed_mining or strategy.economy.initial_worker_split,
+                initial_split=strategy.economy.initial_worker_split,
+                speed_mining=strategy.economy.speed_mining,
+                workers_per_gas=strategy.economy.workers_per_gas,
+            )
+        )
 
         # Runtime state
         self.proxy_pos: Any = None
@@ -179,6 +189,14 @@ class SparringController:
         self._resolved_cache.clear()
         if self.tactical is not None:
             self.tactical.reset()
+        if self.strategy.economy.speed_mining or self.strategy.economy.initial_worker_split:
+            self.miner.config.enabled = True
+            self.miner.config.initial_split = self.strategy.economy.initial_worker_split
+            self.miner.config.speed_mining = self.strategy.economy.speed_mining
+            self.miner.config.workers_per_gas = self.strategy.economy.workers_per_gas
+            self.miner.on_start(bot)
+        else:
+            self.miner.reset()
 
     def build_snapshot(self, bot: Any) -> GameSnapshot:
         """Build a pure-Python ``GameSnapshot`` from the live ``bot`` state."""
@@ -1454,7 +1472,18 @@ class SparringController:
             self.tactical.step(bot, tactics, snap, self.proxy_pos, self.forward_pos, army_blocked=False)
             return
 
-        if eco.distribute_workers and (iteration - self.last_distribute_step) >= eco.distribute_interval_steps:
+        if eco.speed_mining:
+            self.miner.config.enabled = True
+            self.miner.config.speed_mining = True
+            excluded = {self.proxy_builder_tag} if self.proxy_builder_tag is not None else None
+            self.miner.step(
+                bot,
+                excluded_tags=excluded,
+                workers_per_gas=eco.workers_per_gas,
+                vespene_cap=eco.vespene_cap,
+                iteration=iteration,
+            )
+        elif eco.distribute_workers and (iteration - self.last_distribute_step) >= eco.distribute_interval_steps:
             self.last_distribute_step = iteration
             await bot.distribute_workers()
             self._saturate_gas(bot)

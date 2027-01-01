@@ -16,9 +16,19 @@ The 10 earlier hand-scripted `*_bot.py` files have been removed; their short `--
 - `sparring/engine/conditions.py` — `GameSnapshot`, `evaluate_condition`, and monotonic/reversible `select_active_phase`.
 - `sparring/engine/loader.py` — YAML/JSON/TOML loader (with stdlib YAML fallback when `PyYAML` is absent), preset discovery, `LEGACY_BOT_PRESETS` alias map, and `--set path=value` override engine (including list indexing like `phases[0].economy.target_workers=65`).
 - `sparring/engine/micro.py` — `TacticalController` handling attack policies, harass squads, defenders, micro styles, and active ability rules.
-- `sparring/engine/executor.py` — Pure-Python `SparringController` executing opening build orders, supply, expansions, staged gas, race mechanics, structures/add-ons, upgrades, proportional `unit_mix` training, unit morphs, open-ground proxy refinement, and early 1-base gas saturation.
-- `sparring/engine/bot.py` — `ConfigDrivenSparringBot` (`BotAI` wrapper) and factory helpers (`create_sparring_bot`, `create_bot_instance`).
+- `sparring/engine/executor.py` — Pure-Python `SparringController` executing opening build orders, supply, expansions, staged gas, race mechanics, structures/add-ons, upgrades, proportional `unit_mix` training, unit morphs, open-ground proxy refinement, and worker mining via [`mining/`](../mining/README.md) (with legacy `distribute_workers()` + `_saturate_gas()` fallback when `economy.speed_mining: false`).
+- `sparring/engine/bot.py` — `ConfigDrivenSparringBot` (`BotAI` wrapper applying `economy.mining_game_step` on start) and factory helpers (`create_sparring_bot`, `create_bot_instance`).
 - `sparring/engine/__main__.py` — CLI for `list`, `validate`, `dump`, and `schema`.
+
+#### Mining Controls (`economy.*`)
+
+Worker splitting, gas saturation, vespene-cap ramp-down, and dual-leg speed-mining are delegated to the reusable [`mining/`](../mining/README.md) library and configured per strategy/phase:
+
+- `speed_mining` (`bool`, default `true`) — Enable `MiningController` per step (runs even on proxy builds where `distribute_workers: false`, while excluding `proxy_builder_tag`).
+- `initial_worker_split` (`bool`, default `true`) — Optimal opening 12-worker split (2 on closest 4 patches, 1 on farthest 4).
+- `workers_per_gas` (`int`, default `3`, range `0..3`) — Target harvesters per ready gas structure.
+- `vespene_cap` (`int | None`, default `null`) — Precision ramp-down to pull workers off gas as vespene reaches the cap (used by `mimic_12poolbot` at `100`).
+- `mining_game_step` (`int | None`, default `4`, range `1..16`) — Applied to `client.game_step` on start.
 
 ### Built-In Presets (17 Total in `sparring/configs/`)
 
