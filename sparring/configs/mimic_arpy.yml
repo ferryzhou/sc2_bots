@@ -1,0 +1,154 @@
+name: mimic_arpy
+display_name: Mimic - Arpy (Nexus-First Zealot Immortal)
+description: "Config-driven reproduction of Arpy vs Zerg (match 4933885): Nexus-first 5-WarpGate Charge Zealot + 2-Robo Immortal timing."
+race: protoss
+archetype: timing_push
+tags: [mimic, aiarena, protoss, macro, zealot, immortal]
+build_order_mode: priority_checklist
+
+opening_build:
+  - action: expand
+    count: 2
+    at_supply: 13
+  - action: build
+    target: PYLON
+    count: 1
+    placement: main
+    at_time_s: "0:22"
+  - action: build
+    target: GATEWAY
+    count: 1
+    placement: main
+    at_time_s: "1:08"
+  - action: gas
+    count: 1
+    at_time_s: "1:18"
+  - action: build
+    target: CYBERNETICSCORE
+    count: 1
+    placement: main
+    when:
+      has_structures: [GATEWAY]
+
+economy:
+  worker_policy: constant
+  target_workers: 45
+  max_bases: 2
+  gas_stages:
+    - count: 1
+      when:
+        min_time_s: "1:18"
+    - count: 2
+      when:
+        has_structures_started: [CYBERNETICSCORE]
+    - count: 3
+      when:
+        min_time_s: "3:35"
+  supply_policy: scaling_buffer
+  supply_buffer: 4
+  max_pending_supply: 2
+
+race_mechanics:
+  chrono_target: upgrades_first
+  chrono_structures: [TWILIGHTCOUNCIL, FORGE, ROBOTICSFACILITY, GATEWAY, CYBERNETICSCORE, NEXUS]
+  use_warpgate: true
+
+production:
+  structures:
+    - structure: GATEWAY
+      count: 2
+      placement: main
+      when:
+        min_time_s: "2:05"
+    - structure: TWILIGHTCOUNCIL
+      count: 1
+      placement: main
+      when:
+        all_of:
+          - has_structures: [CYBERNETICSCORE]
+          - min_time_s: "2:55"
+    - structure: FORGE
+      count: 1
+      placement: main
+      when:
+        min_time_s: "3:00"
+    - structure: ROBOTICSFACILITY
+      count: 1
+      placement: main
+      when:
+        all_of:
+          - has_structures: [CYBERNETICSCORE]
+          - min_time_s: "3:05"
+    - structure: SHIELDBATTERY
+      count: 1
+      placement: natural
+      when:
+        min_time_s: "3:30"
+    - structure: GATEWAY
+      count: 3
+      placement: main
+      when:
+        min_time_s: "3:45"
+    - structure: GATEWAY
+      count: 5
+      placement: main
+      when:
+        min_time_s: "4:15"
+    - structure: ROBOTICSFACILITY
+      count: 2
+      placement: main
+      when:
+        min_time_s: "4:25"
+  upgrades:
+    - upgrade: WARPGATERESEARCH
+    - upgrade: CHARGE
+    - upgrade: PROTOSSGROUNDWEAPONSLEVEL1
+  unit_mix:
+    - unit: ZEALOT
+      weight: 4.0
+      when:
+        has_structures: [GATEWAY]
+    - unit: SENTRY
+      weight: 0.4
+      max_count: 1
+      priority: 6
+      when:
+        has_structures: [CYBERNETICSCORE]
+    - unit: STALKER
+      weight: 0.5
+      max_count: 1
+      priority: 5
+      when:
+        has_structures: [CYBERNETICSCORE]
+    - unit: OBSERVER
+      weight: 0.5
+      max_count: 1
+      priority: 8
+      when:
+        has_structures: [ROBOTICSFACILITY]
+    - unit: IMMORTAL
+      weight: 4.5
+      priority: 8
+      when:
+        has_structures: [ROBOTICSFACILITY]
+
+tactics:
+  attack_policy: single_timing
+  micro_style: a_move
+  target_priority: closest_structure
+  rally_location: natural
+  attack_trigger:
+    any_of:
+      - min_army_supply: 74
+      - min_time_s: "7:05"
+
+phases:
+  - name: midgame_push
+    enter_when:
+      min_time_s: "7:00"
+    tactics:
+      attack_policy: continuous_flood
+      micro_style: focus_fire
+      target_priority: closest_structure
+      attack_trigger:
+        min_army_supply: 20

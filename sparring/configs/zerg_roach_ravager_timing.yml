@@ -1,0 +1,100 @@
+name: zerg_roach_ravager_timing
+display_name: 2-Base Roach Ravager Timing
+description: Two-base Ling Speed opener into Roach/Ravager timing push with Corrosive Bile and deadline fallback.
+race: zerg
+archetype: timing_push
+tags: [two_base, roach, ravager, bile, timing]
+build_order_mode: priority_checklist
+
+opening_build:
+  - action: expand
+    count: 2
+    at_supply: 16
+  - action: build
+    target: SPAWNINGPOOL
+    count: 1
+    placement: main
+    at_supply: 17
+  - action: gas
+    count: 1
+    at_supply: 18
+  - action: build
+    target: ROACHWARREN
+    count: 1
+    placement: main
+    when:
+      all_of:
+        - has_structures: [SPAWNINGPOOL]
+        - min_time_s: "2:20"
+
+economy:
+  worker_policy: economy_first
+  target_workers: 36
+  workers_per_base: 18
+  max_bases: 2
+  gas_stages:
+    - count: 1
+      when:
+        min_time_s: "1:10"
+    - count: 3
+      when:
+        has_structures_started: [ROACHWARREN]
+  supply_policy: scaling_buffer
+  supply_buffer: 4
+  max_pending_supply: 2
+
+race_mechanics:
+  queens_per_hatch: 1
+  max_queens: 3
+  inject_larva: true
+  spread_creep: true
+
+production:
+  upgrades:
+    - upgrade: ZERGLINGMOVEMENTSPEED
+  unit_mix:
+    - unit: ZERGLING
+      weight: 0.5
+      max_count: 8
+      priority: 8
+      when:
+        has_structures: [SPAWNINGPOOL]
+    - unit: ROACH
+      weight: 3.0
+      when:
+        has_structures: [ROACHWARREN]
+    - unit: RAVAGER
+      weight: 1.2
+      max_count: 6
+      when:
+        all_of:
+          - has_structures: [ROACHWARREN]
+          - min_units:
+              ROACH: 4
+
+tactics:
+  attack_policy: single_timing
+  micro_style: smart_abilities
+  target_priority: closest_structure
+  rally_location: natural
+  abilities: [ravager_bile]
+  attack_trigger:
+    any_of:
+      - all_of:
+          - min_units:
+              ROACH: 6
+              RAVAGER: 2
+      - min_time_s: "5:15"
+
+phases:
+  - name: reinforcement_push
+    enter_when:
+      min_time_s: "5:15"
+    tactics:
+      attack_policy: wave_retreat
+      micro_style: smart_abilities
+      abilities: [ravager_bile]
+      attack_trigger:
+        min_army_supply: 32
+      retreat_trigger:
+        max_army_supply: 12

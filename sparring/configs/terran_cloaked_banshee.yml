@@ -1,0 +1,92 @@
+name: terran_cloaked_banshee
+display_name: 1-Base Cloaked Banshee Rush
+description: One-base ramp Bunker + Marine defenders into 2-Starport TechLab cloaked Banshee worker harass.
+race: terran
+archetype: harass
+tags: [one_base, cloak, banshee, harass, bunker]
+build_order_mode: priority_checklist
+
+opening_build:
+  - action: build
+    target: SUPPLYDEPOT
+    count: 1
+    placement: ramp
+  - action: gas
+    count: 2
+    at_time_s: "0:20"
+  - action: build
+    target: BARRACKS
+    count: 1
+    placement: main
+  - action: build
+    target: FACTORY
+    count: 1
+    placement: main
+    when:
+      has_structures: [BARRACKS]
+  - action: build
+    target: STARPORT
+    count: 2
+    placement: main
+    when:
+      has_structures: [FACTORY]
+
+economy:
+  worker_policy: constant
+  target_workers: 22
+  max_bases: 1
+  gas_target: 2
+  gas_trigger:
+    min_time_s: "0:20"
+  supply_policy: fixed_buffer
+  supply_buffer: 5
+  max_pending_supply: 2
+
+race_mechanics:
+  upgrade_orbital: true
+  max_orbitals: 1
+  calldown_mules: true
+  lower_depots: true
+  build_bunker_at_ramp: true
+  max_bunkers: 1
+
+production:
+  structures:
+    - structure: STARPORT
+      count: 2
+      placement: main
+      addon: techlab
+      techlab_count: 2
+      when:
+        has_structures: [FACTORY]
+  upgrades:
+    - upgrade: BANSHEECLOAK
+  unit_mix:
+    - unit: BANSHEE
+      weight: 3.0
+      priority: 10
+      when:
+        has_structures: [STARPORTTECHLAB]
+    - unit: MARINE
+      weight: 1.0
+      max_count: 8
+      when:
+        has_structures: [BARRACKS]
+
+tactics:
+  attack_policy: harass_only
+  micro_style: harass_workers
+  target_priority: workers_first
+  rally_location: main_ramp
+  defender_units:
+    MARINE: 8
+  abilities: [banshee_cloak, bunker_load]
+  harass_squads:
+    - name: cloaked_banshee_wing
+      units: [BANSHEE]
+      target_priority: workers_first
+      micro_style: harass_workers
+      abilities: [banshee_cloak]
+      wait_rally: main_ramp
+      trigger:
+        has_upgrades: [BANSHEECLOAK]

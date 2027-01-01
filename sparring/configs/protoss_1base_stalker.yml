@@ -1,0 +1,71 @@
+name: protoss_1base_stalker
+display_name: 1-Base 4-Gate Stalker
+description: One-base 2-gas 4-gateway Stalker pressure that commits in waves and falls back to re-mass.
+race: protoss
+archetype: all_in
+tags: [one_base, stalker, wave_retreat]
+build_order_mode: priority_checklist
+
+opening_build:
+  - action: build
+    target: PYLON
+    count: 1
+    placement: main
+  - action: build
+    target: GATEWAY
+    count: 2
+    placement: main
+  - action: gas
+    count: 2
+    at_time_s: "1:00"
+  - action: build
+    target: CYBERNETICSCORE
+    count: 1
+    placement: main
+  - action: build
+    target: GATEWAY
+    count: 4
+    placement: main
+    when:
+      has_structures_started: [CYBERNETICSCORE]
+
+economy:
+  worker_policy: constant
+  target_workers: 22
+  max_bases: 1
+  gas_target: 2
+  gas_trigger:
+    min_time_s: "1:00"
+  supply_policy: fixed_buffer
+  supply_buffer: 3
+  max_pending_supply: 2
+  distribute_workers: true
+
+race_mechanics:
+  chrono_target: gates_first
+  use_warpgate: false
+
+production:
+  structures:
+    - structure: GATEWAY
+      count: 4
+      placement: main
+      when:
+        has_structures_started: [CYBERNETICSCORE]
+  unit_mix:
+    - unit: STALKER
+      weight: 1.0
+
+tactics:
+  attack_policy: wave_retreat
+  micro_style: kite
+  target_priority: random_structure
+  rally_location: main_ramp
+  kite_hp_threshold: 0.55
+  all_in_pull_workers_when_no_townhall: true
+  attack_trigger:
+    min_units:
+      STALKER: 6
+  retreat_trigger:
+    max_units:
+      STALKER: 3

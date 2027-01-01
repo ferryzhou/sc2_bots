@@ -1,0 +1,130 @@
+name: terran_3base_mech_macro
+display_name: 3-Base Mech Macro
+description: Three-base Orbital+MULE Hellion, Siege Tank, and Thor mech composition with Armory vehicle upgrades.
+race: terran
+archetype: macro
+tags: [three_base, mech, tank, thor, hellion, macro]
+build_order_mode: priority_checklist
+
+opening_build:
+  - action: build
+    target: SUPPLYDEPOT
+    count: 1
+    placement: ramp
+  - action: build
+    target: BARRACKS
+    count: 1
+    placement: ramp
+  - action: gas
+    count: 1
+    at_time_s: "0:30"
+  - action: expand
+    count: 2
+    at_time_s: "1:10"
+  - action: build
+    target: FACTORY
+    count: 1
+    placement: main
+    when:
+      has_structures: [BARRACKS]
+
+economy:
+  worker_policy: constant
+  target_workers: 62
+  max_bases: 3
+  expand_trigger:
+    min_time_s: "2:00"
+  expand_interval_s: 90
+  gas_per_base: 2
+  gas_trigger:
+    min_time_s: "0:30"
+  supply_policy: scaling_buffer
+  supply_buffer: 6
+  max_pending_supply: 3
+
+race_mechanics:
+  upgrade_orbital: true
+  max_orbitals: 3
+  calldown_mules: true
+  lower_depots: true
+
+production:
+  structures:
+    - structure: FACTORY
+      count: 3
+      placement: main
+      techlab_count: 2
+      reactor_count: 1
+      when:
+        has_structures: [BARRACKS]
+    - structure: ARMORY
+      count: 1
+      placement: main
+      when:
+        all_of:
+          - has_structures: [FACTORY]
+          - min_time_s: "4:00"
+  upgrades:
+    - upgrade: TERRANVEHICLEWEAPONSLEVEL1
+    - upgrade: TERRANVEHICLEANDSHIPARMORSLEVEL1
+    - upgrade: TERRANVEHICLEWEAPONSLEVEL2
+    - upgrade: TERRANVEHICLEANDSHIPARMORSLEVEL2
+  unit_mix:
+    - unit: HELLION
+      weight: 2.0
+      when:
+        has_structures: [FACTORY]
+    - unit: SIEGETANK
+      weight: 2.5
+      when:
+        has_structures: [FACTORYTECHLAB]
+    - unit: THOR
+      weight: 1.0
+      max_count: 6
+      when:
+        all_of:
+          - has_structures: [ARMORY]
+          - has_structures: [FACTORYTECHLAB]
+
+tactics:
+  attack_policy: wave_retreat
+  micro_style: siege_leapfrog
+  target_priority: closest_structure
+  rally_location: natural
+  abilities: [tank_siege]
+  siege_engage_radius: 12.5
+  siege_release_radius: 15.0
+  attack_trigger:
+    min_army_supply: 50
+  retreat_trigger:
+    max_army_supply: 20
+
+phases:
+  - name: late_mech_max
+    enter_when:
+      min_bases: 3
+    production:
+      structures:
+        - structure: FACTORY
+          count: 5
+          placement: main
+          techlab_count: 3
+          reactor_count: 2
+        - structure: ARMORY
+          count: 2
+          placement: main
+      upgrades:
+        - upgrade: TERRANVEHICLEWEAPONSLEVEL1
+        - upgrade: TERRANVEHICLEANDSHIPARMORSLEVEL1
+        - upgrade: TERRANVEHICLEWEAPONSLEVEL2
+        - upgrade: TERRANVEHICLEANDSHIPARMORSLEVEL2
+        - upgrade: TERRANVEHICLEWEAPONSLEVEL3
+        - upgrade: TERRANVEHICLEANDSHIPARMORSLEVEL3
+    tactics:
+      attack_policy: wave_retreat
+      micro_style: siege_leapfrog
+      abilities: [tank_siege]
+      attack_trigger:
+        min_army_supply: 70
+      retreat_trigger:
+        max_army_supply: 24

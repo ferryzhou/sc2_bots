@@ -1,0 +1,120 @@
+name: terran_2base_bio_stim
+display_name: 2-Base Bio Stim Timing
+description: Two-base Stim/Combat Shield Marine/Marauder/Medivac push transitioning into upgraded continuous bio.
+race: terran
+archetype: timing_push
+tags: [two_base, bio, stim, medivac, multi_phase]
+build_order_mode: priority_checklist
+
+opening_build:
+  - action: build
+    target: SUPPLYDEPOT
+    count: 1
+    placement: ramp
+  - action: expand
+    count: 2
+    at_time_s: "0:50"
+  - action: gas
+    count: 2
+    at_time_s: "0:25"
+  - action: build
+    target: BARRACKS
+    count: 2
+    placement: main
+
+economy:
+  worker_policy: constant
+  target_workers: 42
+  max_bases: 2
+  gas_per_base: 2
+  gas_trigger:
+    min_time_s: "0:25"
+  supply_policy: fixed_buffer
+  supply_buffer: 7
+  max_pending_supply: 3
+
+race_mechanics:
+  upgrade_orbital: true
+  max_orbitals: 2
+  calldown_mules: true
+  lower_depots: true
+
+production:
+  structures:
+    - structure: BARRACKS
+      count: 6
+      placement: main
+      techlab_count: 1
+      reactor_count: 5
+      when:
+        min_bases: 2
+  upgrades:
+    - upgrade: SHIELDWALL
+    - upgrade: STIMPACK
+    - upgrade: PUNISHERGRENADES
+  unit_mix:
+    - unit: MARINE
+      weight: 5.0
+      when:
+        has_structures: [BARRACKS]
+    - unit: MARAUDER
+      weight: 1.0
+      when:
+        has_structures: [BARRACKSTECHLAB]
+
+tactics:
+  attack_policy: continuous_flood
+  micro_style: a_move
+  target_priority: closest_structure
+  rally_location: natural
+  abilities: [stim_on_engage, medivac_follow]
+  attack_trigger:
+    min_army_supply: 28
+
+phases:
+  - name: upgraded_bio_medivac
+    enter_when:
+      min_time_s: "4:00"
+    production:
+      structures:
+        - structure: BARRACKS
+          count: 10
+          placement: main
+          techlab_count: 2
+          reactor_count: 8
+        - structure: ENGINEERINGBAY
+          count: 2
+          placement: main
+        - structure: STARPORT
+          count: 1
+          placement: main
+          when:
+            min_time_s: "5:30"
+      upgrades:
+        - upgrade: SHIELDWALL
+        - upgrade: STIMPACK
+        - upgrade: PUNISHERGRENADES
+        - upgrade: TERRANINFANTRYWEAPONSLEVEL1
+        - upgrade: TERRANINFANTRYARMORSLEVEL1
+        - upgrade: TERRANINFANTRYWEAPONSLEVEL2
+        - upgrade: TERRANINFANTRYARMORSLEVEL2
+        - upgrade: TERRANINFANTRYWEAPONSLEVEL3
+        - upgrade: TERRANINFANTRYARMORSLEVEL3
+      unit_mix:
+        - unit: MARINE
+          weight: 5.0
+        - unit: MARAUDER
+          weight: 1.0
+          when:
+            has_structures: [BARRACKSTECHLAB]
+        - unit: MEDIVAC
+          weight: 1.0
+          max_count: 4
+          priority: 5
+          when:
+            has_structures: [STARPORT]
+    tactics:
+      attack_policy: continuous_flood
+      micro_style: focus_fire
+      target_priority: closest_structure
+      abilities: [stim_on_engage, medivac_follow]

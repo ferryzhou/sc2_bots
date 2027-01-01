@@ -1,13 +1,17 @@
-"""Run ArchonBot against hand-scripted sparring partners (or PhoenixBot mirror).
+"""Run ArchonBot against config-driven sparring partners (or PhoenixBot mirror).
 
-Runs ArchonBot in-process against any of the 10 hand-scripted sparring bots
-via run_game (deterministic, single SC2 instance), or against PhoenixBot
-(read-only) via two-process ladder relay to avoid package/CWD collisions.
+Runs ArchonBot in-process against any built-in strategy preset/file or legacy
+short alias key (``--bot`` mapped via ``LEGACY_BOT_PRESETS``) via ``run_game``
+(deterministic, single SC2 instance), or against PhoenixBot (read-only) via
+two-process ladder relay to avoid package/CWD collisions.
 
 Examples:
     python sparring/vs_archon.py --bot fourgate --map PylonAIE_v4
     python sparring/vs_archon.py --bot core --games 1 --json-out archon/benchmarks/sparring_scores.json
-    python sparring/vs_archon.py --bot all --save-replay
+    python sparring/vs_archon.py --list-presets
+    python sparring/vs_archon.py --preset terran_tank_lib_push --set economy.target_workers=24
+    python sparring/vs_archon.py --preset all-presets --map PylonAIE_v4
+    python sparring/vs_archon.py --config path/to/custom.yml --map PylonAIE_v4
     python sparring/vs_archon.py --vs-phoenix --map PylonAIE_v4 --games 1
 """
 
@@ -26,6 +30,11 @@ ARCHON_DIR = REPO / "archon"
 PHOENIX_DIR = REPO / "phoenix"
 SPARRING_DIR = REPO / "sparring"
 
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from sparring.engine.loader import LEGACY_BOT_PRESETS
+
 # Curated core sparring gauntlet covering early rushes, air tech, macro, and siege
 CORE_BOTS = [
     "fourgate",
@@ -38,54 +47,22 @@ CORE_BOTS = [
     "tanklib",
 ]
 
-ALL_SPARRING_KEYS = [
-    "banshee",
-    "fourgate",
-    "macroprotoss",
-    "macroroach",
-    "macroterran",
-    "massling",
-    "stalker",
-    "tanklib",
-    "twelvepool",
-    "voidray",
-]
+ALL_SPARRING_KEYS = sorted(LEGACY_BOT_PRESETS)
 
 
-def _load_sparring_registry() -> dict:
-    """Lazy-import sparring bot classes so --help stays fast and side-effect-free."""
-    if str(SPARRING_DIR) not in sys.path:
-        sys.path.insert(0, str(SPARRING_DIR))
-    from sc2.data import Race
+def _print_presets() -> None:
+    from sparring.engine.loader import load_preset_summaries
 
-    from cloaked_banshee_bot import CloakedBansheeBot
-    from four_gate_zealot_bot import FourGateZealotBot
-    from macro_protoss_bot import MacroProtossBot
-    from macro_roach_bot import MacroRoachBot
-    from macro_terran_bot import MacroTerranBot
-    from mass_ling_bot import MassLingBot
-    from one_base_stalker_bot import OneBaseStalkerBot
-    from tank_lib_bot import TankLibBot
-    from twelve_pool_bot import TwelvePoolBot
-    from void_ray_bot import VoidRayBot
-
-    return {
-        "fourgate": (FourGateZealotBot, Race.Protoss),
-        "stalker": (OneBaseStalkerBot, Race.Protoss),
-        "massling": (MassLingBot, Race.Zerg),
-        "macroroach": (MacroRoachBot, Race.Zerg),
-        "macroprotoss": (MacroProtossBot, Race.Protoss),
-        "macroterran": (MacroTerranBot, Race.Terran),
-        "twelvepool": (TwelvePoolBot, Race.Zerg),
-        "voidray": (VoidRayBot, Race.Protoss),
-        "banshee": (CloakedBansheeBot, Race.Terran),
-        "tanklib": (TankLibBot, Race.Terran),
-    }
+    rows = load_preset_summaries()
+    print(f"{'KEY':<28} {'RACE':<8} {'ARCHETYPE':<15} DESCRIPTION")
+    print("-" * 96)
+    for row in rows:
+        print(f"{row['key']:<28} {row['race']:<8} {row['archetype']:<15} {row['description']}")
 
 
 def _run_inprocess_match(
     opp_key: str,
-    bot_cls,
+    bot_factory,
     opp_race,
     map_name: str,
     game_idx: int,
@@ -104,6 +81,7 @@ def _run_inprocess_match(
         from bot.main import ArchonBot
 
         archon = ArchonBot()
+        opp_bot = bot_factory()
         replay = None
         if save_replay:
             rdir = ARCHON_DIR / "replays" / "sparring"
@@ -115,7 +93,7 @@ def _run_inprocess_match(
             maps.get(map_name),
             [
                 Bot(Race.Protoss, archon, "ArchonBot"),
-                Bot(opp_race, bot_cls(), opp_key),
+                Bot(opp_race, opp_bot, opp_key),
             ],
             realtime=False,
             disable_fog=False,
@@ -140,13 +118,7 @@ def _run_inprocess_match(
 async def _run_phoenix_mirror_async(
     map_name: str, game_idx: int, save_replay: bool, timeout: int
 ) -> dict:
-    """Run ArchonBot vs PhoenixBot (read-only) via two-process ladder relay.
-
-    Both ArchonBot and PhoenixBot use top-level `bot.*` modules and read
-    config.yml / protoss_builds.yml from their respective working directories,
-    so running them as separate ladder-client subprocesses prevents module
-    and CWD collisions while keeping phoenix/ strictly read-only.
-    """
+    """Run ArchonBot vs PhoenixBot (read-only) via two-process ladder relay."""
     if str(REPO / "harness") not in sys.path:
         sys.path.insert(0, str(REPO / "harness"))
     from s2clientprotocol import sc2api_pb2 as sc_pb
@@ -270,9 +242,27 @@ def _resolve_targets(bot_arg: str) -> list[str]:
     return keys
 
 
+def _resolve_presets(preset_arg: str) -> list[str]:
+    from sparring.engine.loader import list_presets
+
+    presets = list_presets()
+    if preset_arg == "all-presets":
+        return sorted(presets)
+    keys = [k.strip() for k in preset_arg.split(",") if k.strip()]
+    if not keys:
+        sys.exit("No presets specified.")
+    unknown = [k for k in keys if k not in presets]
+    if unknown:
+        sys.exit(
+            f"Unknown preset(s): {', '.join(unknown)}. "
+            f"Valid: {', '.join(sorted(presets))}, all-presets"
+        )
+    return keys
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
-        description="Run ArchonBot against hand-scripted sparring bots or PhoenixBot."
+        description="Run ArchonBot against hand-scripted or config-driven sparring bots or PhoenixBot."
     )
     ap.add_argument(
         "--bot",
@@ -281,6 +271,28 @@ def main() -> None:
             "sparring bot key, comma-separated keys, 'core', or 'all' "
             f"(valid keys: {', '.join(ALL_SPARRING_KEYS)})"
         ),
+    )
+    ap.add_argument(
+        "--preset",
+        default=None,
+        help="config-driven preset key, comma-separated keys, or 'all-presets'",
+    )
+    ap.add_argument(
+        "--config",
+        default=None,
+        help="path to a custom YAML/JSON/TOML sparring strategy config",
+    )
+    ap.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        help="override config field path=value (repeatable)",
+    )
+    ap.add_argument(
+        "--list-presets",
+        action="store_true",
+        help="list built-in config-driven sparring presets and exit",
     )
     ap.add_argument(
         "--vs-phoenix",
@@ -303,6 +315,10 @@ def main() -> None:
     )
     args = ap.parse_args()
 
+    if args.list_presets:
+        _print_presets()
+        return
+
     matches: list[dict] = []
     if args.vs_phoenix:
         for i in range(args.games):
@@ -317,14 +333,46 @@ def main() -> None:
                 f"{rec['result']} ({rec['wall_seconds']}s wall)",
                 flush=True,
             )
-    else:
-        targets = _resolve_targets(args.bot)
-        registry = _load_sparring_registry()
-        for key in targets:
-            bot_cls, race = registry[key]
+    elif args.config or args.preset:
+        from sparring.engine.bot import create_bot_instance
+        from sparring.engine.loader import load_strategy
+
+        sources = [args.config] if args.config else _resolve_presets(args.preset)
+        for src in sources:
+            cfg = load_strategy(src, overrides=args.overrides)
+            race = cfg.race.to_sc2_race()
             for i in range(args.games):
                 rec = _run_inprocess_match(
-                    key, bot_cls, race, args.map, i, args.save_replay
+                    cfg.name,
+                    lambda c=cfg: create_bot_instance(c),
+                    race,
+                    args.map,
+                    i,
+                    args.save_replay,
+                )
+                matches.append(rec)
+                print(
+                    f"[{i + 1}/{args.games}] ArchonBot vs {cfg.name} ({race.name}) "
+                    f"on {args.map}: {rec['result']} "
+                    f"({rec['game_time_s']}s game, {rec['wall_seconds']}s wall)",
+                    flush=True,
+                )
+    else:
+        from sparring.engine.bot import create_bot_instance
+        from sparring.engine.loader import load_strategy
+
+        targets = _resolve_targets(args.bot)
+        for key in targets:
+            cfg = load_strategy(LEGACY_BOT_PRESETS[key], overrides=args.overrides)
+            race = cfg.race.to_sc2_race()
+            for i in range(args.games):
+                rec = _run_inprocess_match(
+                    key,
+                    lambda c=cfg: create_bot_instance(c),
+                    race,
+                    args.map,
+                    i,
+                    args.save_replay,
                 )
                 matches.append(rec)
                 print(

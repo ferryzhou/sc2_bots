@@ -1,0 +1,114 @@
+name: protoss_blink_timing
+display_name: 2-Base Blink Stalker Timing
+description: Two-base WarpGate + forward pylon Blink Stalker timing push with deadline fallback.
+race: protoss
+archetype: timing_push
+tags: [two_base, blink, warpgate, timing]
+build_order_mode: priority_checklist
+
+opening_build:
+  - action: build
+    target: PYLON
+    count: 1
+    placement: ramp
+  - action: build
+    target: GATEWAY
+    count: 1
+    placement: ramp
+  - action: gas
+    count: 1
+  - action: expand
+    count: 2
+    at_supply: 20
+  - action: build
+    target: CYBERNETICSCORE
+    count: 1
+    placement: ramp
+  - action: gas
+    count: 2
+    at_supply: 21
+  - action: build
+    target: TWILIGHTCOUNCIL
+    count: 1
+    placement: main
+    when:
+      has_structures: [CYBERNETICSCORE]
+
+economy:
+  worker_policy: constant
+  target_workers: 38
+  max_bases: 2
+  gas_stages:
+    - count: 1
+      when:
+        min_time_s: "0:35"
+    - count: 3
+      when:
+        min_ready_bases: 2
+  supply_policy: scaling_buffer
+  supply_buffer: 4
+  max_pending_supply: 2
+  forward_fraction: 0.62
+
+race_mechanics:
+  chrono_target: upgrades_first
+  chrono_structures: [TWILIGHTCOUNCIL, GATEWAY, NEXUS]
+  use_warpgate: true
+  forward_pylon_when:
+    has_upgrades_started: [BLINKTECH]
+
+production:
+  structures:
+    - structure: GATEWAY
+      count: 6
+      placement: main
+      when:
+        min_bases: 2
+    - structure: TWILIGHTCOUNCIL
+      count: 1
+      placement: main
+      when:
+        has_structures: [CYBERNETICSCORE]
+  upgrades:
+    - upgrade: WARPGATERESEARCH
+    - upgrade: BLINKTECH
+  unit_mix:
+    - unit: STALKER
+      weight: 1.0
+      when:
+        has_structures: [CYBERNETICSCORE]
+    - unit: ZEALOT
+      weight: 0.25
+      max_count: 2
+      when:
+        not_condition:
+          has_structures: [CYBERNETICSCORE]
+
+tactics:
+  attack_policy: wave_retreat
+  micro_style: smart_abilities
+  target_priority: closest_structure
+  rally_location: forward
+  abilities: [stalker_blink]
+  kite_hp_threshold: 0.5
+  attack_trigger:
+    any_of:
+      - all_of:
+          - has_upgrades: [BLINKTECH]
+          - min_units:
+              STALKER: 8
+      - min_time_s: "6:00"
+  retreat_trigger:
+    max_units:
+      STALKER: 4
+
+phases:
+  - name: blink_push
+    enter_when:
+      has_upgrades: [BLINKTECH]
+    race_mechanics:
+      chrono_target: gates_first
+    tactics:
+      attack_policy: continuous_flood
+      micro_style: smart_abilities
+      abilities: [stalker_blink]

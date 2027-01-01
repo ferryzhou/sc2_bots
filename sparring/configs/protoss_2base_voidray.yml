@@ -1,0 +1,74 @@
+name: protoss_2base_voidray
+display_name: 2-Base Mass Void Ray
+description: Two-base 4-gas 3-Stargate mass Void Ray wave pressure with prismatic alignment.
+race: protoss
+archetype: tech_rush
+tags: [air, voidray, stargate, anti_armor]
+build_order_mode: priority_checklist
+
+opening_build:
+  - action: build
+    target: PYLON
+    count: 1
+    placement: main
+  - action: build
+    target: GATEWAY
+    count: 1
+    placement: main
+  - action: gas
+    count: 2
+    at_time_s: "0:40"
+  - action: expand
+    count: 2
+    at_time_s: "1:20"
+  - action: build
+    target: CYBERNETICSCORE
+    count: 1
+    placement: main
+
+economy:
+  worker_policy: constant
+  target_workers: 44
+  max_bases: 2
+  gas_per_base: 2
+  gas_trigger:
+    min_time_s: "0:40"
+  supply_policy: fixed_buffer
+  supply_buffer: 5
+  max_pending_supply: 2
+
+race_mechanics:
+  chrono_target: stargate_first
+  chrono_structures: [STARGATE, NEXUS]
+  use_warpgate: false
+
+production:
+  structures:
+    - structure: STARGATE
+      count: 3
+      placement: main
+      when:
+        has_structures: [CYBERNETICSCORE]
+  upgrades:
+    - upgrade: PROTOSSAIRWEAPONSLEVEL1
+      when:
+        min_units:
+          VOIDRAY: 4
+  unit_mix:
+    - unit: VOIDRAY
+      weight: 1.0
+      when:
+        has_structures: [STARGATE]
+
+tactics:
+  attack_policy: wave_retreat
+  micro_style: focus_fire
+  target_priority: closest_structure
+  rally_location: main_ramp
+  abilities: [voidray_align]
+  attack_trigger:
+    min_units:
+      VOIDRAY: 6
+  retreat_trigger:
+    max_units:
+      VOIDRAY: 2

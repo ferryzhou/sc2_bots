@@ -1,0 +1,148 @@
+name: protoss_macro_immortal
+display_name: Macro Gate-Expand Immortal Colossus
+description: Early 2-base Gate-Expand with zealot poke transitioning into 3-base Stalker/Immortal/Colossus macro.
+race: protoss
+archetype: macro
+tags: [macro, expand, immortal, colossus, multi_phase]
+build_order_mode: priority_checklist
+
+opening_build:
+  - action: build
+    target: PYLON
+    count: 1
+    placement: main
+  - action: expand
+    count: 2
+    at_time_s: "1:15"
+  - action: build
+    target: GATEWAY
+    count: 1
+    placement: main
+  - action: gas
+    count: 2
+    at_time_s: "0:40"
+  - action: build
+    target: CYBERNETICSCORE
+    count: 1
+    placement: main
+
+economy:
+  worker_policy: constant
+  target_workers: 44
+  max_bases: 2
+  gas_per_base: 2
+  gas_trigger:
+    min_time_s: "0:40"
+  supply_policy: scaling_buffer
+  supply_buffer: 4
+  max_pending_supply: 2
+
+race_mechanics:
+  chrono_target: production_first
+  use_warpgate: true
+
+production:
+  structures:
+    - structure: GATEWAY
+      count: 4
+      placement: main
+      when:
+        min_bases: 2
+    - structure: ROBOTICSFACILITY
+      count: 1
+      placement: main
+      when:
+        all_of:
+          - has_structures: [CYBERNETICSCORE]
+          - min_bases: 2
+  upgrades:
+    - upgrade: WARPGATERESEARCH
+  unit_mix:
+    - unit: ZEALOT
+      weight: 0.4
+      max_count: 4
+      priority: 10
+    - unit: STALKER
+      weight: 3.0
+      when:
+        has_structures: [CYBERNETICSCORE]
+    - unit: IMMORTAL
+      weight: 1.5
+      when:
+        has_structures: [ROBOTICSFACILITY]
+
+tactics:
+  attack_policy: poke_then_push
+  micro_style: focus_fire
+  target_priority: enemy_main
+  rally_location: natural
+  harass_squads:
+    - name: early_zealot_poke
+      units: [ZEALOT]
+      target_priority: enemy_natural
+      micro_style: a_move
+      wait_rally: natural
+      trigger:
+        all_of:
+          - min_time_s: "2:30"
+          - max_units:
+              STALKER: 5
+      stop_when:
+        min_units:
+          STALKER: 6
+  attack_trigger:
+    min_army_supply: 36
+
+phases:
+  - name: midgame_three_base_colossus
+    enter_when:
+      any_of:
+        - min_army_supply: 30
+        - min_time_s: "6:00"
+    economy:
+      target_workers: 66
+      max_bases: 3
+      expand_trigger:
+        min_time_s: "5:00"
+    race_mechanics:
+      chrono_target: robo_first
+      use_warpgate: true
+    production:
+      structures:
+        - structure: GATEWAY
+          count: 8
+          placement: main
+        - structure: ROBOTICSFACILITY
+          count: 2
+          placement: main
+        - structure: ROBOTICSBAY
+          count: 1
+          placement: main
+        - structure: FORGE
+          count: 2
+          placement: main
+      upgrades:
+        - upgrade: WARPGATERESEARCH
+        - upgrade: EXTENDEDTHERMALLANCE
+        - upgrade: PROTOSSGROUNDWEAPONSLEVEL1
+        - upgrade: PROTOSSGROUNDARMORSLEVEL1
+        - upgrade: PROTOSSGROUNDWEAPONSLEVEL2
+        - upgrade: PROTOSSGROUNDARMORSLEVEL2
+      unit_mix:
+        - unit: STALKER
+          weight: 3.0
+        - unit: IMMORTAL
+          weight: 1.5
+        - unit: COLOSSUS
+          weight: 1.2
+          max_count: 5
+          when:
+            has_structures: [ROBOTICSBAY]
+    tactics:
+      attack_policy: wave_retreat
+      micro_style: kite
+      target_priority: closest_structure
+      attack_trigger:
+        min_army_supply: 56
+      retreat_trigger:
+        max_army_supply: 22

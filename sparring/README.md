@@ -1,174 +1,128 @@
-# sparring: replay-derived opponents for local testing
+# sparring: config-driven multi-race SC2 sparring partners
 
-Reproduce losses to a specific opponent **without its source code** by mimicking
-its behavior with a scripted bot built from the opponent's own replay. Run your
-bot against the sparring partner locally to test fixes.
+Declarative, config-driven StarCraft II sparring bots supporting **Protoss**, **Terran**, and **Zerg**, plus headless replay extraction and a 5-pillar **Reproduction Quality Score (`RQS`)** benchmark suite.
 
-## How it works
+The 10 earlier hand-scripted `*_bot.py` files have been removed; their short `--bot` / `SPARRING_BOT` keys (`fourgate`, `twelvepool`, `macroroach`, etc.) are preserved as aliases in `LEGACY_BOT_PRESETS` so `archon/verify.py`, `harness/versus.py`, and existing CLI invocations continue working unchanged.
 
-An all-in like a 4-gate zealot rush is almost entirely a **scripted build +
-timing push**. Everything you need is in the replay:
+---
 
-1. **Extract the build** — `analysis/extract_build_order.py REPLAY <pid>` prints
-   the opponent's structures, units, and upgrades with game-time and supply, and
-   writes a `*.buildorder.json` spec.
-2. **Script a mimic** — a small python-sc2 bot follows that build on a timeline:
-   same buildings, same composition, same timing, same attack.
+## Config-Driven Engine (`sparring/engine/` & `sparring/configs/`)
 
-This reproduces the **build, composition, and timing** faithfully. It does *not*
-reproduce the original bot's exact reactive micro — for a scripted all-in that's
-~90% of the behavior, which is plenty to test your defenses against. For a
-reactive macro opponent it's a good approximation, not a clone.
+### Key Modules
 
-**Why not machine learning / behavior cloning?** It needs many replays, an
-action-extraction pipeline, and a trained policy — heavy, fragile, and overkill
-for a sparring partner. A scripted mimic is deterministic and reproducible, which
-is exactly what you want when testing a fix.
+- `sparring/engine/enums.py` — Typed `(str, Enum)` knobs (`SparringRace`, `StrategyArchetype`, `PlacementMode`, `AddonType`, `BuildStepAction`, `BuildOrderMode`, `AttackPolicy`, `MicroStyle`, `TargetPriority`, `RallyLocation`, `ChronoTarget`, `WorkerPolicy`, `SupplyPolicy`, `UnitAbilityRule`).
+- `sparring/engine/catalog.py` — Pure-Python SC2 tech-tree metadata, equivalence families (e.g. `GATEWAY`/`WARPGATE`, `SIEGETANK`/`SIEGETANKSIEGED`, `HATCHERY`/`LAIR`/`HIVE`), and alias normalization.
+- `sparring/engine/schema.py` — Strict Pydantic v2 schema (`extra="forbid"`) with `"mm:ss"` time parsing, recursive `ConditionSpec` (`all_of`, `any_of`, `not_condition`), cross-race validation, and eager `PhaseConfig` merge checks.
+- `sparring/engine/conditions.py` — `GameSnapshot`, `evaluate_condition`, and monotonic/reversible `select_active_phase`.
+- `sparring/engine/loader.py` — YAML/JSON/TOML loader (with stdlib YAML fallback when `PyYAML` is absent), preset discovery, `LEGACY_BOT_PRESETS` alias map, and `--set path=value` override engine (including list indexing like `phases[0].economy.target_workers=65`).
+- `sparring/engine/micro.py` — `TacticalController` handling attack policies, harass squads, defenders, micro styles, and active ability rules.
+- `sparring/engine/executor.py` — Pure-Python `SparringController` executing opening build orders, supply, expansions, staged gas, race mechanics, structures/add-ons, upgrades, proportional `unit_mix` training, unit morphs, open-ground proxy refinement, and early 1-base gas saturation.
+- `sparring/engine/bot.py` — `ConfigDrivenSparringBot` (`BotAI` wrapper) and factory helpers (`create_sparring_bot`, `create_bot_instance`).
+- `sparring/engine/__main__.py` — CLI for `list`, `validate`, `dump`, and `schema`.
 
-## FourGateZealotBot
+### Built-In Presets (17 Total in `sparring/configs/`)
 
-`four_gate_zealot_bot.py` mimics the 4-gate zealot all-in that beat `lishimin`
-(extracted from `...ZEALOCALYPSE...SC2Replay`):
+- **Protoss:** `protoss_proxy_4gate`, `protoss_1base_stalker`, `protoss_blink_timing`, `protoss_2base_voidray`, `protoss_macro_immortal`
+- **Terran:** `terran_cloaked_banshee`, `terran_tank_lib_push`, `terran_2base_bio_stim`, `terran_3base_mech_macro`
+- **Zerg:** `zerg_12pool_rush`, `zerg_roach_ravager_timing`, `zerg_macro_roach_hydra`, `zerg_mass_ling_bane`
+- **AI Arena Mimics:** `mimic_zealocalypse` (P), `mimic_arpy` (P), `mimic_zig_reapers` (T), `mimic_12poolbot` (Z)
 
-```
-Nexus, Pylon @13, Pylon @15, 4x Gateway (1:35-2:01), NO gas, mass Zealot,
-warp-in pylons pushed forward, ~18 probes then all-in. First Zealot ~3:18.
-```
+### Backward-Compatible `--bot` Short Aliases (`LEGACY_BOT_PRESETS`)
 
-Tunables at the top of the class: `TARGET_PROBES`, `NUM_GATEWAYS`,
-`ATTACK_AT_ZEALOTS`.
+Used by `archon/verify.py`, `harness/versus.py`, and `--bot` / `SPARRING_BOT` invocations:
 
-## Run
+| Short Key | Target YAML Preset | Race |
+|---|---|---|
+| `banshee` | `terran_cloaked_banshee` | Terran |
+| `fourgate` | `protoss_proxy_4gate` | Protoss |
+| `macroprotoss` | `protoss_macro_immortal` | Protoss |
+| `macroroach` | `zerg_macro_roach_hydra` | Zerg |
+| `macroterran` | `terran_2base_bio_stim` | Terran |
+| `massling` | `zerg_mass_ling_bane` | Zerg |
+| `stalker` | `protoss_1base_stalker` | Protoss |
+| `tanklib` | `terran_tank_lib_push` | Terran |
+| `twelvepool` | `zerg_12pool_rush` | Zerg |
+| `voidray` | `protoss_2base_voidray` | Protoss |
+
+### Usage Examples
 
 ```bash
-# verify the sparring bot opens with a 4-gate (vs a built-in AI)
-python sparring/run.py
-python sparring/run.py --bot massling     # mass-ling Zerg macro
-python sparring/run.py --bot twelvepool   # 12-pool ling rush
+# Inspect, validate, and export configs (works without StarCraft II installed)
+python3 -m sparring.engine list
+python3 -m sparring.engine validate terran_tank_lib_push --set economy.target_workers=24 --set tactics.siege_engage_radius=11.5
+python3 -m sparring.engine dump protoss_proxy_4gate --set economy.proxy_fraction=0.65
+python3 -m sparring.engine schema > /tmp/sparring_schema.json
+python3 sparring/run.py --bot fourgate --dump-config
+
+# Run against built-in AI
+python3 sparring/run.py --list-presets
+python3 sparring/run.py --preset zerg_roach_ravager_timing --map PylonAIE_v4 --set tactics.attack_policy=wave_retreat
+python3 sparring/run.py --bot massling --map PylonAIE_v4
+
+# Run against ArchonBot or PhoenixBot
+python3 sparring/vs_archon.py --bot core --map PylonAIE_v4
+python3 sparring/vs_archon.py --preset terran_tank_lib_push --set economy.target_workers=24
+python3 sparring/vs_archon.py --preset all-presets --map PylonAIE_v4
+python3 sparring/vs_phoenix.py --config path/to/my_strategy.yml --map PylonAIE_v4
+
+# Ladder-client mode (used by harness/versus.py; honors SPARRING_CONFIG, SPARRING_PRESET, SPARRING_SET, SPARRING_BOT)
+SPARRING_PRESET=protoss_blink_timing SPARRING_SET="economy.target_workers=42;tactics.micro_style=kite" \
+  python3 sparring/run.py --LadderServer 127.0.0.1 --GamePort 5000 --StartPort 5001 --OpponentId test
+
+# Programmatic Python API
+# from sparring.engine import create_sparring_bot
+# bot, race = create_sparring_bot("terran_2base_bio_stim", overrides=["economy.target_workers=50"])
 ```
 
-All three validated headless vs the VeryHard built-in AI (fingerprints from
-replay tracker events): fourgate 4 gates / 0 gas / 27 zealots (first 2:38,
-won 5:42); twelvepool pool 0:39 on 14 drones, 44 lings (first 2:08);
-massling pool 1:19, 5 hatcheries, 4 queens, 73 drones, 288 lings (won).
+---
 
-Cheater-tier sweep (Protoss Macro AI, game-time capped):
+## Replay-Based Bot Reproduction & RQS Metric (`sparring/reproduce/`)
 
-| sparring bot | CheatVision | CheatMoney | CheatInsane |
-|---|---|---|---|
-| fourgate | **Win** 6:09 | **Win** 5:32 | **Win** 6:40 (39 zealots) |
-| twelvepool | **Win** 6:32 | Tie at cap | Tie at cap |
-| massling | Loss ~12:53 | Loss ~12:57 | Tie at cap |
+Reproduce real ladder opponents directly from their `.SC2Replay` files and score fidelity on a uniform time grid `[0, T_eval]` (default `max_eval_s=480.0`, `grid_dt=5.0`).
 
-The scripted 4-gate all-in beats even CheatInsane — which none of the repo's
-real macro bots reliably do — while the macro-style massling mimic (first ling
-~6:37 behind 70 drones) loses to the cheater tiers' early aggression. This is
-the cleanest demonstration yet of `STRATEGY.md` principle 7: built-in-AI
-difficulty rewards relentless early aggression and punishes macro play, so the
-gauntlet is a catastrophe-guard, not a ladder-strength metric. As sparring
-partners: fourgate/twelvepool stress *rush defense*; massling stresses
-*out-macroing a flood* — both work regardless of their own win rates here.
+### Modules
 
-To reproduce *your* bot's loss, import your bot in `run.py` and put it in the
-players list (there's a commented example). Requires `python-sc2` and a local
-StarCraft II install.
+- `sparring/reproduce/extractor.py` — Runs `.SC2Replay` files through the headless StarCraft II 4.10 binary (`disable_fog=True`, `game_loop / 22.4`) to emit per-frame economy, structures, production families, morph-aware cumulative unit births, completed upgrades, production placement progress, and army map-position traces.
+- `sparring/reproduce/metrics.py` — Pure-Python (zero `sc2` imports) 5-pillar **Reproduction Quality Score (`RQS ∈ [0, 100]`)**:
+  - **Build & Timing (25%)**: milestone F1 (`0.45`), exponential timing similarity `exp(-|Δt|/35s)` (`0.40`), median production placement progress toward enemy (`0.15`).
+  - **Economy (20%)**: curve similarity for workers (`0.35`), bases (`0.25`), gas buildings (`0.15`), and supply used (`0.25`).
+  - **Composition (25%)**: supply-weighted cumulative combat cosine (`0.40`), per-frame distribution overlap (`0.35`), army-supply curve similarity (`0.25`).
+  - **Tactics & Timing (20%)**: first-attack timing `exp(-|Δt|/40s)` (`0.40`), army centroid progress MAE (`0.35`), cross-map commitment similarity (`0.25`).
+  - **Infrastructure (10%)**: mean curve similarity across canonical production families (`GATEWAY`/`WARPGATE`, `ROBOTICSFACILITY`, `BARRACKS`, `HATCHERY`, add-ons, etc.).
+- `sparring/reproduce/__main__.py` — CLI for `extract`, `score`, and live `benchmark`.
 
-## Declarative recreations on strategy_engine (`archetype_bot.py`)
+### CLI Usage
 
-The three mimics above are 50–175 lines of bespoke logic each (352 total).
-`archetype_bot.py` recreates all three behaviors in **130 lines total**: one
-generic executor driven by `strategy_engine` (`OpeningExecutor` walks the build
-from the mined opening families; `recommend_investment` gates supply/economy
-each frame) plus a 3-line `Spec` per archetype holding only the deliberate
-principle-violations that define it — worker cutoff, attack timing, base count,
-queens. Run them via `--bot fourgate2|twelvepool2|massling2`.
+```bash
+# Extract per-frame trace JSON using headless SC2
+"$HOME/venv/bin/python" -m sparring.reproduce extract path/to/match.SC2Replay --player 1 --out trace.json
 
-Fingerprints vs the hand-scripted originals (VeryHard, same caps):
+# Score two trace JSON files (pure Python, no SC2 required)
+python3 -m sparring.reproduce score ref_trace.json cand_trace.json --max-eval-s 480 --json-out report.json
 
-| metric | fourgate | fourgate2 | twelvepool | twelvepool2 | massling | massling2 |
-|---|---|---|---|---|---|---|
-| key build | 4 gates, 0 gas | 4 gates, 0 gas | pool 0:39 | pool 1:07 | pool 1:19, 5 hatch | pool 1:14, 4 hatch |
-| army | 27 zealots @2:38 | 34 @2:36 | 44 lings @2:08 | 40 @2:37 | 288 lings, 4 queens | 410 lings, 4 queens |
-| workers | 18 | 18 | 14 | 15 | 73 | 76 |
-| outcome | Win 5:42 | Win 6:19 | Tie at cap | Tie at cap | Win | Tie at cap |
+# Run a live mimic preset on the same map & score against a reference replay
+"$HOME/venv/bin/python" -m sparring.reproduce benchmark path/to/match.SC2Replay \
+  --player 1 --preset mimic_zealocalypse --difficulty Easy --max-eval-s 480 --json-out report.json
+```
 
-Known deltas: the recreations skip ling-speed/upgrades (no gas in the mined
-zerg families), and massling2 attacks off a 60-ling count (~5:22 first wave)
-rather than droning to full saturation first.
+### AI Arena Calibration Study (`--difficulty Easy`, `max_eval_s=480s`)
 
-The same executor also recreates a real ladder opponent from its
-`bot_profiles/` dossier: `--bot onebasestalker2` mimics **OneBaseStalkerBot**
-(aiarena ~1614 Elo, one-base 4-gate mass stalker). Validated headless vs
-VeryHard Terran: 4 gateways / 2 assimilators / 1 cybernetics core / 1 nexus,
-**23 stalkers (first 3:18) on exactly 22 probes, Victory in 6:16** — matching
-(and slightly beating) the profile's observed 4/2/1/1, ~22 stalkers on 22
-probes. Gas placement, army tech-gating, `distribute_workers`, and chrono were
-the executor additions — a profiled ladder bot is now a 3-line Spec.
+| Target Bot | Negative Control | Neg RQS | Mimic v1 | Mimic Tuned | Gap vs Neg | Self-Consistency (`r1↔r2`) |
+|---|---|---:|---:|---:|---:|---:|
+| `ZEALOCALYPSE` (P) | `protoss_2base_voidray` | 26.9 | 79.3 | **91.1** | +64.2 | 89.1 (PvZ vs PvT) |
+| `Arpy` (P) | `protoss_proxy_4gate` | 44.5 | 86.1 | **88.7** | +44.2 | 58.8\* (PvZ vs PvP) |
+| `zig-reapers` (T) | `terran_tank_lib_push` | 41.0 | 81.9 | **90.4** | +49.4 | 90.5 (TvT vs TvT) |
+| `12PoolBot` (Z) | `zerg_macro_roach_hydra` | 21.4 | 81.0 | **89.9** | +68.5 | 91.7 (ZvZ vs ZvZ) |
 
-An earlier draft produced only 17 stalkers on 19 probes and lost; the replay
-diagnosis (gas income 134/min with 3.3k minerals floating) traced it to three
-throughput leaks, all since fixed in the executor: no `distribute_workers()`
-(only the builder probe mined each geyser), the library's 85%-saturation rule
-cutting probes at 19 before the spec's 22 (the spec cap now governs workers —
-the archetype's economy plan is the deliberate deviation), and no chrono
-boost. After the fixes gas income hit ~300/min and the float dropped to ~100.
+\*`Arpy` is matchup-adaptive (Nexus-first Charge-Zealot/Immortal vs Zerg; Nexus-first 3-Stargate Void Ray vs Protoss), so a single declarative config reproduces one matchup (`r1` vs Zerg: **88.7**) while `r1↔r2` cross-matchup consistency measures **58.8**.
 
-## Greedy archetypes (`--bot greedyp|greedyt|greedyz`)
+---
 
-One per race: race to 200 supply, army only from excess, attack only near max
-— the opposite pole from the rushes, for testing *punishing greed* (`STRATEGY.md`:
-counter GREEDY_ECO with aggression) and macro-race endurance. Openings are the
-mined pro expand-first families (`gate_expand` / `rax_expand` / `hatch_first`,
-~100% expand-in-window across the 66-replay pro study); expansion cadence (two
-in flight), production scaling (`recommend_macro`: bases/saturation/float), and
-the supply gate come from the library. Zerg greed uses macro hatcheries as
-larva engines; protoss chronos its own probe queue until gateways are busy.
+## Tests
 
-Unpressured benchmark (vs Easy AI, supply/min from replay tracker):
+Pure-Python unit tests run without StarCraft II or `PyYAML`:
 
-| bot | 200 supply at | 8 min | 10 min | workers peak |
-|---|---|---|---|---|
-| greedyz | **10:00** | 121 | 200 | 79 |
-| greedyp | **11:10** | 103 | 155 | 69 |
-| greedyt | **12:20** | 91 | 136 | 69 |
-
-Two optimization rounds took greedyz 11:10 → **10:00 exactly**: the inject
-pass (one fresh inject per un-injected hatch, queens scaled to hatch count,
-draining the whole larva burst per step; 11:10 → 10:40), then a gasless
-3-hatch opening — greedyz spends zero gas, so the mined family's Extractor
-was dead money at the most timing-critical moment; dropping it and baking the
-3rd hatchery into the opening pulls the larva engine forward (10:40 → 10:00,
-~40 supply/min sustained from 7:00).
-
-Protoss and terran then got their signature mechanics, gated to greedy specs
-so the rushes stay untouched: **warpgate** (research → morph gates → warp-in;
-warpgates count as gateways everywhere production is counted) took greedyp
-11:30 → 11:10 with 12 warpgates warping the zealot flood, and
-**orbitals + MULEs** took greedyt 13:40 → 12:40 (8 orbitals, 25 MULEs), then
-**reactors** on every second rax took it to 12:20 — built with a
-lift-and-re-land fallback when the rax lacks add-on room (the silent add-on
-failure behind the aegis 0-tank games), and trained via two production slots
-while a reactor is attached (7 reactors, 156 marines off 17 rax, the whole
-mid-curve lifted: 196 vs 179 supply at 12:00). These times are near
-race-realistic pro pace — zerg is *the* fast-max race (~9-10 min pro), while
-pro protoss/terran maxouts run ~11-12 min. Terran's residual gap is
-income-curve shape (mule timing, CC-first openings) — diminishing returns
-from here. Under VeryHard pressure the same specs survive and macro (168-189
-peak) but get punished — the archetype's designed weakness.
-
-## Sparring vs downloaded arena bots (ladder-client mode)
-
-`run.py` doubles as a ladder client: any `--LadderServer` invocation joins
-an external game instead of launching one, so `harness/versus.py --bot
-sparring` plays a sparring archetype against the downloaded AI Arena bots.
-Pick the archetype with `SPARRING_BOT=<key>` (default `fourgate`).
-
-## Mimic a different opponent
-
-1. `python analysis/extract_build_order.py THEIR_REPLAY <pid>` (use the numeric
-   player id — AI Arena replays carry no player names).
-2. Copy `four_gate_zealot_bot.py` and adjust the buildings / units / timings to
-   the extracted spec (e.g. a mass-ling Zerg or a stalker timing).
-
-The extractor handles AI Arena arena-client replays (via the sc2reader shim in
-`analysis/principle_analyzer.py`).
+```bash
+python3 -m unittest discover -s sparring/tests -v
+"$HOME/venv/bin/pytest" sparring/tests -v
+```
