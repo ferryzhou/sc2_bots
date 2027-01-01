@@ -48,6 +48,12 @@ class ConfigDrivenSparringBot(_BaseBotAI):
         self.controller = SparringController(strategy, ids=ids)
 
     async def on_start(self) -> None:
+        if (
+            self.strategy.economy.mining_game_step is not None
+            and getattr(self, "client", None) is not None
+            and hasattr(self.client, "game_step")
+        ):
+            self.client.game_step = int(self.strategy.economy.mining_game_step)
         self.controller.on_start(self)
 
     async def on_step(self, iteration: int) -> None:

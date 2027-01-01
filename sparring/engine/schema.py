@@ -207,6 +207,11 @@ class EconomyConfig(_StrictModel):
     max_pending_supply: int = Field(default=2, ge=1, le=6)
     distribute_workers: bool = True
     distribute_interval_steps: int = Field(default=16, ge=1)
+    speed_mining: bool = True
+    initial_worker_split: bool = True
+    workers_per_gas: int = Field(default=3, ge=0, le=3)
+    vespene_cap: int | None = Field(default=None, ge=0)
+    mining_game_step: int | None = Field(default=4, ge=1, le=16)
     proxy_fraction: float = Field(default=0.72, gt=0.0, lt=1.0)
     forward_fraction: float = Field(default=0.55, gt=0.0, lt=1.0)
     keep_proxy_builder: bool = False

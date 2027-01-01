@@ -227,8 +227,14 @@ class _MockUnit:
     def attack(self, target: Any) -> None:
         self.actions.append(("attack", target))
 
-    def smart(self, target: Any) -> None:
-        self.actions.append(("smart", target))
+    def smart(self, target: Any, queue: bool = False) -> None:
+        self.actions.append(("smart", target, queue) if queue else ("smart", target))
+
+    def gather(self, target: Any) -> None:
+        self.actions.append(("gather", target))
+
+    def return_resource(self, target: Any = None) -> None:
+        self.actions.append(("return_resource", target))
 
     def __call__(self, ability: _AbilityId, target: Any = None) -> None:
         self.actions.append(("ability", ability, target))
@@ -859,6 +865,52 @@ class TestExecutorSimulations(unittest.TestCase):
         ok3 = asyncio.run(ctrl._place_structure(bot, "GATEWAY", cfg.opening_build[1].placement))
         self.assertFalse(ok3)
         self.assertEqual(len([a for a in proxy_probe.actions if a[0] == "build"]), 1)
+
+    def test_regression_mining_controller_integration(self) -> None:
+        # 1. Proxy strategy with distribute_workers=False still runs MiningController
+        #    while excluding proxy_builder_tag from assignments.
+        proxy_cfg = load_strategy("protoss_proxy_4gate")
+        self.assertFalse(proxy_cfg.economy.distribute_workers)
+        self.assertTrue(proxy_cfg.economy.speed_mining)
+        proxy_ctrl = SparringController(proxy_cfg, ids=IDS)
+        pbot = _MockBotAttrStructures(_UnitTypeId.PROBE, _UnitTypeId.NEXUS)
+        proxy_ctrl.on_start(pbot)
+        self.assertTrue(proxy_ctrl.miner.metrics.initial_split_done)
+        proxy_probe = pbot.workers[0]
+        proxy_ctrl.proxy_builder_tag = proxy_probe.tag
+        asyncio.run(proxy_ctrl.on_step(pbot, 1))
+        self.assertNotIn(proxy_probe.tag, proxy_ctrl.miner.assigner.worker_to_mineral)
+        self.assertNotIn(proxy_probe.tag, proxy_ctrl.miner.assigner.worker_to_gas)
+        self.assertGreaterEqual(proxy_ctrl.miner.metrics.steps, 1)
+        self.assertEqual(pbot.distributed, 0)
+
+        # 2. mimic_12poolbot caps vespene at 100 in base/expand_low_drone and uncaps at 4:00.
+        pool_cfg = load_strategy("mimic_12poolbot")
+        self.assertEqual(pool_cfg.economy.vespene_cap, 100)
+        self.assertEqual(pool_cfg.resolve_phase(0).economy.vespene_cap, 100)
+        self.assertIsNone(pool_cfg.resolve_phase(1).economy.vespene_cap)
+        pool_ctrl = SparringController(pool_cfg, ids=IDS)
+        zbot = _MockBotAttrStructures(_UnitTypeId.DRONE, _UnitTypeId.HATCHERY)
+        pool_ctrl.on_start(zbot)
+        ext = zbot.add_structure(_UnitTypeId.EXTRACTOR, pos=_Point2((24.0, 20.0)))
+        ext.assigned_harvesters = 0  # type: ignore[attr-defined]
+        ext.ideal_harvesters = 3  # type: ignore[attr-defined]
+        zbot.vespene = 0
+        asyncio.run(pool_ctrl.on_step(zbot, 1))
+        self.assertGreater(len(pool_ctrl.miner.assigner.worker_to_gas), 0)
+        zbot.vespene = 100
+        asyncio.run(pool_ctrl.on_step(zbot, 2))
+        self.assertEqual(len(pool_ctrl.miner.assigner.worker_to_gas), 0)
+
+        # 3. speed_mining=False falls back cleanly to distribute_workers() + _saturate_gas().
+        fb_cfg = load_strategy("mimic_12poolbot", overrides=["economy.speed_mining=false", "economy.initial_worker_split=false"])
+        fb_ctrl = SparringController(fb_cfg, ids=IDS)
+        fbot = _MockBotAttrStructures(_UnitTypeId.DRONE, _UnitTypeId.HATCHERY)
+        fb_ctrl.on_start(fbot)
+        self.assertFalse(fb_ctrl.miner.metrics.initial_split_done)
+        asyncio.run(fb_ctrl.on_step(fbot, 0))
+        self.assertEqual(fbot.distributed, 1)
+        self.assertEqual(fb_ctrl.miner.metrics.steps, 0)
 
 
 if __name__ == "__main__":

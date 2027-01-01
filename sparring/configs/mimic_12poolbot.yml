@@ -26,6 +26,7 @@ economy:
   target_workers: 13
   max_bases: 1
   gas_target: 1
+  vespene_cap: 100
   gas_trigger:
     min_time_s: "0:28"
   supply_policy: fixed_buffer
@@ -67,6 +68,7 @@ phases:
       expand_trigger:
         min_time_s: "2:05"
       gas_target: 1
+      vespene_cap: 100
       supply_buffer: 3
       max_pending_supply: 2
     race_mechanics:
@@ -87,6 +89,7 @@ phases:
       target_workers: 23
       max_bases: 2
       gas_target: 1
+      vespene_cap: null
       supply_buffer: 4
       max_pending_supply: 2
     race_mechanics:
