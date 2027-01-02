@@ -579,6 +579,59 @@ class TestMacroExec(unittest.TestCase):
         self.assertNotAlmostEqual(a_cyber.y, a_pylon.y, places=2)
         self.assertLess(a_cyber.distance_to(pylon.position), 4.0)
 
+    def test_tactical_use_unit_skills_opt_in_and_fallback(self) -> None:
+        from sparring.engine.micro import TacticalController
+        from sparring.engine.schema import TacticsConfig
+
+        # Default-off preserves legacy a_move behavior.
+        t_off = TacticsConfig(micro_style="a_move")
+        self.assertFalse(t_off.use_unit_skills)
+        tc_off = TacticalController(SparringRace.TERRAN, IDS)
+        bot = _Bot("SCV", "COMMANDCENTER")
+        marine = _Unit(1, _Id("MARINE"), _Pt((20.0, 0.0)))
+        marine.weapon_cooldown = 0.0  # type: ignore[attr-defined]
+        marine.ground_range = 5.0  # type: ignore[attr-defined]
+        marine.can_attack = True  # type: ignore[attr-defined]
+        marine.can_attack_ground = True  # type: ignore[attr-defined]
+        marine.can_attack_air = True  # type: ignore[attr-defined]
+        marine.radius = 0.375  # type: ignore[attr-defined]
+        marine.health = 45.0  # type: ignore[attr-defined]
+        marine.health_max = 45.0  # type: ignore[attr-defined]
+        marine.shield = 0.0  # type: ignore[attr-defined]
+        marine.shield_max = 0.0  # type: ignore[attr-defined]
+        marine.has_buff = lambda _b: False  # type: ignore[attr-defined]
+        roach = _Unit(2, _Id("ROACH"), _Pt((20.0, 1.0)))
+        enemy = _Unit(10, _Id("ZERGLING"), _Pt((23.0, 0.0)))
+        enemy.ground_range = 0.1  # type: ignore[attr-defined]
+        enemy.radius = 0.375  # type: ignore[attr-defined]
+        enemy.can_attack = True  # type: ignore[attr-defined]
+        enemy.can_attack_ground = True  # type: ignore[attr-defined]
+        enemy.can_attack_air = False  # type: ignore[attr-defined]
+        enemy.is_flying = False  # type: ignore[attr-defined]
+        enemy.is_structure = False  # type: ignore[attr-defined]
+        enemy.health = 35.0  # type: ignore[attr-defined]
+        enemy.health_max = 35.0  # type: ignore[attr-defined]
+        enemy.shield = 0.0  # type: ignore[attr-defined]
+        enemy.shield_max = 0.0  # type: ignore[attr-defined]
+        bot.enemy_units = [enemy]
+        bot.enemy_structures = []
+        tc_off._command_army(bot, [marine, roach], t_off, enemy.position, marine.position)
+        self.assertIsNone(tc_off._micro_controller)
+        self.assertEqual(marine.actions[0][0], "attack")
+        self.assertEqual(marine.actions[0][1], enemy.position)
+
+        # Opt-in dispatches MARINE to MicroController and falls back ROACH to legacy loop.
+        marine.actions.clear()
+        roach.actions.clear()
+        t_on = TacticsConfig(micro_style="a_move", use_unit_skills=True)
+        tc_on = TacticalController(SparringRace.TERRAN, IDS)
+        tc_on._command_army(bot, [marine, roach], t_on, enemy.position, marine.position)
+        self.assertIsNotNone(tc_on._micro_controller)
+        self.assertEqual(marine.actions[0][0], "attack")
+        self.assertIs(marine.actions[0][1], enemy)
+        self.assertEqual(roach.actions[0][0], "attack")
+        self.assertEqual(roach.actions[0][1], enemy.position)
+
 
 if __name__ == "__main__":
     unittest.main()

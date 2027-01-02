@@ -1,0 +1,32 @@
+skill: zealot
+our_race: protoss
+scenarios:
+  - name: zealots_vs_stalkers_early
+    our_units: { ZEALOT: 6 }
+    enemy_units: { STALKER: 4 }
+    spawn_distance: 11
+    rounds: 3
+    max_seconds: 40
+    upgrades: false
+    tier: standard
+    enemy_ai: kite
+
+  - name: zealots_vs_marines_early
+    our_units: { ZEALOT: 6 }
+    enemy_units: { MARINE: 8 }
+    spawn_distance: 11
+    rounds: 3
+    max_seconds: 40
+    upgrades: false
+    tier: standard
+    enemy_ai: kite
+
+  - name: charge_zealots_vs_kiting_bio
+    our_units: { ZEALOT: 10 }
+    enemy_units: { MARINE: 10, MARAUDER: 2, MEDIVAC: 1 }
+    spawn_distance: 14
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: hard
+    enemy_ai: kite

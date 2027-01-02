@@ -149,12 +149,22 @@ class TacticalController:
         self.committed_once: bool = False
         self.attack_count: int = 0
         self.harass_active: dict[str, bool] = {}
+        self._micro_controller: Any = None
 
     def reset(self) -> None:
         self.attacking = False
         self.committed_once = False
         self.attack_count = 0
         self.harass_active.clear()
+        if self._micro_controller is not None:
+            self._micro_controller.reset()
+
+    def _get_micro_controller(self) -> Any:
+        if self._micro_controller is None:
+            from micro import MicroController
+
+            self._micro_controller = MicroController()
+        return self._micro_controller
 
     def resolve_rally(
         self,
@@ -463,6 +473,22 @@ class TacticalController:
         near_home = _units_within(bot.enemy_units, bot.start_location, tactics.defend_home_radius)
         near_ground = [e for e in near_home if not getattr(e, "is_flying", False)]
 
+        if tactics.use_unit_skills and near_home:
+            from micro.types import Posture
+
+            home_target = _closest(near_home, bot.start_location).position
+            army = self._get_micro_controller().step(
+                bot,
+                army,
+                near_home,
+                home_target,
+                bot.start_location,
+                allies=army,
+                posture=Posture.DEFEND,
+            )
+            if not army:
+                return
+
         for u in army:
             uname = _safe_type_name(u)
             if uname == "SIEGETANK" and UnitAbilityRule.TANK_SIEGE in tactics.abilities:
@@ -631,6 +657,27 @@ class TacticalController:
         siege_units = [u for u in army if _safe_type_name(u) in ("SIEGETANK", "SIEGETANKSIEGED")]
         siege_anchor = _centroid(siege_units, army_center) if siege_units else None
         target_pos = target.position if hasattr(target, "position") else target
+
+        if tactics.use_unit_skills and army:
+            from micro.types import Posture
+
+            near_units = [e for e in enemy_units if _safe_dist(e, army_center) <= 16.0]
+            if near_units:
+                skill_enemies = near_units
+            else:
+                near_structs = [s for s in enemy_structures if _safe_dist(s, army_center) <= 16.0]
+                skill_enemies = near_structs if near_structs else (enemy_units or enemy_structures)
+            army = self._get_micro_controller().step(
+                bot,
+                army,
+                skill_enemies,
+                target_pos,
+                bot.start_location,
+                allies=army,
+                posture=Posture.ATTACK,
+            )
+            if not army:
+                return
 
         medivac_follow = UnitAbilityRule.MEDIVAC_FOLLOW in tactics.abilities
         bio_units = [u for u in army if _safe_type_name(u) in ("MARINE", "MARAUDER", "GHOST")]

@@ -321,6 +321,7 @@ class TacticsConfig(_StrictModel):
     all_in_pull_workers_when_no_townhall: bool = False
     pre_march_lead_s: float = Field(default=0.0, ge=0.0, le=60.0)
     pre_march_progress: float = Field(default=0.72, gt=0.0, lt=1.0)
+    use_unit_skills: bool = False
 
     @model_validator(mode="after")
     def _check_hysteresis_radii(self) -> "TacticsConfig":
