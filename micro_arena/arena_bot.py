@@ -74,6 +74,14 @@ POSTURE_MAP: dict[str, Posture] = {
     "pressure": Posture.PRESSURE,
 }
 
+AMBIENT_TYPES = {
+    UnitID.LARVA,
+    UnitID.EGG,
+    UnitID.CREEPTUMOR,
+    UnitID.CREEPTUMORBURROWED,
+    UnitID.CREEPTUMORQUEEN,
+}
+
 
 @dataclass
 class Scenario:
@@ -91,6 +99,7 @@ class Scenario:
     formation: str = "layered"  # layered | tight
     enemy_upgrades: bool | None = None
     posture: str = "attack"
+    our_race: str = "protoss"
 
     @property
     def effective_enemy_upgrades(self) -> bool:
@@ -136,13 +145,22 @@ class MicroArenaBot(BotAI):
         out_json: Path,
         target_skill: str | None = None,
         shared: ArenaSharedState | None = None,
+        registry_builder: Any = None,
+        context_cls: Any = None,
+        posture_map: dict[str, Any] | None = None,
+        game_step: int | None = None,
     ) -> None:
         super().__init__()
         self.scenarios = scenarios
         self.out_json = out_json
         self.target_skill = target_skill
         self.shared = shared or ArenaSharedState()
-        self._by_unit, self._by_name = build_skill_registry()
+        self._registry_builder = registry_builder or build_skill_registry
+        self._context_cls = context_cls or SkillContext
+        self._posture_map = posture_map if posture_map is not None else POSTURE_MAP
+        self._default_posture = self._posture_map.get("attack", Posture.ATTACK)
+        self._game_step = game_step
+        self._by_unit, self._by_name = self._registry_builder()
 
         # Round state machine
         self._queue: list[tuple[Scenario, int]] = [
@@ -171,14 +189,19 @@ class MicroArenaBot(BotAI):
         self._results: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
     async def on_start(self) -> None:
+        if self._game_step is not None:
+            self.client.game_step = int(self._game_step)
         self._arena_center = self._find_open_arena_center()
         self.shared.arena_center = self._arena_center
         await self.client.debug_show_map()
-        # Kill all starting workers so neither side mines/builds during micro tests
+        # Kill all starting workers and ambient Zerg Overlords so neither side mines/builds/skew-values
         # (leave corner townhalls alive so SC2 never ends the match early).
-        workers_to_kill = [u.tag for u in self.workers] + [
-            e.tag for e in self.enemy_units if e.type_id in WORKER_TYPES
-        ]
+        ambient_overlords = [u.tag for u in self.units if u.type_id == UnitID.OVERLORD]
+        workers_to_kill = (
+            [u.tag for u in self.workers]
+            + [e.tag for e in self.enemy_units if e.type_id in WORKER_TYPES]
+            + ambient_overlords
+        )
         if workers_to_kill:
             await self.client.debug_kill_unit(workers_to_kill)
         self._phase = "CLEANUP"
@@ -229,11 +252,34 @@ class MicroArenaBot(BotAI):
                 return cand
         return best_pt
 
+    def _current_scenario_units(self, side: str) -> set[str]:
+        if self._q_idx >= len(self._queue):
+            return set()
+        sc, _ = self._queue[self._q_idx]
+        mapping = sc.our_units if side == "ours" else sc.enemy_units
+        return {k.upper() for k in mapping}
+
     def _all_non_base_our_units(self):
-        return [u for u in self.units if u.type_id not in BASE_TYPES and u.type_id not in WORKER_TYPES]
+        allow_overlord = "OVERLORD" in self._current_scenario_units("ours")
+        return [
+            u
+            for u in self.units
+            if u.type_id not in BASE_TYPES
+            and u.type_id not in WORKER_TYPES
+            and u.type_id not in AMBIENT_TYPES
+            and (allow_overlord or u.type_id != UnitID.OVERLORD)
+        ]
 
     def _all_non_base_enemy_units(self):
-        units = [e for e in self.enemy_units if e.type_id not in BASE_TYPES and e.type_id not in WORKER_TYPES]
+        allow_overlord = "OVERLORD" in self._current_scenario_units("enemy")
+        units = [
+            e
+            for e in self.enemy_units
+            if e.type_id not in BASE_TYPES
+            and e.type_id not in WORKER_TYPES
+            and e.type_id not in AMBIENT_TYPES
+            and (allow_overlord or e.type_id != UnitID.OVERLORD)
+        ]
         structs = [s for s in self.enemy_structures if s.type_id not in BASE_TYPES]
         return units, structs
 
@@ -375,7 +421,7 @@ class MicroArenaBot(BotAI):
             ]
             if caster_tags:
                 await self.client.debug_set_unit_value(caster_tags, 1, 125.0)
-            self._by_unit, self._by_name = build_skill_registry()
+            self._by_unit, self._by_name = self._registry_builder()
             self.shared.fight_active = True
             self._phase = "FIGHT"
 
@@ -431,15 +477,15 @@ class MicroArenaBot(BotAI):
                 live_target = self._enemy_spawn_pos
 
             retreat_pt = self._our_spawn_pos.towards(live_target, -8.0)
-            posture = POSTURE_MAP.get(sc.posture.lower(), Posture.ATTACK)
+            posture = self._posture_map.get(sc.posture.lower(), self._default_posture)
             by_type = defaultdict(list)
             for u in ours:
                 by_type[u.type_id].append(u)
 
             for ut, group in by_type.items():
-                skill = self._by_unit.get(ut)
+                skill = self._by_unit.get(ut) or self._by_unit.get(getattr(ut, "name", str(ut)).upper())
                 if skill is not None:
-                    ctx = SkillContext(
+                    ctx = self._context_cls(
                         bot=self,
                         units=group,
                         allies=ours,

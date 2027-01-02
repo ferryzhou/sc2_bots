@@ -1,0 +1,42 @@
+skill: zergling
+our_race: zerg
+scenarios:
+  - name: slow_lings_vs_zealots
+    our_units: { ZERGLING: 8 }
+    enemy_units: { ZEALOT: 2 }
+    spawn_distance: 10
+    rounds: 3
+    max_seconds: 35
+    upgrades: false
+    tier: standard
+    enemy_ai: focus_fire
+
+  - name: speedlings_vs_stalkers
+    our_units: { ZERGLING: 12 }
+    enemy_units: { STALKER: 4 }
+    spawn_distance: 12
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: standard
+    enemy_ai: kite
+
+  - name: speedlings_vs_marines
+    our_units: { ZERGLING: 16 }
+    enemy_units: { MARINE: 8 }
+    spawn_distance: 12
+    rounds: 3
+    max_seconds: 40
+    upgrades: true
+    tier: hard
+    enemy_ai: smart
+
+  - name: speedlings_vs_kiting_bio
+    our_units: { ZERGLING: 24 }
+    enemy_units: { MARINE: 10, MEDIVAC: 1 }
+    spawn_distance: 13
+    rounds: 3
+    max_seconds: 45
+    upgrades: true
+    tier: hard
+    enemy_ai: kite

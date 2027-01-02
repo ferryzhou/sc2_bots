@@ -51,13 +51,15 @@ def load_scenarios(
     tier_filter: str = "all",
     enemy_ai_override: str | None = None,
     enemy_scale: float = 1.0,
+    scenarios_dir: Path | None = None,
 ) -> list[Scenario]:
-    files = sorted(SCENARIOS_DIR.glob("*.yml"))
+    root = Path(scenarios_dir) if scenarios_dir is not None else SCENARIOS_DIR
+    files = sorted(root.glob("*.yml"))
     if skill_filter:
         wanted_skills = {s.strip() for s in skill_filter.split(",") if s.strip()}
         files = [f for f in files if f.stem in wanted_skills]
         if not files:
-            avail = ", ".join(p.stem for p in sorted(SCENARIOS_DIR.glob("*.yml")))
+            avail = ", ".join(p.stem for p in sorted(root.glob("*.yml")))
             sys.exit(f"No scenario file for skill '{skill_filter}'. Available: {avail}")
 
     wanted_scenarios = (
@@ -72,6 +74,7 @@ def load_scenarios(
         skill = data.get("skill", f.stem)
         default_ai = str(data.get("enemy_ai", "smart"))
         default_formation = str(data.get("formation", "layered"))
+        default_our_race = str(data.get("our_race", "protoss")).lower()
         for item in data.get("scenarios", []):
             name = str(item["name"])
             if wanted_scenarios is not None and name not in wanted_scenarios:
@@ -107,6 +110,7 @@ def load_scenarios(
                     formation=str(item.get("formation", default_formation)),
                     enemy_upgrades=None if enemy_upg is None else bool(enemy_upg),
                     posture=str(item.get("posture", "attack")),
+                    our_race=str(item.get("our_race", default_our_race)).lower(),
                 )
             )
 
@@ -132,28 +136,42 @@ def pick_map(preferred: str | None) -> str:
     return available[0]
 
 
+_RACE_MAP: dict[str, Race] = {
+    "protoss": Race.Protoss,
+    "terran": Race.Terran,
+    "zerg": Race.Zerg,
+}
+
+
 def run_skill_group(
     scenarios: list[Scenario],
     map_name: str,
     enemy_race: Race,
     save_replay: str | None = None,
+    *,
+    registry_builder=None,
+    context_cls=None,
+    posture_map=None,
+    game_step: int | None = None,
 ) -> dict:
-    # Split by (engine_mode, our_upgrades, enemy_upgrades) because debug_upgrade() is irreversible
-    batches: dict[tuple[str, bool, bool], list[Scenario]] = defaultdict(list)
+    # Split by (engine_mode, our_race, our_upgrades, enemy_upgrades) because race is fixed per game
+    # and debug_upgrade() is irreversible.
+    batches: dict[tuple[str, str, bool, bool], list[Scenario]] = defaultdict(list)
     for sc in scenarios:
         engine = "computer" if sc.enemy_ai == "computer" else "bot"
-        key = (engine, sc.upgrades, sc.effective_enemy_upgrades if engine == "bot" else False)
+        our_race = sc.our_race.lower() if sc.our_race else "protoss"
+        key = (engine, our_race, sc.upgrades, sc.effective_enemy_upgrades if engine == "bot" else False)
         batches[key].append(sc)
 
     merged: dict = {"skills": {}}
     batch_idx = 0
     max_per_game = 12
-    chunked_batches: list[tuple[str, list[Scenario]]] = []
-    for (engine, _our_upg, _enemy_upg), batch in batches.items():
+    chunked_batches: list[tuple[str, str, list[Scenario]]] = []
+    for (engine, our_race, _our_upg, _enemy_upg), batch in batches.items():
         for i in range(0, len(batch), max_per_game):
-            chunked_batches.append((engine, batch[i : i + max_per_game]))
+            chunked_batches.append((engine, our_race, batch[i : i + max_per_game]))
 
-    for engine, batch in chunked_batches:
+    for engine, our_race, batch in chunked_batches:
         if not batch:
             continue
         batch_idx += 1
@@ -162,10 +180,22 @@ def run_skill_group(
             rp = Path(save_replay)
             replay_arg = str(rp if len(chunked_batches) == 1 else rp.with_stem(f"{rp.stem}_{batch_idx}"))
 
+        p1_race = _RACE_MAP.get(our_race)
+        if p1_race is None:
+            sys.exit(f"Unsupported our_race '{our_race}'. Valid: {sorted(_RACE_MAP)}")
+
         with tempfile.TemporaryDirectory(prefix="micro_arena_") as td:
             out_path = Path(td) / "results.json"
             shared = ArenaSharedState()
-            arena_bot = MicroArenaBot(batch, out_json=out_path, shared=shared)
+            arena_bot = MicroArenaBot(
+                batch,
+                out_json=out_path,
+                shared=shared,
+                registry_builder=registry_builder,
+                context_cls=context_cls,
+                posture_map=posture_map,
+                game_step=game_step,
+            )
             if engine == "bot":
                 p2 = Bot(enemy_race, MicroOpponentBot(shared), "MicroSparringBot")
             else:
@@ -175,7 +205,7 @@ def run_skill_group(
                 run_game(
                     maps.get(map_name),
                     [
-                        Bot(Race.Protoss, arena_bot, "ArchonMicroArena"),
+                        Bot(p1_race, arena_bot, "ArchonMicroArena"),
                         p2,
                     ],
                     realtime=False,
@@ -249,6 +279,25 @@ def check_regression(results: dict, baseline: dict, tolerance: float) -> list[st
     return failures
 
 
+def _resolve_registry_options(registry_name: str):
+    if registry_name == "archon":
+        return None, None, None
+    if registry_name == "a_move":
+        return (lambda: ({}, {})), None, None
+    if registry_name == "micro":
+        from micro.registry import build_sc2_skill_registry
+        from micro.types import Posture as MicroPosture, SkillContext as MicroSkillContext
+
+        pmap = {
+            "attack": MicroPosture.ATTACK,
+            "defend": MicroPosture.DEFEND,
+            "hold": MicroPosture.HOLD,
+            "pressure": MicroPosture.PRESSURE,
+        }
+        return build_sc2_skill_registry, MicroSkillContext, pmap
+    sys.exit(f"Unknown registry '{registry_name}'.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run dedicated Per-Unit Micro Arena benchmarks.")
     parser.add_argument("--skill", default=None, help="unit skill name(s), comma-separated (e.g. stalker,adept)")
@@ -256,6 +305,9 @@ def main() -> None:
     parser.add_argument("--tier", choices=("all", "standard", "hard", "elite", "extreme"), default="all", help="filter by difficulty tier")
     parser.add_argument("--enemy-ai", choices=VALID_ENEMY_AI_MODES, default=None, help="override enemy_ai mode")
     parser.add_argument("--enemy-scale", type=float, default=1.0, help="multiply enemy unit counts by this factor (default: 1.0)")
+    parser.add_argument("--registry", choices=("archon", "micro", "a_move"), default="archon", help="skill registry to benchmark (default: archon)")
+    parser.add_argument("--scenarios-dir", default=None, help="override directory containing scenario YAML files")
+    parser.add_argument("--game-step", type=int, default=None, help="optional SC2 client.game_step override")
     parser.add_argument("--all", action="store_true", help="run all unit skill scenario suites")
     parser.add_argument("--map", default=None, help="SC2 map name (default: PylonAIE_v4)")
     parser.add_argument("--rounds", type=int, default=None, help="override rounds per scenario")
@@ -275,13 +327,24 @@ def main() -> None:
         tier_filter=args.tier,
         enemy_ai_override=args.enemy_ai,
         enemy_scale=args.enemy_scale,
+        scenarios_dir=Path(args.scenarios_dir) if args.scenarios_dir else None,
     )
     if args.rounds is not None:
         for s in scenarios:
             s.rounds = args.rounds
 
+    reg_builder, ctx_cls, pmap = _resolve_registry_options(args.registry)
     map_name = pick_map(args.map)
-    results = run_skill_group(scenarios, map_name, Race.Terran, save_replay=args.save_replay)
+    results = run_skill_group(
+        scenarios,
+        map_name,
+        Race.Terran,
+        save_replay=args.save_replay,
+        registry_builder=reg_builder,
+        context_cls=ctx_cls,
+        posture_map=pmap,
+        game_step=args.game_step,
+    )
 
     baseline = None
     if args.compare and Path(args.compare).is_file():
