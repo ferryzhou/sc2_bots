@@ -192,7 +192,8 @@ class SparringController:
         dist = float(start.distance_to(enemy))
         raw_proxy = start.towards(enemy, dist * self.strategy.economy.proxy_fraction)
         self.proxy_pos = self._refine_proxy_pos(bot, raw_proxy)
-        self.forward_pos = start.towards(enemy, dist * self.strategy.economy.forward_fraction)
+        raw_forward = start.towards(enemy, dist * self.strategy.economy.forward_fraction)
+        self.forward_pos = self._refine_proxy_pos(bot, raw_forward)
         self.proxy_builder_tag = None
         self.completed_steps.clear()
         self.opening_done = len(self.strategy.opening_build) == 0
@@ -478,6 +479,29 @@ class SparringController:
             return start
         return start.towards(center, offset if offset is not None else 5.5)
 
+    def _resolve_build_anchor(
+        self,
+        bot: Any,
+        name: str,
+        mode: PlacementMode,
+        offset: float | None = None,
+    ) -> Any:
+        anchor = self._placement_pos(bot, mode, offset)
+        spec = STRUCTURES.get(name)
+        if self.race == SparringRace.PROTOSS and spec is not None and spec.needs_pylon:
+            pylons = self._structures_by_name(bot, "PYLON", ready_only=True)
+            if not pylons:
+                return anchor
+            if mode == PlacementMode.FORWARD:
+                fwd_pylons = [p for p in pylons if float(p.distance_to(self.forward_pos)) < 22.0]
+                if fwd_pylons:
+                    return fwd_pylons[0].position
+                return min(pylons, key=lambda p: float(p.distance_to(anchor))).position.towards(anchor, 2.0)
+            return min(pylons, key=lambda p: float(p.distance_to(anchor))).position.towards(
+                bot.game_info.map_center, 3.5
+            )
+        return anchor
+
     async def _place_structure(
         self,
         bot: Any,
@@ -580,21 +604,9 @@ class SparringController:
             self._spend(name)
             return True
 
-        anchor = self._placement_pos(bot, mode, offset)
-        if self.race == SparringRace.PROTOSS and spec.needs_pylon:
-            pylons = self._structures_by_name(bot, "PYLON", ready_only=True)
-            if not pylons:
-                return False
-            if mode == PlacementMode.FORWARD:
-                fwd_pylons = [p for p in pylons if float(p.distance_to(self.forward_pos)) < 22.0]
-                if fwd_pylons:
-                    anchor = fwd_pylons[0].position
-                else:
-                    anchor = min(pylons, key=lambda p: float(p.distance_to(anchor))).position.towards(anchor, 2.0)
-            else:
-                anchor = min(pylons, key=lambda p: float(p.distance_to(anchor))).position.towards(
-                    bot.game_info.map_center, 3.5
-                )
+        anchor = self._resolve_build_anchor(bot, name, mode, offset)
+        if self.race == SparringRace.PROTOSS and spec.needs_pylon and not self._structures_by_name(bot, "PYLON", ready_only=True):
+            return False
 
         if self.race == SparringRace.TERRAN and name in ("BARRACKS", "FACTORY", "STARPORT"):
             try:
@@ -978,6 +990,7 @@ class SparringController:
             if (
                 "WARPGATERESEARCH" not in snap.completed_upgrades
                 and "WARPGATERESEARCH" not in snap.pending_upgrades
+                and (mech.warpgate_when is None or evaluate_condition(mech.warpgate_when, snap))
             ):
                 self._try_research_upgrade(bot, "WARPGATERESEARCH")
             elif "WARPGATERESEARCH" in snap.completed_upgrades:
@@ -1004,13 +1017,18 @@ class SparringController:
         chrono_buff = self.ids.buff("CHRONOBOOSTENERGYCOST")
         if chrono_ab is None:
             return
+        chronoed_tags: set[int] = set()
         for nx in bot.townhalls:
             if float(getattr(nx, "energy", 0.0)) < 50.0:
                 continue
-            target = self._pick_chrono_target(bot, nx, mech, eco, snap, chrono_buff)
+            target = self._pick_chrono_target(
+                bot, nx, mech, eco, snap, chrono_buff, chronoed_tags=chronoed_tags
+            )
             if target is not None:
                 nx(chrono_ab, target)
-                break
+                t_tag = getattr(target, "tag", None)
+                if t_tag is not None:
+                    chronoed_tags.add(int(t_tag))
 
     def _pick_chrono_target(
         self,
@@ -1020,9 +1038,13 @@ class SparringController:
         eco: EconomyConfig,
         snap: GameSnapshot,
         chrono_buff: Any,
+        chronoed_tags: set[int] | None = None,
     ) -> Any | None:
         def _eligible(s: Any) -> bool:
             if not getattr(s, "is_ready", True) or getattr(s, "is_idle", True):
+                return False
+            t_tag = getattr(s, "tag", None)
+            if chronoed_tags and t_tag is not None and int(t_tag) in chronoed_tags:
                 return False
             hb = getattr(s, "has_buff", None)
             if callable(hb) and chrono_buff is not None and hb(chrono_buff):
@@ -1036,10 +1058,35 @@ class SparringController:
                         return s
             return None
 
+        def _needs_priority_reserve(nm: str) -> bool:
+            for s in self._structures_by_name(bot, nm, ready_only=False):
+                prog = float(getattr(s, "build_progress", 1.0))
+                is_ready = bool(getattr(s, "is_ready", prog >= 1.0))
+                if not is_ready and 0.30 <= prog < 1.0:
+                    return True
+                if is_ready:
+                    return True
+            return False
+
+        nx_energy = float(getattr(nexus, "energy", 0.0))
         if mech.chrono_structures:
-            hit = _first_busy(tuple(mech.chrono_structures))
-            if hit is not None:
-                return hit
+            reserve_blocked = False
+            for nm in mech.chrono_structures:
+                if nm == "NEXUS":
+                    if reserve_blocked and nx_energy < 100.0:
+                        return None
+                    if snap.workers < eco.target_workers and _eligible(nexus):
+                        return nexus
+                    continue
+                hit = _first_busy((nm,))
+                if hit is not None:
+                    if reserve_blocked and nx_energy < 100.0:
+                        return None
+                    return hit
+                if mech.chrono_reserve_for_priority and _needs_priority_reserve(nm):
+                    reserve_blocked = True
+            if reserve_blocked and nx_energy < 100.0:
+                return None
 
         order_map: dict[ChronoTarget, tuple[str, ...]] = {
             ChronoTarget.STARGATE_FIRST: ("STARGATE", "ROBOTICSFACILITY", "GATEWAY", "CYBERNETICSCORE", "NEXUS"),
@@ -1416,25 +1463,30 @@ class SparringController:
                         warpgates = [g for g in candidate_wgs if wg_ab in ab_map.get(g.tag, set())]
                 pylons = self._structures_by_name(bot, "PYLON", ready_only=True)
                 if warpgates and pylons:
-                    ref_pylon = pylons[-1]
-                    if self.forward_pos is not None:
-                        fwd_pylons = [
-                            p for p in pylons if float(p.distance_to(self.forward_pos)) < 22.0
-                        ]
-                        if fwd_pylons:
-                            ref_pylon = fwd_pylons[0]
-                    anchor = ref_pylon.position.towards(bot.game_info.map_center, 3.0)
-                    warp_pos = anchor
+                    fwd_pylons = (
+                        [p for p in pylons if float(p.distance_to(self.forward_pos)) < 22.0]
+                        if self.forward_pos is not None
+                        else []
+                    )
+                    fwd_tags = {getattr(p, "tag", id(p)) for p in fwd_pylons}
+                    home_pylons = [
+                        p for p in reversed(pylons) if getattr(p, "tag", id(p)) not in fwd_tags
+                    ]
+                    ordered_pylons = fwd_pylons + home_pylons
                     find_fn = getattr(bot, "find_placement", None)
-                    if callable(find_fn):
+                    warp_pos = None
+                    for ref_pylon in ordered_pylons:
+                        anchor = ref_pylon.position.towards(bot.game_info.map_center, 3.0)
+                        if not callable(find_fn):
+                            warp_pos = anchor
+                            break
                         try:
                             found = await find_fn(wg_ab, anchor, max_distance=10, placement_step=1)
                         except TypeError:
                             found = await find_fn(wg_ab, anchor, max_distance=10)
                         if found is not None:
                             warp_pos = found
-                        else:
-                            warp_pos = None
+                            break
                     if warp_pos is not None:
                         warpgates[0].warp_in(unit_id, warp_pos)
                         if budget is not None:
@@ -1872,7 +1924,9 @@ class SparringController:
                     self._cached_expand_bases = snap.bases_total
             target_pos = self._cached_next_expand
         else:
-            target_pos = self._placement_pos(bot, res.placement or PlacementMode.MAIN, res.placement_offset)
+            target_pos = self._resolve_build_anchor(
+                bot, res.structure or "", res.placement or PlacementMode.MAIN, res.placement_offset
+            )
 
         if target_pos is None:
             self._clear_pre_dispatch(clear_timeout=True)

@@ -225,7 +225,9 @@ class RaceMechanicsConfig(_StrictModel):
     # Protoss
     chrono_target: ChronoTarget = ChronoTarget.PRODUCTION_FIRST
     chrono_structures: list[str] = Field(default_factory=list)
+    chrono_reserve_for_priority: bool = False
     use_warpgate: bool = False
+    warpgate_when: ConditionSpec | None = None
     forward_pylon_when: ConditionSpec | None = None
     # Terran
     upgrade_orbital: bool = True
@@ -456,6 +458,9 @@ def _normalize_section_bundle(
     ]
     _normalize_condition(
         race_mechanics.forward_pylon_when, race, f"{prefix}race_mechanics.forward_pylon_when"
+    )
+    _normalize_condition(
+        race_mechanics.warpgate_when, race, f"{prefix}race_mechanics.warpgate_when"
     )
     _normalize_condition(
         race_mechanics.lair_trigger, race, f"{prefix}race_mechanics.lair_trigger"

@@ -1,6 +1,6 @@
 name: zerg_12pool_rush_opt
 display_name: 12-Pool Rush (Milestone-Driven)
-description: True 12-pool opening with reservation, builder pre-dispatch, and dynamic supply lookahead.
+description: True 12-pool opening stopping at 13 Drones for 0.0s supply block, then phasing into Queen inject + natural expand sustain.
 race: zerg
 archetype: rush
 tags: [rush, one_base, zergling, milestone_opt]
@@ -14,11 +14,11 @@ opening_build:
     block_workers: true
   - action: train
     target: DRONE
-    count: 14
+    count: 13
 
 economy:
   worker_policy: pause_for_opening
-  target_workers: 14
+  target_workers: 13
   max_bases: 1
   gas_target: 0
   supply_policy: dynamic_lookahead
@@ -48,3 +48,23 @@ tactics:
   attack_trigger:
     min_units:
       ZERGLING: 6
+
+phases:
+  - name: flood_and_expand
+    enter_when:
+      all_of:
+        - has_structures: [SPAWNINGPOOL]
+        - min_supply: 16
+    economy:
+      target_workers: 15
+      max_bases: 2
+      gas_target: 0
+      supply_policy: dynamic_lookahead
+      supply_buffer: 3
+      max_pending_supply: 2
+      reserve_resources: true
+      pre_dispatch_builders: true
+    race_mechanics:
+      queens_per_hatch: 1
+      max_queens: 2
+      inject_larva: true

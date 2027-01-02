@@ -169,7 +169,7 @@ def should_pre_march(
         if rem_s > lead_s:
             return False
         any_researching = True
-    return any_researching
+    return any_researching or all(u in completed_upgrades for u in req_upgrades)
 
 
 __all__ = [

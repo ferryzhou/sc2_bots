@@ -182,13 +182,13 @@ class TestMacroExec(unittest.TestCase):
         cfg = load_strategy(REPO_ROOT / "milestones" / "procedures" / "zerg_12pool_rush_opt.yml")
         ctrl = SparringController(cfg, ids=IDS)
         bot = _Bot("DRONE", "HATCHERY")
-        bot.minerals = 180
+        bot.minerals = 186
         bot.larva = [_Unit(200, _Id("LARVA"), _Pt((1.0, 0.0)))]
         ctrl.on_start(bot)
         asyncio.run(ctrl.on_step(bot, 1))
-        # Minerals (180) < SpawningPool (200): Drone must NOT steal minerals from Pool reservation.
+        # Minerals (186) < SpawningPool (200): Drone must NOT steal minerals from Pool reservation.
         self.assertEqual([a for a in bot.larva[0].actions if a[0] == "train"], [])
-        # Pre-dispatch should lease 1 worker (180 >= 200 - 12 * (3.5/3.8 + 1.0) = 176.95).
+        # Pre-dispatch should lease 1 worker (186 >= 200 - 12 * (1.0/3.8 + 1.0) = 184.84).
         self.assertIsNotNone(ctrl.pre_dispatch_worker_tag)
         asyncio.run(ctrl.on_step(bot, 2))
         self.assertNotIn(ctrl.pre_dispatch_worker_tag, ctrl.miner.assigner.worker_to_mineral)
@@ -227,7 +227,9 @@ class TestMacroExec(unittest.TestCase):
         # BLINKTECH = 121s; 0.85 -> 18.15s left <= 24.0s lead -> True!
         self.assertTrue(should_pre_march(["BLINKTECH"], set(), {"BLINKTECH": 0.85}, 24.0, army_count=8))
         self.assertFalse(should_pre_march(["BLINKTECH"], set(), {"BLINKTECH": 0.50}, 24.0, army_count=8))
-        self.assertFalse(should_pre_march(["BLINKTECH"], {"BLINKTECH"}, {"BLINKTECH": 1.0}, 24.0, army_count=8))
+        self.assertTrue(should_pre_march(["BLINKTECH"], {"BLINKTECH"}, {"BLINKTECH": 1.0}, 24.0, army_count=8))
+        self.assertFalse(should_pre_march(["BLINKTECH"], {"BLINKTECH"}, {"BLINKTECH": 1.0}, 24.0, army_count=2))
+        self.assertFalse(should_pre_march([], set(), {}, 24.0, army_count=8))
 
         tac = TacticalController(SparringRace.PROTOSS, IDS)
         t_cfg = TacticsConfig(attack_trigger=cond, pre_march_lead_s=24.0, pre_march_progress=0.72)
@@ -446,6 +448,136 @@ class TestMacroExec(unittest.TestCase):
         asyncio.run(ctrl._update_pre_dispatch(bot, cfg.economy, snap, res2, 4))
         self.assertIsNotNone(ctrl.pre_dispatch_worker_tag)
         self.assertIsNone(ctrl._pre_dispatch_timed_out_key)
+
+    def test_chrono_reserve_and_multi_nexus_casting(self) -> None:
+        from sparring.engine.enums import ChronoTarget
+        from sparring.engine.schema import RaceMechanicsConfig
+
+        cfg = load_strategy(REPO_ROOT / "milestones" / "procedures" / "protoss_blink_timing_opt.yml")
+        ctrl = SparringController(cfg, ids=IDS)
+        bot = _Bot("PROBE", "NEXUS")
+        nx1 = bot.structures[0]
+        nx1.energy = 60.0  # type: ignore[attr-defined]
+        nx1.is_idle = False
+        nx2 = _Unit(2, _Id("NEXUS"), _Pt((25.0, 0.0)), is_ready=True, is_idle=False)
+        nx2.energy = 60.0  # type: ignore[attr-defined]
+        tc = _Unit(3, _Id("TWILIGHTCOUNCIL"), _Pt((6.0, 0.0)), is_ready=False, is_idle=True, build_progress=0.50)
+        gw = _Unit(4, _Id("GATEWAY"), _Pt((8.0, 0.0)), is_ready=True, is_idle=False)
+        bot.structures = [nx1, nx2, tc, gw]
+        ctrl.on_start(bot)
+        snap = ctrl.build_snapshot(bot)
+        mech = RaceMechanicsConfig(
+            chrono_target=ChronoTarget.UPGRADES_FIRST,
+            chrono_structures=["TWILIGHTCOUNCIL", "NEXUS", "GATEWAY"],
+            chrono_reserve_for_priority=True,
+            use_warpgate=False,
+        )
+        # Twilight is at 0.50 progress -> energy < 100 must be held!
+        asyncio.run(ctrl._protoss_mechanics(bot, mech, cfg.economy, snap))
+        self.assertEqual([a for a in nx1.actions if a[0] == "ability"], [])
+        self.assertEqual([a for a in nx2.actions if a[0] == "ability"], [])
+
+        # Once energy >= 100, casts even while Twilight builds.
+        nx1.energy = 100.0  # type: ignore[attr-defined]
+        asyncio.run(ctrl._protoss_mechanics(bot, mech, cfg.economy, snap))
+        self.assertEqual(len([a for a in nx1.actions if a[0] == "ability"]), 1)
+
+        # Once Twilight is ready and busy, Nexus #1 Chronos Twilight while Nexus #2 (<100) holds energy for back-to-back re-Chrono.
+        nx1.actions.clear(); nx2.actions.clear()
+        nx1.energy = 60.0  # type: ignore[attr-defined]
+        nx2.energy = 60.0  # type: ignore[attr-defined]
+        tc.is_ready = True
+        tc.is_idle = False
+        tc.build_progress = 1.0
+        asyncio.run(ctrl._protoss_mechanics(bot, mech, cfg.economy, snap))
+        t1 = [a[2].tag for a in nx1.actions if a[0] == "ability"]
+        t2 = [a[2].tag for a in nx2.actions if a[0] == "ability"]
+        self.assertEqual(t1, [tc.tag])
+        self.assertEqual(t2, [])
+
+        # When Twilight already has Chrono buff, Nexus #2 holds at 60 energy and spends surplus at 100.
+        nx1.actions.clear(); nx2.actions.clear()
+        tc.has_buff = lambda _b: True  # type: ignore[attr-defined]
+        nx1.energy = 60.0  # type: ignore[attr-defined]
+        nx2.energy = 60.0  # type: ignore[attr-defined]
+        asyncio.run(ctrl._protoss_mechanics(bot, mech, cfg.economy, snap))
+        self.assertEqual([a for a in nx2.actions if a[0] == "ability"], [])
+        nx2.energy = 100.0  # type: ignore[attr-defined]
+        asyncio.run(ctrl._protoss_mechanics(bot, mech, cfg.economy, snap))
+        self.assertEqual([a[2].tag for a in nx2.actions if a[0] == "ability"], [nx2.tag])
+
+    def test_warpgate_when_gates_research(self) -> None:
+        from sparring.engine.schema import RaceMechanicsConfig
+
+        cfg = load_strategy(REPO_ROOT / "milestones" / "procedures" / "protoss_blink_timing_opt.yml")
+        ctrl = SparringController(cfg, ids=IDS)
+        bot = _Bot("PROBE", "NEXUS")
+        cyber = _Unit(3, _Id("CYBERNETICSCORE"), _Pt((6.0, 0.0)), is_ready=True, is_idle=True)
+        cyber.research = lambda uid: cyber.actions.append(("research", uid))  # type: ignore[attr-defined]
+        bot.structures.append(cyber)
+        bot.minerals = 100
+        bot.vespene = 100
+        ctrl.on_start(bot)
+        mech = RaceMechanicsConfig(
+            chrono_target="none",
+            use_warpgate=True,
+            warpgate_when=ConditionSpec(has_structures_started=["TWILIGHTCOUNCIL"]),
+        )
+        snap = ctrl.build_snapshot(bot)
+        asyncio.run(ctrl._protoss_mechanics(bot, mech, cfg.economy, snap))
+        self.assertEqual(cyber.actions, [])
+
+        bot.structures.append(_Unit(4, _Id("TWILIGHTCOUNCIL"), _Pt((8.0, 0.0)), is_ready=False, build_progress=0.1))
+        snap = ctrl.build_snapshot(bot)
+        asyncio.run(ctrl._protoss_mechanics(bot, mech, cfg.economy, snap))
+        self.assertEqual([a[1].name for a in cyber.actions if a[0] == "research"], ["WARPGATERESEARCH"])
+
+    def test_warpgate_warpin_falls_back_to_home_pylon(self) -> None:
+        from sparring.engine.executor import _StepBudget
+
+        cfg = load_strategy(REPO_ROOT / "milestones" / "procedures" / "protoss_blink_timing_opt.yml")
+        ctrl = SparringController(cfg, ids=IDS)
+        bot = _Bot("PROBE", "NEXUS")
+        bot.minerals = 200
+        bot.vespene = 100
+        bot.supply_left = 10
+        home_pylon = _Unit(5, _Id("PYLON"), _Pt((4.0, 0.0)), is_ready=True)
+        fwd_pylon = _Unit(6, _Id("PYLON"), _Pt((66.0, 0.0)), is_ready=True)
+        cyber = _Unit(7, _Id("CYBERNETICSCORE"), _Pt((6.0, 0.0)), is_ready=True)
+        wg = _Unit(8, _Id("WARPGATE"), _Pt((8.0, 0.0)), is_ready=True)
+        wg.is_powered = True  # type: ignore[attr-defined]
+        wg.abilities = {IDS.ability("WARPGATETRAIN_STALKER")}  # type: ignore[attr-defined]
+        wg.warp_in = lambda uid, pos: wg.actions.append(("warp_in", uid, pos))  # type: ignore[attr-defined]
+        bot.structures.extend([home_pylon, fwd_pylon, cyber, wg])
+
+        async def _find_placement(_ab: Any, anchor: Any, **_kw: Any) -> Any:
+            if anchor.x > 40.0:
+                return None  # Forward pylon blocked/unplaceable
+            return _Pt((anchor.x + 1.0, anchor.y))
+
+        bot.find_placement = _find_placement  # type: ignore[method-assign]
+        ctrl.on_start(bot)
+        budget = _StepBudget(minerals=200, vespene=100, supply_left=10.0)
+        ok = asyncio.run(ctrl._try_train_unit(bot, "STALKER", budget=budget))
+        self.assertTrue(ok)
+        warps = [a for a in wg.actions if a[0] == "warp_in"]
+        self.assertEqual(len(warps), 1)
+        self.assertLess(warps[0][2].x, 20.0)
+
+    def test_resolve_build_anchor_aligns_pre_dispatch_with_pylon(self) -> None:
+        from sparring.engine.enums import PlacementMode
+
+        cfg = load_strategy(REPO_ROOT / "milestones" / "procedures" / "protoss_blink_timing_opt.yml")
+        ctrl = SparringController(cfg, ids=IDS)
+        bot = _Bot("PROBE", "NEXUS")
+        pylon = _Unit(5, _Id("PYLON"), _Pt((12.0, 6.0)), is_ready=True)
+        bot.structures.append(pylon)
+        ctrl.on_start(bot)
+        a_cyber = ctrl._resolve_build_anchor(bot, "CYBERNETICSCORE", PlacementMode.RAMP, None)
+        a_pylon = ctrl._resolve_build_anchor(bot, "PYLON", PlacementMode.RAMP, None)
+        # CYBERNETICSCORE needs_pylon -> anchored near pylon, NOT raw ramp placement.
+        self.assertNotAlmostEqual(a_cyber.y, a_pylon.y, places=2)
+        self.assertLess(a_cyber.distance_to(pylon.position), 4.0)
 
 
 if __name__ == "__main__":
